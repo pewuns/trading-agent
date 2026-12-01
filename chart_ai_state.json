@@ -1,20 +1,19 @@
 {
-  "last_run": "2026-11-30 01",
+  "last_run": "2026-12-01 11",
   "markets": {
     "DAX": {
-      "analyzed_at": "2026-11-30T00:09:21.040989+00:00",
+      "analyzed_at": "2026-12-01T10:08:03.673265+00:00",
       "result": {
-        "trend_15m": "up",
-        "trend_1h": "down",
-        "trend_1d": "down",
+        "trend_15m": "down",
+        "trend_1h": "neutral",
+        "trend_1d": "neutral",
         "patterns_detected": [
-          "młot",
-          "objęcie hossy"
+          "doji"
         ],
         "reversal_expected": false,
-        "prediction_30min": "up",
-        "confidence": 0.65,
-        "reasoning": "Na wykresie 15-minutowym widoczne jest silne odbicie od wsparcia (25300) z formacją młota, co sugeruje krótkoterminowy ruch wzrostowy, mimo że wyższe interwały (1h, 1d) pozostają w trendzie spadkowym."
+        "prediction_30min": "down",
+        "confidence": 0.6,
+        "reasoning": "Na wykresie 15-minutowym widoczny jest wyraźny ruch spadkowy z ostatniego szczytu, co sugeruje kontynuację presji podaży w krótkim terminie, podczas gdy wyższe interwały pozostają w konsolidacji."
       }
     },
     "AMAZON": {
@@ -48,19 +47,19 @@
       }
     },
     "APPLE": {
-      "analyzed_at": "2026-11-16T16:16:27.672523+00:00",
+      "analyzed_at": "2026-12-01T10:08:53.571627+00:00",
       "result": {
         "trend_15m": "down",
         "trend_1h": "down",
         "trend_1d": "up",
         "patterns_detected": [
           "spadająca gwiazda",
-          "doji"
+          "objęcie bessy"
         ],
-        "reversal_expected": false,
+        "reversal_expected": true,
         "prediction_30min": "down",
-        "confidence": 0.65,
-        "reasoning": "Na wykresie 15-minutowym widać wyraźną formację spadającej gwiazdy po szpicie, co sugeruje krótkoterminowe odwrócenie w dół, podczas gdy trend dzienny pozostaje wzrostowy."
+        "confidence": 0.75,
+        "reasoning": "Na wykresie 15-minutowym widoczna jest silna świeca spadkowa (objęcie bessy) po krótkiej konsolidacji, co sugeruje kontynuację ruchu w dół. Wykres 1-godzinowy potwierdza krótkoterminową presję podaży, mimo że trend dzienny pozostaje wzrostowy."
       }
     },
     "NVIDIA": {

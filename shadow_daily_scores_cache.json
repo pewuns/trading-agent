@@ -1,24 +1,24 @@
 {
-  "date": "2026-11-30",
+  "date": "2026-12-01",
   "scores": {
     "DAX": {
       "confidence": 0.5,
       "direction": "LONG",
       "threshold": 0.6
     },
-    "BITCOIN": {
+    "GOLD": {
       "confidence": 0.425,
-      "direction": "SHORT",
+      "direction": "LONG",
+      "threshold": 0.6
+    },
+    "BITCOIN": {
+      "confidence": 0.35,
+      "direction": "LONG",
       "threshold": 0.6
     },
     "ETHEREUM": {
-      "confidence": 0.575,
-      "direction": "SHORT",
-      "threshold": 0.6
-    },
-    "SOLANA": {
       "confidence": 0.45,
-      "direction": "SHORT",
+      "direction": "LONG",
       "threshold": 0.6
     }
   }
