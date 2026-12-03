@@ -5,13 +5,14 @@ assets because intraday history retention differs by provider. It does not
 mutate production FeatureWeights or live/shadow state.
 """
 import argparse
+from bisect import bisect_right
 import csv
 import json
 import math
 from pathlib import Path
 
 import agent as tb
-from backtest_engine import chronological_walk_forward_splits
+from backtest_engine import chronological_walk_forward_splits, align_timeframes_at
 
 DEFAULT_MARKETS = ['EUR/USD', 'S&P500', 'DAX', 'GOLD', 'BITCOIN', 'ETHEREUM']
 DEFAULT_THRESHOLDS = [0.52, 0.55, 0.58, 0.62, 0.66]
@@ -26,7 +27,63 @@ def _sigmoid(value):
     return 1.0 / (1.0 + math.exp(-value))
 
 
-def build_feature_rows(bars, lookback=50, horizon=24):
+def resample_timeframe(bars, hours):
+    """UTC epoch-anchored OHLCV bars; available_at is the bucket close."""
+    seconds = int(hours) * 3600
+    buckets = {}
+    for bar in sorted(bars, key=lambda x: float(x['timestamp'])):
+        ts = int(float(bar['timestamp']))
+        start = (ts // (86400 if hours == 24 else seconds)) * (86400 if hours == 24 else seconds)
+        buckets.setdefault(start, []).append(bar)
+    result = []
+    for start, group in sorted(buckets.items()):
+        if hours != 24 and len(group) != hours:
+            continue
+        available_at = int(float(group[-1]['timestamp'])) + 3600 if hours == 24 else start + seconds
+        result.append({'timestamp': start, 'available_at': available_at,
+            'open': float(group[0]['open']), 'high': max(float(x['high']) for x in group),
+            'low': min(float(x['low']) for x in group), 'close': float(group[-1]['close']),
+            'volume': sum(float(x.get('volume', 0) or 0) for x in group)})
+    return result
+
+
+def add_mtf_features(rows, bars):
+    """Attach prior completed 4h/1d close-to-close trends as-of each hourly close."""
+    frames = {'4h': resample_timeframe(bars, 4), '1d': resample_timeframe(bars, 24)}
+    availability = {name: [float(item['available_at']) for item in frame]
+                    for name, frame in frames.items()}
+    for row in rows:
+        decision_at = float(bars[row['index']]['timestamp']) + 3600
+        for name, frame in frames.items():
+            idx = bisect_right(availability[name], decision_at) - 1
+            if idx <= 0:
+                row['features'][f'{name}_trend'] = 0.0
+            else:
+                row['features'][f'{name}_trend'] = (
+                    1.0 if float(frame[idx]['close']) >= float(frame[idx-1]['close']) else -1.0)
+    return rows
+
+def resolve_cost_profile(market, profiles=None, fallback_bps=4.0):
+    """spread_bps is full spread; commission/slippage are per side."""
+    profile = (profiles or {}).get(market)
+    if not profile:
+        return {'round_trip_bps': float(fallback_bps), 'is_instrument_specific': False,
+                'components_bps': {'fallback': float(fallback_bps)}}
+    components = {'spread': float(profile.get('spread_bps', 0.0)),
+        'commission': 2.0 * float(profile.get('commission_bps', 0.0)),
+        'slippage': 2.0 * float(profile.get('slippage_bps', 0.0)),
+        'financing': float(profile.get('financing_bps', 0.0))}
+    if any(v < 0 or not math.isfinite(v) for v in components.values()):
+        raise ValueError(f'Invalid transaction cost profile for {market}')
+    return {'round_trip_bps': sum(components.values()), 'is_instrument_specific': True,
+            'components_bps': components}
+
+
+def aggregate_fold_metrics(folds):
+    return _metrics([float(v) for fold in folds for v in fold.get('trade_returns_r', [])])
+
+
+def build_feature_rows(bars, lookback=50, horizon=24, use_mtf=True):
     """Features at i use bars <=i; label uses close[i+horizon]."""
     rows = []
     closes = [float(b['close']) for b in bars]
@@ -126,10 +183,12 @@ def _evaluate(rows, bars, model, threshold, horizon, cost_bps, boundary_index=No
         exit_price = float(bars[i+1+horizon]['close'])
         risk = max(1e-9, float(row['atr']) * 1.5, abs(entry) * 1e-6)
         gross_r = direction * (exit_price-entry) / risk
-        costs = (2.0 * cost_bps / 10000.0) * entry / risk
+        costs = (cost_bps / 10000.0) * entry / risk
         values.append(gross_r-costs)
         last_exit = i+horizon
-    return _metrics(values)
+    metrics = _metrics(values)
+    metrics['trade_returns_r'] = values
+    return metrics
 
 
 def compare_strategies(bars, *, train_size=1500, validation_size=250, test_size=250,
@@ -163,18 +222,8 @@ def compare_strategies(bars, *, train_size=1500, validation_size=250, test_size=
             fold_results[name].append({'threshold': selected, **tested})
     summary = {}
     for name, folds in fold_results.items():
-        all_values = []
-        # Fold summaries are aggregated by trade count weighted expectancy; do not
-        # manufacture a combined equity curve from disjoint asset/test windows.
-        n = sum(f['n_trades'] for f in folds)
-        summary[name] = {
-            'folds': len(folds), 'n_trades': n,
-            'expectancy_r': sum(f['expectancy_r']*f['n_trades'] for f in folds)/n if n else 0.0,
-            'total_r': sum(f['total_r'] for f in folds),
-            'win_rate': sum(f['win_rate']*f['n_trades'] for f in folds)/n if n else 0.0,
-            'profit_factor': None, 'max_drawdown_r': max((f['max_drawdown_r'] for f in folds), default=0.0),
-            'sharpe_per_trade': None, 'fold_details': folds,
-        }
+        pooled = aggregate_fold_metrics(folds)
+        summary[name] = {**pooled, 'folds': len(folds), 'fold_details': folds}
     return {'folds': len(splits), 'baseline': summary['baseline'], 'adaptive': summary['adaptive']}
 
 
@@ -205,28 +254,29 @@ def fetch_market_bars(market, interval='60m', period='2y'):
 def run_universe(markets=DEFAULT_MARKETS, *, interval='60m', period='2y',
                  train_size=1500, validation_size=250, test_size=250,
                  step=1000, lookback=50, horizon=24, cost_bps=4.0,
-                 min_validation_trades=5, output_dir='walk_forward_reports'):
+                 min_validation_trades=5, output_dir='walk_forward_reports', cost_profiles=None):
     output = Path(output_dir)
     output.mkdir(parents=True, exist_ok=True)
     rows_out = []
     for market in markets:
         try:
             bars, source = fetch_market_bars(market, interval, period)
+            cost_profile = resolve_cost_profile(market, cost_profiles, cost_bps)
             result = compare_strategies(bars, train_size=train_size,
                 validation_size=validation_size, test_size=test_size, step=step,
-                lookback=lookback, horizon=horizon, cost_bps=cost_bps,
+                lookback=lookback, horizon=horizon, cost_bps=cost_profile['round_trip_bps'],
                 min_validation_trades=min_validation_trades)
-            rows_out.append({'market': market, 'source': source, 'bars': len(bars),
+            rows_out.append({'market': market, 'source': source, 'bars': len(bars), 'cost_profile': cost_profile,
                 'baseline': result['baseline'], 'adaptive': result['adaptive'], 'error': None})
         except Exception as exc:
-            rows_out.append({'market': market, 'source': None, 'bars': 0,
+            rows_out.append({'market': market, 'source': None, 'bars': 0, 'cost_profile': None,
                 'baseline': {}, 'adaptive': {}, 'error': str(exc)})
     serializable = json.loads(json.dumps(rows_out, allow_nan=False, default=str))
     (output/'summary.json').write_text(json.dumps(serializable, indent=2, ensure_ascii=False), encoding='utf-8')
     with (output/'summary.csv').open('w', newline='', encoding='utf-8') as stream:
         writer = csv.DictWriter(stream, fieldnames=['market','source','bars','baseline_trades','baseline_expectancy_r',
             'baseline_win_rate','baseline_total_r','adaptive_trades','adaptive_expectancy_r',
-            'adaptive_win_rate','adaptive_total_r','error'])
+            'adaptive_win_rate','adaptive_total_r','cost_round_trip_bps','cost_is_instrument_specific','error'])
         writer.writeheader()
         for item in rows_out:
             b, a = item['baseline'], item['adaptive']
@@ -234,7 +284,9 @@ def run_universe(markets=DEFAULT_MARKETS, *, interval='60m', period='2y',
                 'baseline_trades': b.get('n_trades'), 'baseline_expectancy_r': b.get('expectancy_r'),
                 'baseline_win_rate': b.get('win_rate'), 'baseline_total_r': b.get('total_r'),
                 'adaptive_trades': a.get('n_trades'), 'adaptive_expectancy_r': a.get('expectancy_r'),
-                'adaptive_win_rate': a.get('win_rate'), 'adaptive_total_r': a.get('total_r'), 'error': item['error']})
+                'adaptive_win_rate': a.get('win_rate'), 'adaptive_total_r': a.get('total_r'),
+                'cost_round_trip_bps': (item.get('cost_profile') or {}).get('round_trip_bps'),
+                'cost_is_instrument_specific': (item.get('cost_profile') or {}).get('is_instrument_specific'), 'error': item['error']})
     return rows_out
 
 
@@ -249,17 +301,19 @@ def main():
     parser.add_argument('--step', type=int, default=1000)
     parser.add_argument('--lookback', type=int, default=50)
     parser.add_argument('--horizon', type=int, default=24)
-    parser.add_argument('--cost-bps', type=float, default=4.0, help='round-trip transaction cost in basis points; override per broker/instrument')
+    parser.add_argument('--cost-bps', type=float, default=4.0, help='fallback round-trip transaction cost in bps')
+    parser.add_argument('--cost-profiles', help='JSON map: market -> spread_bps, commission_bps, slippage_bps, financing_bps')
     parser.add_argument('--min-validation-trades', type=int, default=5)
     parser.add_argument('--output-dir', default='walk_forward_reports')
     args = parser.parse_args()
     if args.cost_bps < 0:
         parser.error('--cost-bps must be >= 0')
+    profiles = json.loads(Path(args.cost_profiles).read_text(encoding='utf-8')) if args.cost_profiles else None
     results = run_universe(args.markets, interval=args.interval, period=args.period,
         train_size=args.train_size, validation_size=args.validation_size,
         test_size=args.test_size, step=args.step, lookback=args.lookback,
         horizon=args.horizon, cost_bps=args.cost_bps,
-        min_validation_trades=args.min_validation_trades, output_dir=args.output_dir)
+        min_validation_trades=args.min_validation_trades, output_dir=args.output_dir, cost_profiles=profiles)
     for row in results:
         print(f"{row['market']}: source={row['source']} bars={row['bars']} error={row['error']}")
         if not row['error']:

@@ -187,8 +187,9 @@ Uczenie zapisuje append-only zdarzenia `signal_created`, `outcome_resolved`, `mo
 Skrypt `walk_forward_experiment.py` porównuje stały scoring bazowy z osobnym,
 trenowanym od zera modelem logistycznym. Nie modyfikuje plików wag `live` ani
 `shadow`. Wersja eksperymentu używa wspólnego interwału 60m dla wszystkich
-rynków, ponieważ retencja danych intraday różni się między dostawcami; nie jest
-to pełny backtest MTF.
+rynków, ponieważ retencja danych intraday różni się między dostawcami. Cechy
+4h i 1d są agregowane z tych świec i dołączane wyłącznie po zamknięciu świecy
+wyższego interwału (`available_at`); nie jest to niezależny feed 4h/1d.
 
 Uruchomienie lokalne (po instalacji zależności z `requirements.txt`):
 
@@ -201,18 +202,40 @@ Raporty `walk_forward_reports/summary.csv` i `summary.json` zawierają wyniki
 bazowe i adaptacyjne osobno dla każdego rynku. Przykład wybranych rynków:
 
 ```bash
-python walk_forward_experiment.py --markets EUR/USD S&P500 GOLD BITCOIN --period 2y --interval 60m --cost-bps 4
+python walk_forward_experiment.py --markets EUR/USD 'S&P500' GOLD BITCOIN --period 2y --interval 60m --cost-bps 4
 ```
 
-`--cost-bps` oznacza łączny koszt wejścia i wyjścia w punktach bazowych ceny.
-Domyślne 4 bps jest wyłącznie parametrem startowym do testu technicznego, a nie
-potwierdzonym kosztem brokera. Przed interpretacją wyników należy ustawić go
-zgodnie z rzeczywistym spreadem, prowizją, poślizgiem i finansowaniem każdego
-instrumentu. Jeden wspólny koszt dla wszystkich klas aktywów jest uproszczeniem.
+`--cost-bps` oznacza awaryjny łączny koszt wejścia i wyjścia w punktach bazowych.
+Można podać osobny profil dla każdego instrumentu przez `--cost-profiles costs.json`.
+Pola profilu: `spread_bps` (pełny spread), `commission_bps` i `slippage_bps`
+(wartość na jedną stronę) oraz `financing_bps` (łączny koszt finansowania dla
+przyjętego horyzontu). Skrypt sumuje te składniki i zapisuje je w CSV/JSON.
+Przykładowy format:
+
+```json
+{
+  "EUR/USD": {"spread_bps": 0.8, "commission_bps": 0.1, "slippage_bps": 0.2, "financing_bps": 0.0},
+  "BITCOIN": {"spread_bps": 2.0, "commission_bps": 1.0, "slippage_bps": 0.5, "financing_bps": 0.0}
+}
+```
+
+Wartości powyżej są wyłącznie przykładowe — nie są danymi brokera XTB ani
+potwierdzonymi kosztami instrumentów. Uzupełnij je na podstawie rzeczywistych
+warunków rachunku; brakujący profil używa `--cost-bps` i jest oznaczony jako
+fallback w raporcie.
 
 Domyślne okna są liczone w świecach 60m: train 1500, validation 250, test 250,
-przesunięcie 1000 (ogranicza koszt obliczeń; można zmienić `--step`). Ostatnie obserwacje treningowe są odcinane o horyzont
+przesunięcie 1000 (ogranicza koszt obliczeń; można zmienić `--step`). Ostatnie
+obserwacje treningowe są odcinane o horyzont
 prognozy (purge/embargo). Progi są wybierane wyłącznie na validation, a wyniki
 testowe nie uczestniczą w uczeniu ani selekcji progu. Brak danych lub zbyt mało
 transakcji walidacyjnych jest raportowane jako brak oceny, a nie jako zerowy
-wynik strategii.
+wynik strategii. Metryki zbiorcze (profit factor, expectancy, win rate,
+Sharpe i drawdown) są ponownie liczone z połączonych zwrotów transakcji OOS,
+a nie uśredniane z metryk foldów; krzywe kapitału foldów nie są sztucznie
+łączone w jedną sekwencję.
+
+Ostatni eksperyment po dodaniu cech MTF jest zapisany w `walk_forward_reports_mtf/`.
+Wykorzystuje Yahoo Finance fallback i testowy koszt 4 bps dla wszystkich rynków,
+więc nie jest kalibracją kosztów XTB. Wyniki pozostają eksploracyjne; adaptacyjny
+model nie uzyskał przewagi na większości badanych rynków i nie jest aktywowany w bocie.

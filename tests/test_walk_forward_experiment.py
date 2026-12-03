@@ -1,3 +1,5 @@
+# tests/test_walk_forward_experiment.py
+
 import unittest
 
 from walk_forward_experiment import LogisticModel, build_feature_rows, compare_strategies
@@ -41,3 +43,29 @@ class WalkForwardExperimentTests(unittest.TestCase):
 
 if __name__ == '__main__':
     unittest.main()
+
+class WalkForwardEnhancementTests(unittest.TestCase):
+    def test_resampled_timeframe_bars_are_only_available_after_close(self):
+        from walk_forward_experiment import resample_timeframe
+        bars = [{'open': 10+i, 'high': 11+i, 'low': 9+i, 'close': 10.5+i,
+                 'volume': 1, 'timestamp': i*3600} for i in range(8)]
+        four_hour = resample_timeframe(bars, 4)
+        self.assertEqual(len(four_hour), 2)
+        self.assertEqual(four_hour[0]['available_at'], 4*3600)
+        self.assertEqual(four_hour[0]['close'], bars[3]['close'])
+
+    def test_market_cost_profiles_override_common_fallback(self):
+        from walk_forward_experiment import resolve_cost_profile
+        profile = resolve_cost_profile('EUR/USD', {'EUR/USD': {'spread_bps': 1.2,
+            'commission_bps': 0.1, 'slippage_bps': 0.3, 'financing_bps': 0.4}})
+        self.assertAlmostEqual(profile['round_trip_bps'], 2.4)
+        self.assertTrue(profile['is_instrument_specific'])
+
+    def test_fold_metrics_are_recomputed_from_trade_returns(self):
+        from walk_forward_experiment import aggregate_fold_metrics
+        result = aggregate_fold_metrics([{'trade_returns_r': [1.0, -0.5]},
+                                         {'trade_returns_r': [-0.25, 0.75]}])
+        self.assertEqual(result['n_trades'], 4)
+        self.assertEqual(result['total_r'], 1.0)
+        self.assertEqual(result['expectancy_r'], 0.25)
+        self.assertAlmostEqual(result['profit_factor'], 7.0 / 3.0)
