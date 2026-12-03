@@ -182,6 +182,53 @@ folds = walk_forward_backtest(
 
 Uczenie zapisuje append-only zdarzenia `signal_created`, `outcome_resolved`, `model_update` do `learning_events.jsonl` lub `shadow_learning_events.jsonl`. Aktualizacje wag cech, wag interwałów, progów i statystyk są deduplikowane stabilnym `signal_id`. Near-miss jest oceniany na pełnej sekwencji świec OHLC; w jednej świecy obowiązuje konserwatywne SL-first. `FeatureWeights` uczy się z kierunku ruchu wynikającego ze zrealizowanego `net R`, a nie wyłącznie z etykiety TP/SL: uwzględnia również timeouty, odrzuca neutralne wyniki poniżej 0.10R i skaluje siłę aktualizacji wagą próbki `min(abs(net R), 1)`. `net R` w obecnym cyklu shadow uwzględnia szacowany spread, ale nie jest jeszcze pełnym kosztem brokera (np. prowizji, poślizgu i finansowania), dlatego uczenie pozostaje eksperymentalne i odseparowane od wag live.
 
+
+
+## Kontrolowany zbiór danych uczących
+
+`dataset_builder.py` tworzy wersjonowany, audytowalny snapshot danych z
+`signals_history.json`, `shadow_trades.jsonl` i `shadow_learning_events.jsonl`.
+Eksport nie aktualizuje wag modeli ani stanu live/shadow.
+
+```bash
+python dataset_builder.py
+```
+
+Wyniki:
+- `datasets/controlled_learning_dataset.jsonl` — jeden rekord na zamknięty
+  sygnał z wiarygodnym wektorem cech dostępnym w chwili utworzenia sygnału;
+- `datasets/controlled_learning_dataset_audit.json` — liczby źródłowe,
+  wykluczenia, pokrycie kosztów i ograniczenia danych.
+
+Każdy rekord ma `sample_id`, `observed_at`, `outcome_at`, kierunek, wynik
+zgłoszony przez historię, cechy punktowe oraz snapshot wsparcia/oporu. Pola
+rozszerzonej analizy S/R (odległość w ATR, siła i liczba testów strefy,
+zgodność interwałów, reakcja/wybicie/retest) są obecnie jawnie `null` — zostaną
+wypełnione dopiero przez przyszły kalkulator, który będzie liczył je wyłącznie
+z danych dostępnych w chwili sygnału.
+
+Zasady jakości:
+- nie łączymy historycznych `shadow_trades` z `feature_store` po samym
+  `signal_key`, ponieważ klucz instrument+kierunek nie identyfikuje pojedynczej
+  transakcji;
+- wymagamy zamkniętego wyniku, poprawnej kolejności timestampów, poprawnego
+  kierunku, skończonych wartości cech i zgodności znaku wyniku R z etykietą win/loss;
+- `reported_r_multiple` nie jest automatycznie uznawany za zweryfikowane `net_r`;
+  kwalifikacja do treningu wymaga jawnego `net_r` i kompletnych, potwierdzonych
+  kosztów prowizji, poślizgu i finansowania oraz flagi `costs_verified=true`;
+- rekordy bez kompletnych kosztów pozostają w zbiorze audytowym, ale
+  `training_eligible=false`.
+
+Można zmienić ścieżki wejściowe/wyjściowe przez argumenty CLI, np.:
+
+```bash
+python dataset_builder.py --signals-history signals_history.json \
+  --shadow-trades shadow_trades.jsonl \
+  --learning-events shadow_learning_events.jsonl \
+  --output datasets/controlled_learning_dataset.jsonl \
+  --audit datasets/controlled_learning_dataset_audit.json
+```
+
 ## Porównawczy walk-forward na rzeczywistych danych
 
 Skrypt `walk_forward_experiment.py` porównuje stały scoring bazowy z osobnym,
