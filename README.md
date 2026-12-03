@@ -299,5 +299,14 @@ ATR oraz etykietę zachowania ceny (m.in. rejection, breakout, retest).
 
 Analiza jest dołączona do wskaźników i może być zapisywana w danych shadow /
 kontrolowanym zbiorze. Nie dodaje punktów do live confidence score i nie
-zmienia decyzji transakcyjnych. Wielointerwałowa konfluencja pozostaje
-nieaktywna do czasu wdrożenia jawnego `available_at` dla każdego interwału.
+zmienia decyzji transakcyjnych.
+
+Konfluencja MTF jest liczona osobno dla 15m, 1h, 4h i 1D. Każda świeca musi
+mieć jawny czas dostępności: dla 15m/1h po długości interwału, dla 4h po
+zamknięciu ostatniej świecy godzinowej w agregacie, a dla 1D granicą jest
+następna świeca dzienna (ostatnia świeca używa konserwatywnego bufora 24h).
+Do analizy trafiają wyłącznie świece z `available_at <= decision_at`; brak
+znacznika czasu oznacza odrzucenie świecy. Wynik zawiera score [-1, 1], etykietę
+kierunku, odległości od stref w ATR oraz listę interwałów, które faktycznie
+wniosły wkład. Score jest zapisywany w sygnale i kontrolowanym zbiorze, ale
+nie trafia do produkcyjnego wektora cech ani do bieżącego scoringu.
