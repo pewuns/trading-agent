@@ -1,5 +1,5 @@
 """
-Backtest silnika scoringu z trading_bot.py na danych historycznych.
+Backtest uproszczonego scoringu z agent.py na danych historycznych.
 
 WAŻNE OGRANICZENIE: to jest backtest UPROSZCZONY - liczy scoring na
 POJEDYNCZYM interwale (świece przekazane w danych wejściowych), a nie pełną
@@ -27,7 +27,9 @@ w kolejności chronologicznej.
 import random
 import numpy as np
 
-import trading_bot as tb
+import agent as tb
+from backtest_engine import simulate_trade, chronological_walk_forward_splits
+from walk_forward import summarize_r_multiples
 
 
 def generate_synthetic_data(n=500, seed=7, drift=0.0, volatility=0.5):
@@ -117,35 +119,20 @@ def _score_at_index(bars, i, lookback=60):
     return long_conf, short_conf, ind
 
 
-def _simulate_trade(bars, entry_idx, direction, entry, stop_loss, take_profit, max_bars=96):
-    """Symuluje pojedynczy trade krok po kroku od entry_idx+1, aż trafi TP,
-    SL, albo upłynie max_bars świec (timeout). Zwraca (outcome, r_multiple)."""
-    risk_distance = abs(entry - stop_loss)
-    if risk_distance == 0:
-        return 'invalid', 0.0
-
-    for j in range(entry_idx + 1, min(entry_idx + 1 + max_bars, len(bars))):
-        bar = bars[j]
-        if direction == 'LONG':
-            if bar['low'] <= stop_loss:
-                return 'loss', (stop_loss - entry) / risk_distance
-            if bar['high'] >= take_profit:
-                return 'win', (take_profit - entry) / risk_distance
-        else:
-            if bar['high'] >= stop_loss:
-                return 'loss', (entry - stop_loss) / risk_distance
-            if bar['low'] <= take_profit:
-                return 'win', (entry - take_profit) / risk_distance
-
-    # timeout - zamknij po cenie z ostatniej dostępnej świecy w oknie
-    last_idx = min(entry_idx + max_bars, len(bars) - 1)
-    close_price = bars[last_idx]['close']
-    raw = (close_price - entry) if direction == 'LONG' else (entry - close_price)
-    return 'timeout', raw / risk_distance
+def _simulate_trade(bars, entry_idx, direction, entry, stop_loss, take_profit, max_bars=96,
+                    spread_abs=0.0, commission_abs=0.0, slippage_abs=0.0, financing_abs=0.0):
+    """Compatibility wrapper: next-bar entry, gap-aware fills and net R after costs."""
+    result = simulate_trade(
+        bars, entry_idx, direction, stop_loss, take_profit, max_bars=max_bars,
+        spread_abs=spread_abs, commission_abs=commission_abs,
+        slippage_abs=slippage_abs, financing_abs=financing_abs,
+    )
+    return result['outcome'], result['net_r']
 
 
 def run_backtest(bars, thresholds=(0.5, 0.6, 0.7, 0.8, 0.9), lookback=60,
-                  atr_sl_mult=1.5, atr_tp_mult=2.5, max_bars=96, cooldown_bars=5):
+                  atr_sl_mult=1.5, atr_tp_mult=2.5, max_bars=96, cooldown_bars=5,
+                  spread_abs=0.0, commission_abs=0.0, slippage_abs=0.0, financing_abs=0.0):
     """Przechodzi po danych historycznych bar po bar, generuje sygnały wg
     _score_at_index, symuluje wynik i agreguje statystyki DLA KAŻDEGO progu
     z `thresholds` osobno (żeby zobaczyć, jak win-rate/expectancy zmieniają
@@ -177,7 +164,10 @@ def run_backtest(bars, thresholds=(0.5, 0.6, 0.7, 0.8, 0.9), lookback=60,
             stop_loss = entry - atr_sl_mult * atr if direction == 'LONG' else entry + atr_sl_mult * atr
             take_profit = entry + atr_tp_mult * atr if direction == 'LONG' else entry - atr_tp_mult * atr
 
-            outcome, r_multiple = _simulate_trade(bars, i, direction, entry, stop_loss, take_profit, max_bars)
+            outcome, r_multiple = _simulate_trade(
+                bars, i, direction, entry, stop_loss, take_profit, max_bars,
+                spread_abs, commission_abs, slippage_abs, financing_abs,
+            )
             if outcome == 'invalid':
                 continue
             trades.append({'index': i, 'direction': direction, 'confidence': confidence,
@@ -201,6 +191,93 @@ def run_backtest(bars, thresholds=(0.5, 0.6, 0.7, 0.8, 0.9), lookback=60,
             'total_r': sum(t['r_multiple'] for t in trades),
         }
     return results
+
+
+def walk_forward_backtest(bars, thresholds=(0.5, 0.6, 0.7, 0.8), *,
+                          train_size=500, validation_size=150, test_size=100,
+                          step=100, embargo_bars=0, lookback=60, max_bars=96,
+                          cooldown_bars=5, min_validation_trades=10,
+                          atr_sl_mult=1.5, atr_tp_mult=2.5,
+                          spread_abs=0.0, commission_abs=0.0, slippage_abs=0.0,
+                          financing_abs=0.0):
+    """Calibrate the confidence threshold on validation, then evaluate once on OOS test.
+
+    This is threshold-only walk-forward for the current fixed heuristic scorer;
+    it does not pretend that the current numeric FeatureWeights model is trained
+    by this historical run. Signal features use bars up to the signal close and
+    trade simulation is clipped to the relevant validation/test boundary.
+    """
+    splits = chronological_walk_forward_splits(
+        len(bars), train_size=train_size, validation_size=validation_size,
+        test_size=test_size, step=step,
+    )
+    folds = []
+
+    def evaluate_range(start, boundary_stop, threshold):
+        trades, last_trade_idx = [], -cooldown_bars - 1
+        for index in range(max(start, lookback), min(boundary_stop - 1, len(bars) - 1)):
+            if index - last_trade_idx < cooldown_bars:
+                continue
+            scored = _score_at_index(bars, index, lookback)
+            if not scored:
+                continue
+            long_conf, short_conf, indicators = scored
+            if long_conf < threshold and short_conf < threshold:
+                continue
+            direction = 'LONG' if long_conf >= short_conf else 'SHORT'
+            confidence = max(long_conf, short_conf)
+            entry = indicators['price']
+            atr = indicators.get('atr') or 0
+            if atr <= 0:
+                continue
+            stop_loss = entry - atr_sl_mult * atr if direction == 'LONG' else entry + atr_sl_mult * atr
+            target = entry + atr_tp_mult * atr if direction == 'LONG' else entry - atr_tp_mult * atr
+            available_horizon = min(max_bars, boundary_stop - index - 1)
+            if available_horizon <= 0:
+                continue
+            outcome, net_r = _simulate_trade(
+                bars[:boundary_stop], index, direction, stop_loss, target, available_horizon,
+                spread_abs, commission_abs, slippage_abs, financing_abs,
+            )
+            if outcome == 'invalid':
+                continue
+            trades.append({'outcome': outcome, 'r_multiple': net_r,
+                           'direction': direction, 'confidence': confidence, 'index': index})
+            last_trade_idx = index
+        metrics = summarize_r_multiples([trade['r_multiple'] for trade in trades])
+        metrics.update({
+            'wins': sum(trade['outcome'] == 'win' for trade in trades),
+            'losses': sum(trade['outcome'] == 'loss' for trade in trades),
+            'timeouts': sum(trade['outcome'] == 'timeout' for trade in trades),
+        })
+        return metrics
+
+    for train, validation, test in splits:
+        val_start, val_stop = validation.start + embargo_bars, validation.stop - embargo_bars
+        test_start = test.start + embargo_bars
+        if val_start >= val_stop or test_start >= test.stop:
+            continue
+        candidates = []
+        validation_by_threshold = {}
+        for threshold in thresholds:
+            metrics = evaluate_range(val_start, val_stop, threshold)
+            validation_by_threshold[threshold] = metrics
+            if metrics['n_trades'] >= min_validation_trades:
+                candidates.append((metrics['expectancy_r'], threshold))
+        if not candidates:
+            folds.append({'status': 'insufficient_validation', 'train': train,
+                          'validation': validation, 'test': test,
+                          'validation_by_threshold': validation_by_threshold})
+            continue
+        _, selected = max(candidates, key=lambda item: item[0])
+        test_metrics = evaluate_range(test_start, test.stop, selected)
+        folds.append({
+            'status': 'evaluated', 'train': train, 'validation': validation, 'test': test,
+            'selected_threshold': selected,
+            'validation_metrics': validation_by_threshold[selected],
+            'test_metrics': test_metrics,
+        })
+    return folds
 
 
 def print_report(results):
@@ -268,14 +345,25 @@ def fetch_and_backtest_yahoo(market_name, interval='60m', range_period='2y',
         raise ValueError(f"Nieznany rynek '{market_name}'. Dostępne: {list(tb.MARKETS.keys())}")
 
     print(f"Pobieram historię {market_name} z Yahoo Finance, interwał {interval}, zakres {range_period}...")
-    data = tb.get_market_data(market_info['symbol'], interval=interval, range_period=range_period)
+    data, source = tb.get_price_data(
+        market_name, market_info['symbol'], interval=interval, range_period=range_period
+    )
     if not data:
-        raise RuntimeError("Nie udało się pobrać danych z Yahoo Finance.")
+        raise RuntimeError("Nie udało się pobrać danych historycznych z dostępnych źródeł.")
 
-    bars = [
-        {'open': o, 'high': h, 'low': l, 'close': c, 'volume': v}
-        for o, h, l, c, v in zip(data['opens'], data['highs'], data['lows'], data['prices'], data['volumes'])
-    ]
+    # Budujemy rekordy wierszami, zachowując timestampy i spójność OHLCV.
+    fields = ('opens', 'highs', 'lows', 'prices', 'volumes')
+    rows = zip(*(data.get(field, []) for field in fields))
+    timestamps = data.get('timestamps', [])
+    bars = []
+    for index, (open_price, high, low, close, volume) in enumerate(rows):
+        bar = {'open': open_price, 'high': high, 'low': low,
+               'close': close, 'volume': volume}
+        if index < len(timestamps):
+            bar['timestamp'] = timestamps[index]
+        bars.append(bar)
+    if len(bars) < 61:
+        raise RuntimeError(f"Za mało poprawnych świec do backtestu: {len(bars)} (źródło: {source}).")
     print(f"Pobrano {len(bars)} świec. Uruchamiam backtest...")
     results = run_backtest(bars, thresholds=thresholds, **run_backtest_kwargs)
     print_report(results)

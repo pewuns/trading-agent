@@ -20,126 +20,91 @@ from collections import defaultdict
 import agent as tb
 from config import RunMode
 from modes import log_backtest_results
+from backtest_engine import align_timeframes_at, simulate_trade
 
 
 logger = logging.getLogger('trading_bot')
 
 
 def fetch_all_timeframes_yahoo(market_name: str, range_period='2y'):
-    """
-    Pobiera świece ze wszystkich 5 interwałów z Yahoo Finance.
-    Zwraca {tf_name: [bars]} wyrównane czasowo (wspólny period).
+    """Fetch MTF history through the production data router, preserving UTC timestamps.
+
+    Yahoo intraday retention is shorter than daily retention, so each timeframe
+    uses the configured production range rather than forcing an invalid 2y range.
     """
     market_info = tb.MARKETS.get(market_name)
     if not market_info:
         raise ValueError(f"Nieznany rynek: {market_name}")
-    
+
     all_data = {}
-    
+    raw_60m = None
     for tf_name, tf_config in tb.TIMEFRAMES.items():
-        print(f"  Pobieram {market_name} interwał {tf_name}...")
-        
-        # Pobierz surowe dane
-        data = tb.get_market_data(
-            market_info['symbol'],
-            interval=tf_config['interval'],
-            range_period=range_period
-        )
-        
+        interval = tf_config['interval']
+        fetch_range = tf_config['range']
+        if interval == '60m':
+            if raw_60m is None:
+                raw_60m, _source = tb.get_price_data(market_name, market_info['symbol'], interval, fetch_range)
+            data = raw_60m
+        else:
+            data, _source = tb.get_price_data(market_name, market_info['symbol'], interval, fetch_range)
         if not data:
-            logger.warning(f"Nie udało się pobrać danych dla {tf_name}")
+            logger.warning(f"Brak danych dla {tf_name}")
             continue
-        
-        # Jeśli to interwał 4h, agreguj z 60m
         if tf_config.get('resample_from_60m'):
-            if '60m' not in all_data:
-                # Pobierz świeżo
-                data_60m = tb.get_market_data(
-                    market_info['symbol'],
-                    interval='60m',
-                    range_period=range_period
-                )
-            else:
-                data_60m = all_data.get('_raw_60m')
-            
-            if data_60m:
-                data = tb.resample_ohlcv(data_60m, tf_config['resample_from_60m'])
-        
-        # Konwertuj na listę słowników {open, high, low, close, volume}
+            data = tb.resample_ohlcv(raw_60m, tf_config['resample_from_60m']) if raw_60m else None
+        if not data:
+            continue
+
+        timestamps = data.get('timestamps', [])
+        duration_seconds = {'5m': 300, '15m': 900, '60m': 3600, '1d': 86400}.get(interval)
+        if not timestamps or not duration_seconds:
+            logger.warning(f"Pominięto {tf_name}: brak kompletnych timestampów")
+            continue
         bars = []
-        if data and data.get('prices'):
-            for o, h, l, c, v in zip(
-                data.get('opens', []),
-                data.get('highs', []),
-                data.get('lows', []),
-                data.get('prices', []),
-                data.get('volumes', [])
-            ):
-                bars.append({
-                    'open': o,
-                    'high': h,
-                    'low': l,
-                    'close': c,
-                    'volume': v,
-                })
-        
+        for o, h, l, c, v, ts in zip(data['opens'], data['highs'], data['lows'],
+                                     data['prices'], data['volumes'], timestamps):
+            bars.append({
+                'open': o, 'high': h, 'low': l, 'close': c, 'volume': v,
+                'timestamp': float(ts), 'available_at': float(ts) + duration_seconds,
+            })
         if bars:
             all_data[tf_name] = bars
-            logger.info(f"  {tf_name}: pobrano {len(bars)} świec")
-    
+            logger.info(f"  {tf_name}: {len(bars)} timestamped bars")
     return all_data
 
 
 def _score_at_bar_mtf(all_tf_data: dict, bar_idx_15m: int, lookback_per_tf: dict):
-    """
-    Liczy pełny scoring wielointerwałowy przy indeksie bar_idx_15m (główny interwał).
-    
-    Dla każdego TF wyciąga ostatnie N świec (zdefiniowano w lookback_per_tf),
-    liczy wskaźniki, a następnie wykonuje pełną analizę MTF.
-    
-    Zwraca: (long_conf, short_conf, timeframe_indicators, combined_mtf) albo None
-    """
+    """Score only from bars whose explicit close/availability time has passed."""
     if '15m' not in all_tf_data or bar_idx_15m >= len(all_tf_data['15m']):
         return None
-    
+    decision_at = all_tf_data['15m'][bar_idx_15m].get('available_at')
+    if decision_at is None:
+        return None
+    latest = align_timeframes_at(all_tf_data, decision_at)
     tf_indicators = {}
-    
-    # Dla każdego interwału wyciągnij okno historii
     for tf_name, bars in all_tf_data.items():
-        min_bars = lookback_per_tf.get(tf_name, 50)
-        if bar_idx_15m < min_bars or len(bars) == 0:
+        selected = latest.get(tf_name)
+        if selected is None:
             tf_indicators[tf_name] = None
             continue
-        
-        # Mapowanie indeksu 15m -> indeks w danym TF
-        # Heurystyka: jeśli 15m ma index i, to w 1h mamy index ~i/4 itp.
-        tf_size = tb.TIMEFRAMES.get(tf_name, {}).get('interval', '15m')
-        ratio = _get_time_ratio(tf_size)
-        tf_idx = max(0, bar_idx_15m // ratio)
-        tf_idx = min(tf_idx, len(bars) - 1)
-        
-        # Wyciągnij okno
-        window_start = max(0, tf_idx - min_bars)
-        window = bars[window_start:tf_idx + 1]
-        
-        if len(window) < 10:
+        selected_index = next(index for index, bar in enumerate(bars) if bar is selected)
+        min_bars = lookback_per_tf.get(tf_name, 50)
+        window = bars[max(0, selected_index - min_bars + 1):selected_index + 1]
+        if len(window) < min_bars:
+            tf_indicators[tf_name] = None
             continue
-        
-        # Konwertuj na format danych
         data = {
-            'opens': [b['open'] for b in window],
-            'highs': [b['high'] for b in window],
-            'lows': [b['low'] for b in window],
-            'prices': [b['close'] for b in window],
+            'opens': [b['open'] for b in window], 'highs': [b['high'] for b in window],
+            'lows': [b['low'] for b in window], 'prices': [b['close'] for b in window],
             'volumes': [b['volume'] for b in window],
         }
-        
         ind = tb.calculate_base_indicators(data)
         if ind:
             ind['weight'] = tb.TIMEFRAMES[tf_name]['default_weight']
             ind['trend'] = tb.determine_trend(ind)
             tf_indicators[tf_name] = ind
-    
+    if not tf_indicators.get('15m'):
+        return None
     # Połącz analizę wielointerwałową
     combined = tb.combine_timeframe_analysis(tf_indicators)
     if not combined:
@@ -224,45 +189,21 @@ def _score_at_bar_mtf(all_tf_data: dict, bar_idx_15m: int, lookback_per_tf: dict
     return long_conf, short_conf, tf_indicators, combined
 
 
-def _get_time_ratio(interval: str) -> int:
-    """Zwraca ile interwałów 15m = 1 bar w tym interwale."""
-    ratios = {
-        '5m': 3,    # 3x 5m = 15m
-        '15m': 1,
-        '60m': 4,   # 4x 15m = 1h
-        '1d': 96,   # 96x 15m = 1d
-    }
-    return ratios.get(interval, 1)
 
 
-def _simulate_trade_mtf(bars, entry_idx, direction, entry, stop_loss, take_profit, max_bars=96):
-    """Identyczny do backtest.py - symuluje pojedynczy trade."""
-    risk_distance = abs(entry - stop_loss)
-    if risk_distance == 0:
-        return 'invalid', 0.0
-    
-    for j in range(entry_idx + 1, min(entry_idx + 1 + max_bars, len(bars))):
-        bar = bars[j]
-        if direction == 'LONG':
-            if bar['low'] <= stop_loss:
-                return 'loss', (stop_loss - entry) / risk_distance
-            if bar['high'] >= take_profit:
-                return 'win', (take_profit - entry) / risk_distance
-        else:
-            if bar['high'] >= stop_loss:
-                return 'loss', (entry - stop_loss) / risk_distance
-            if bar['low'] <= take_profit:
-                return 'win', (entry - take_profit) / risk_distance
-    
-    # timeout
-    last_idx = min(entry_idx + max_bars, len(bars) - 1)
-    close_price = bars[last_idx]['close']
-    raw = (close_price - entry) if direction == 'LONG' else (entry - close_price)
-    return 'timeout', raw / risk_distance
+def _simulate_trade_mtf(bars, entry_idx, direction, entry, stop_loss, take_profit,
+                        max_bars=96, spread_abs=0.0, commission_abs=0.0, slippage_abs=0.0):
+    """Shared conservative fill model used by the single-timeframe engine too."""
+    result = simulate_trade(
+        bars, entry_idx, direction, stop_loss, take_profit, max_bars=max_bars,
+        spread_abs=spread_abs, commission_abs=commission_abs, slippage_abs=slippage_abs,
+    )
+    return result['outcome'], result['net_r']
 
 
 def run_backtest_mtf(all_tf_data: dict, thresholds=(0.5, 0.6, 0.7, 0.8, 0.9),
-                      atr_sl_mult=1.5, atr_tp_mult=2.5, max_bars=96, cooldown_bars=5):
+                      atr_sl_mult=1.5, atr_tp_mult=2.5, max_bars=96, cooldown_bars=5,
+                      spread_abs=0.0, commission_abs=0.0, slippage_abs=0.0):
     """
     Główny backtest MTF.
     - Głównym interwałem jest 15m
@@ -287,7 +228,7 @@ def run_backtest_mtf(all_tf_data: dict, thresholds=(0.5, 0.6, 0.7, 0.8, 0.9),
         trades = []
         last_trade_idx = -cooldown_bars - 1
         
-        for i in range(max(lookback_per_tf.values()), len(bars_15m) - 1):
+        for i in range(lookback_per_tf['15m'], len(bars_15m) - 1):
             if i - last_trade_idx < cooldown_bars:
                 continue
             
@@ -311,7 +252,10 @@ def run_backtest_mtf(all_tf_data: dict, thresholds=(0.5, 0.6, 0.7, 0.8, 0.9),
             stop_loss = entry - atr_sl_mult * atr if direction == 'LONG' else entry + atr_sl_mult * atr
             take_profit = entry + atr_tp_mult * atr if direction == 'LONG' else entry - atr_tp_mult * atr
             
-            outcome, r_multiple = _simulate_trade_mtf(bars_15m, i, direction, entry, stop_loss, take_profit, max_bars)
+            outcome, r_multiple = _simulate_trade_mtf(
+                bars_15m, i, direction, entry, stop_loss, take_profit, max_bars,
+                spread_abs, commission_abs, slippage_abs,
+            )
             if outcome == 'invalid':
                 continue
             

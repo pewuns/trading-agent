@@ -1,0 +1,118 @@
+"""Deterministic, timestamp-aware primitives shared by historical research tools.
+
+All timestamps must describe UTC instants (aware datetimes or epoch seconds).
+A timeframe bar is usable only at its explicit ``available_at`` close time.
+"""
+from bisect import bisect_right
+from datetime import datetime, timezone
+from typing import NamedTuple
+import math
+
+
+class IndexSplit(NamedTuple):
+    start: int
+    stop: int
+
+
+def _utc(value):
+    if isinstance(value, (int, float)):
+        return datetime.fromtimestamp(value, tz=timezone.utc)
+    if isinstance(value, str):
+        value = datetime.fromisoformat(value.replace('Z', '+00:00'))
+    if not isinstance(value, datetime):
+        raise TypeError('timestamp must be datetime, ISO string, or epoch seconds')
+    if value.tzinfo is None:
+        raise ValueError('timestamp must be timezone-aware')
+    return value.astimezone(timezone.utc)
+
+
+def align_timeframes_at(timeframes, decision_at):
+    """Return the latest completed bar per timeframe, never a future/incomplete bar."""
+    decision = _utc(decision_at)
+    aligned = {}
+    for name, bars in timeframes.items():
+        ordered = sorted(bars, key=lambda bar: _utc(bar['available_at']))
+        available = [_utc(bar['available_at']) for bar in ordered]
+        idx = bisect_right(available, decision) - 1
+        aligned[name] = ordered[idx] if idx >= 0 else None
+    return aligned
+
+
+def simulate_trade(bars, signal_index, direction, stop_loss, take_profit, *,
+                   max_bars=96, spread_abs=0.0, commission_abs=0.0,
+                   slippage_abs=0.0, financing_abs=0.0):
+    """Simulate a trade entering at the NEXT bar open with conservative fills.
+
+    Cost parameters are absolute price units per side; commission_abs is charged
+    on both entry and exit. Stop wins if both stop and target occur in one OHLC bar.
+    Gaps through a stop are filled at the worse opening price, not at the stop.
+    """
+    if direction not in ('LONG', 'SHORT'):
+        raise ValueError('direction must be LONG or SHORT')
+    entry_index = signal_index + 1
+    if entry_index >= len(bars):
+        return {'outcome': 'invalid', 'gross_r': 0.0, 'net_r': 0.0}
+    next_bar = bars[entry_index]
+    half_spread = max(0.0, float(spread_abs)) / 2.0
+    slip = max(0.0, float(slippage_abs))
+    commission = max(0.0, float(commission_abs))
+    financing = max(0.0, float(financing_abs))
+    raw_entry = float(next_bar['open'])
+    entry = raw_entry + half_spread + slip if direction == 'LONG' else raw_entry - half_spread - slip
+    stop_loss, take_profit = float(stop_loss), float(take_profit)
+    risk = abs(entry - stop_loss)
+    if risk <= 0 or not math.isfinite(risk):
+        return {'outcome': 'invalid', 'gross_r': 0.0, 'net_r': 0.0}
+
+    outcome, raw_exit = 'timeout', float(bars[min(entry_index + max_bars - 1, len(bars) - 1)]['close'])
+    last_index = min(entry_index + max_bars, len(bars))
+    for bar in bars[entry_index:last_index]:
+        op, hi, lo = float(bar['open']), float(bar['high']), float(bar['low'])
+        if direction == 'LONG':
+            stop_hit, target_hit = lo <= stop_loss, hi >= take_profit
+            if stop_hit:
+                outcome, raw_exit = 'loss', min(op, stop_loss)
+                break
+            if target_hit:
+                outcome, raw_exit = 'win', take_profit
+                break
+        else:
+            stop_hit, target_hit = hi >= stop_loss, lo <= take_profit
+            if stop_hit:
+                outcome, raw_exit = 'loss', max(op, stop_loss)
+                break
+            if target_hit:
+                outcome, raw_exit = 'win', take_profit
+                break
+
+    exit_price = raw_exit - half_spread - slip if direction == 'LONG' else raw_exit + half_spread + slip
+    gross = (raw_exit - entry) / risk if direction == 'LONG' else (entry - raw_exit) / risk
+    costs_r = (spread_abs + 2 * slip + 2 * commission + financing) / risk
+    net = gross - (2 * half_spread + 2 * slip + 2 * commission + financing) / risk
+    return {
+        'outcome': outcome, 'entry_index': entry_index, 'entry_price': entry,
+        'exit_price': exit_price, 'gross_r': gross, 'costs_r': costs_r,
+        'net_r': net, 'bars_held': min(max_bars, len(bars) - entry_index),
+    }
+
+
+def chronological_walk_forward_splits(n_rows, *, train_size, validation_size,
+                                      test_size, step=None):
+    """Expanding chronological train/validation/test windows using half-open indices."""
+    sizes = (n_rows, train_size, validation_size, test_size)
+    if any(not isinstance(value, int) or value < 0 for value in sizes):
+        raise ValueError('row counts and split sizes must be non-negative integers')
+    if min(train_size, validation_size, test_size) <= 0:
+        raise ValueError('train, validation and test sizes must be positive')
+    step = test_size if step is None else step
+    if not isinstance(step, int) or step <= 0:
+        raise ValueError('step must be a positive integer')
+    splits = []
+    train_end = train_size
+    while train_end + validation_size + test_size <= n_rows:
+        val_end = train_end + validation_size
+        test_end = val_end + test_size
+        splits.append((IndexSplit(0, train_end), IndexSplit(train_end, val_end),
+                       IndexSplit(val_end, test_end)))
+        train_end += step
+    return splits

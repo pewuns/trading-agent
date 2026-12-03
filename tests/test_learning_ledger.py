@@ -1,0 +1,79 @@
+import json
+import tempfile
+import unittest
+from pathlib import Path
+
+from learning import LearningLedger
+
+
+class LearningLedgerTests(unittest.TestCase):
+    def test_signal_outcome_and_model_update_events_are_linked_and_idempotent(self):
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / 'learning.jsonl'
+            ledger = LearningLedger(str(path))
+            signal = {'signal_id': 's-1', 'name': 'BTC', 'direction': 'LONG',
+                      'timestamp': '2026-01-01T00:00:00+00:00', 'features': {'rsi': 0.2}}
+            self.assertTrue(ledger.record('signal_created', 's-1', signal))
+            self.assertFalse(ledger.record('signal_created', 's-1', signal))
+            self.assertTrue(ledger.record('outcome_resolved', 's-1', {'net_r': 1.2}))
+            self.assertFalse(ledger.record('outcome_resolved', 's-1', {'net_r': 1.2}))
+            self.assertTrue(ledger.record('model_update', 's-1:feature', {'signal_id': 's-1'}))
+            rows = [json.loads(line) for line in path.read_text().splitlines()]
+            self.assertEqual([row['event'] for row in rows],
+                             ['signal_created', 'outcome_resolved', 'model_update'])
+            self.assertEqual(rows[1]['signal_id'], rows[2]['signal_id'])
+
+
+if __name__ == '__main__':
+    unittest.main()
+
+class LearningGuardTests(unittest.TestCase):
+    def test_feature_update_rejects_non_boolean_label_and_deduplicates_signal(self):
+        import agent
+        with tempfile.TemporaryDirectory() as directory:
+            model = agent.FeatureWeights(str(Path(directory) / 'weights.json'))
+            with self.assertRaises(TypeError):
+                model.update({'rsi': 0.2}, 1)
+            self.assertTrue(model.update({'rsi': 0.2}, True, update_id='signal-1'))
+            before = model.n_samples
+            self.assertFalse(model.update({'rsi': 0.2}, True, update_id='signal-1'))
+            self.assertEqual(model.n_samples, before)
+
+    def test_adaptive_threshold_rejects_boolean_r_and_invalid_confidence(self):
+        import agent
+        with tempfile.TemporaryDirectory() as directory:
+            model = agent.AdaptiveThreshold(str(Path(directory) / 'thresholds.json'))
+            model.record_outcome('BTC', 0.6, False)
+            model.record_outcome('BTC', True, 1.0)
+            self.assertNotIn('BTC', model.data)
+
+class LearningIdempotencyTests(unittest.TestCase):
+    def test_adaptive_threshold_does_not_double_count_same_signal(self):
+        import agent
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / 'thresholds.json'
+            model = agent.AdaptiveThreshold(str(path))
+            self.assertTrue(model.record_outcome('BTC', 0.6, 1.0, update_id='signal-2'))
+            self.assertFalse(model.record_outcome('BTC', 0.6, 1.0, update_id='signal-2'))
+            self.assertEqual(len(model.data['BTC']['history']), 1)
+            restored = agent.AdaptiveThreshold(str(path))
+            self.assertFalse(restored.record_outcome('BTC', 0.6, 1.0, update_id='signal-2'))
+
+    def test_performance_stats_deduplicate_by_signal_id(self):
+        import agent
+        with tempfile.TemporaryDirectory() as directory:
+            stats = agent.PerformanceStats(str(Path(directory) / 'stats.json'))
+            self.assertTrue(stats.record('win', 1.0, signal_id='signal-3'))
+            self.assertFalse(stats.record('win', 1.0, signal_id='signal-3'))
+            self.assertEqual(len(stats.records), 1)
+
+    def test_timeframe_weights_deduplicate_by_signal_id(self):
+        import agent
+        with tempfile.TemporaryDirectory() as directory:
+            weights = agent.TimeframeWeights(str(Path(directory) / 'weights.json'))
+            signal = {'signal_id': 'signal-4', 'direction': 'LONG',
+                      'timeframe_trends': {'15m': 'UP'}}
+            weights.update_from_outcome(signal, 'win')
+            count = weights.update_counts['15m']
+            weights.update_from_outcome(signal, 'win')
+            self.assertEqual(weights.update_counts['15m'], count)

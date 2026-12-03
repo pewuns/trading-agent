@@ -16,6 +16,7 @@ import tempfile
 import uuid
 from email.utils import parsedate_to_datetime
 import shutil
+from learning import LearningLedger
 from market_intelligence import (is_market_open, should_run_hourly, score_trend_candidates,
                                  should_run_morning_report, should_send_alert)
 
@@ -100,6 +101,8 @@ SHADOW_SIGNAL_ARCHIVE_FILE = 'shadow_signal_archive.jsonl'
 SHADOW_AI_MEMORY_FILE = 'shadow_ai_memory.json'
 SHADOW_FEATURE_STORE_FILE = 'shadow_feature_store.jsonl'
 SHADOW_LOG_FILE = 'shadow_scoring_log.jsonl'
+LEARNING_EVENTS_FILE = 'learning_events.jsonl'
+SHADOW_LEARNING_EVENTS_FILE = 'shadow_learning_events.jsonl'
 LOG_MAINTENANCE_STATE_FILE = 'log_maintenance_state.json'
 HEARTBEAT_STATE_FILE = 'telegram_heartbeat_state.json'
 
@@ -1016,6 +1019,7 @@ class TimeframeWeights:
         state = self.load()
         self.weights = state['weights']
         self.update_counts = state['update_counts']
+        self.processed_update_ids = set(state.get('processed_update_ids', []))
 
     def load(self):
         try:
@@ -1025,6 +1029,7 @@ class TimeframeWeights:
                     # kompatybilność wsteczna: stary format to płaski dict wag
                     if 'weights' not in loaded:
                         loaded = {'weights': loaded, 'update_counts': {}}
+                    loaded.setdefault('processed_update_ids', [])
                     for tf, cfg in TIMEFRAMES.items():
                         loaded['weights'].setdefault(tf, cfg['default_weight'])
                         loaded['update_counts'].setdefault(tf, 0)
@@ -1034,12 +1039,14 @@ class TimeframeWeights:
         return {
             'weights': {tf: config['default_weight'] for tf, config in TIMEFRAMES.items()},
             'update_counts': {tf: 0 for tf in TIMEFRAMES},
+            'processed_update_ids': [],
         }
 
     def save(self):
         try:
             with open(self.file_path, 'w') as f:
-                json.dump({'weights': self.weights, 'update_counts': self.update_counts}, f, indent=2)
+                json.dump({'weights': self.weights, 'update_counts': self.update_counts,
+                       'processed_update_ids': sorted(self.processed_update_ids)[-5000:]}, f, indent=2)
         except Exception as e:
             logger.error(f"Nie udało się zapisać {self.file_path}: {e}")
 
@@ -1048,6 +1055,9 @@ class TimeframeWeights:
 
     def update_from_outcome(self, signal, outcome):
         if outcome not in ('win', 'loss'):
+            return
+        update_id = signal.get('signal_id')
+        if update_id and update_id in getattr(self, 'processed_update_ids', set()):
             return
         tf_trends = signal.get('timeframe_trends', {})
         direction = signal.get('direction')
@@ -1066,6 +1076,8 @@ class TimeframeWeights:
             self.weights[tf] = max(self.MIN_WEIGHT, min(self.MAX_WEIGHT, self.weights[tf] + delta))
             self.update_counts[tf] = n + 1
 
+        if update_id:
+            self.processed_update_ids.add(str(update_id))
         total = sum(self.weights.values())
         if total > 0:
             for tf in self.weights:
@@ -1098,21 +1110,26 @@ class FeatureWeights:
         self.weights = state['weights']
         self.bias = state['bias']
         self.n_samples = state['n_samples']
+        self.processed_update_ids = set(state.get('processed_update_ids', []))
         self.base_learning_rate = 0.05
 
     def load(self):
         try:
             if os.path.exists(self.file_path):
                 with open(self.file_path, 'r') as f:
-                    return json.load(f)
+                    state = json.load(f)
+                    state.setdefault('processed_update_ids', [])
+                    return state
         except Exception as e:
             logger.warning(f"Nie udało się wczytać {self.file_path}: {e}")
-        return {'weights': {f: 0.0 for f in self.FEATURE_NAMES}, 'bias': 0.0, 'n_samples': 0}
+        return {'weights': {f: 0.0 for f in self.FEATURE_NAMES}, 'bias': 0.0,
+                'n_samples': 0, 'processed_update_ids': []}
 
     def save(self):
         try:
             with open(self.file_path, 'w') as f:
-                json.dump({'weights': self.weights, 'bias': self.bias, 'n_samples': self.n_samples}, f, indent=2)
+                json.dump({'weights': self.weights, 'bias': self.bias, 'n_samples': self.n_samples,
+                       'processed_update_ids': sorted(self.processed_update_ids)[-5000:]}, f, indent=2)
         except Exception as e:
             logger.error(f"Nie udało się zapisać {self.file_path}: {e}")
 
@@ -1124,7 +1141,7 @@ class FeatureWeights:
         z = max(-30.0, min(30.0, z))  # zabezpieczenie przed przepełnieniem exp()
         return 1.0 / (1.0 + np.exp(-z))
 
-    def update(self, features, went_up, weight=1.0):
+    def update(self, features, went_up, weight=1.0, update_id=None):
         """went_up: True jeśli faktyczny ruch rynku był w górę, False jeśli w dół.
         (Ustalane z outcome + direction sygnału - patrz SignalManager.evaluate_open_signals).
 
@@ -1141,6 +1158,17 @@ class FeatureWeights:
         liczby "pełnowartościowych" obserwacji. Teraz n_samples rośnie o `weight`,
         więc 4 near-missy (0.25 każdy) liczą się tyle co 1 realny sygnał - spójnie
         z tym, jak słabo pojedynczy near-miss wpływa na same wagi."""
+        if type(went_up) is not bool:
+            raise TypeError('went_up must be bool')
+        if not isinstance(weight, (int, float)) or isinstance(weight, bool) or not np.isfinite(weight) or not 0 < weight <= 1:
+            raise ValueError('weight must be finite and in (0, 1]')
+        if not isinstance(features, dict) or any(
+            not isinstance(value, (int, float)) or isinstance(value, bool) or not np.isfinite(value)
+            for value in features.values()
+        ):
+            raise ValueError('features must contain only finite numeric values')
+        if update_id is not None and str(update_id) in self.processed_update_ids:
+            return False
         y = 1.0 if went_up else 0.0
         p = self.predict_proba_up(features)
         error = p - y
@@ -1150,7 +1178,10 @@ class FeatureWeights:
             self.weights[k] = self.weights.get(k, 0.0) - lr * error * v
         self.bias -= lr * error
         self.n_samples += weight
+        if update_id is not None:
+            self.processed_update_ids.add(str(update_id))
         self.save()
+        return True
 
 
 def build_feature_vector(ind, combined, news_analysis, divergences, macro_analysis=None, chart_ai_analysis=None):
@@ -1227,12 +1258,14 @@ class AdaptiveThreshold:
     def __init__(self, file_path=ADAPTIVE_THRESHOLD_FILE):
         self.file_path = file_path
         self.data = self.load()
+        self.processed_update_ids = set(getattr(self, '_loaded_update_ids', []))
 
     def load(self):
         try:
             if os.path.exists(self.file_path):
                 with open(self.file_path, 'r', encoding='utf-8') as f:
                     data = json.load(f)
+                    self._loaded_update_ids = data.pop('_meta', {}).get('processed_update_ids', [])
                     for entry in data.values():
                         entry['history'] = [
                             [float(confidence), float(r_multiple)]
@@ -1247,8 +1280,10 @@ class AdaptiveThreshold:
 
     def save(self):
         try:
+            payload = dict(self.data)
+            payload['_meta'] = {'processed_update_ids': sorted(self.processed_update_ids)[-5000:]}
             with open(self.file_path, 'w', encoding='utf-8') as f:
-                json.dump(self.data, f, indent=2)
+                json.dump(payload, f, indent=2)
         except Exception as e:
             logger.error(f"Nie udało się zapisać {self.file_path}: {e}")
 
@@ -1258,15 +1293,23 @@ class AdaptiveThreshold:
             return self.DEFAULT
         return entry.get('threshold', self.DEFAULT)
 
-    def record_outcome(self, market_name, confidence, r_multiple):
-        if not isinstance(r_multiple, (int, float)) or isinstance(r_multiple, bool):
-            return
+    def record_outcome(self, market_name, confidence, r_multiple, update_id=None):
+        if (not isinstance(r_multiple, (int, float)) or isinstance(r_multiple, bool)
+                or not np.isfinite(r_multiple) or not isinstance(confidence, (int, float))
+                or isinstance(confidence, bool) or not np.isfinite(confidence)
+                or not 0 <= confidence <= 1):
+            return False
+        if update_id is not None and str(update_id) in self.processed_update_ids:
+            return False
         entry = self.data.setdefault(market_name, {'threshold': self.DEFAULT, 'history': []})
         entry['history'].append([float(confidence), float(r_multiple)])
         entry['history'] = entry['history'][-self.HISTORY_WINDOW:]
         if len(entry['history']) >= MIN_SAMPLES_FOR_ADAPTIVE_THRESHOLD:
             entry['threshold'] = self._recalibrate(entry['history'])
+        if update_id is not None:
+            self.processed_update_ids.add(str(update_id))
         self.save()
+        return True
 
     def _recalibrate(self, history):
         valid = [(float(c), float(r)) for c, r in history if not isinstance(r, bool)]
@@ -1307,11 +1350,14 @@ class PerformanceStats:
         except Exception as e:
             logger.error(f"Nie udało się zapisać {self.file_path}: {e}")
 
-    def record(self, outcome, r_multiple):
+    def record(self, outcome, r_multiple, signal_id=None):
         if outcome not in ('win', 'loss', 'timeout'):
             return
-        self.records.append({'outcome': outcome, 'r_multiple': r_multiple})
+        if signal_id and any(record.get('signal_id') == signal_id for record in self.records):
+            return False
+        self.records.append({'outcome': outcome, 'r_multiple': r_multiple, 'signal_id': signal_id})
         self.save()
+        return True
 
     def get_stats(self, min_samples=MIN_SAMPLES_FOR_KELLY):
         settled = [r for r in self.records if r.get('outcome') in ('win', 'loss')]
@@ -1530,6 +1576,8 @@ class SignalManager:
         feature_store_file = (
             SHADOW_FEATURE_STORE_FILE if AGENT_MODE == RunMode.SHADOW else FEATURE_STORE_FILE
         )
+        ledger_path = SHADOW_LEARNING_EVENTS_FILE if AGENT_MODE == RunMode.SHADOW else LEARNING_EVENTS_FILE
+        LearningLedger(ledger_path).record('signal_created', signal_id, signal)
         append_feature_store(
             signal['key'], signal.get('features', {}), signal['name'],
             signal['direction'], signal['confidence'], signal['timestamp'],
@@ -1630,23 +1678,42 @@ class SignalManager:
             sig['spread_cost_r'] = spread_cost_r
             sig['r_multiple'] = sig['gross_r_multiple'] - spread_cost_r
 
+            ledger_path = SHADOW_LEARNING_EVENTS_FILE if AGENT_MODE == RunMode.SHADOW else LEARNING_EVENTS_FILE
+            ledger = LearningLedger(ledger_path)
+            ledger.record('outcome_resolved', signal_id, {
+                'signal_id': signal_id, 'market': name, 'direction': direction,
+                'outcome': outcome, 'gross_r': sig['gross_r_multiple'],
+                'net_r': sig['r_multiple'], 'exit_price': exit_price,
+                'exit_at': sig['closed_at'], 'features': sig.get('features', {}),
+                'timeframe_trends': sig.get('timeframe_trends', {}),
+            })
             if should_update_weights():
+                already_updated = signal_id in getattr(tf_weights, 'processed_update_ids', set())
                 tf_weights.update_from_outcome(sig, outcome)
+                if not already_updated and signal_id in getattr(tf_weights, 'processed_update_ids', set()):
+                    ledger.record('model_update', f'{signal_id}:timeframe', {
+                        'signal_id': signal_id, 'model': 'TimeframeWeights',
+                    })
 
             if outcome in ('win', 'loss') and feature_weights is not None and sig.get('features') \
                     and should_update_weights():
                 went_up = (direction == 'LONG' and outcome == 'win') or \
                           (direction == 'SHORT' and outcome == 'loss')
-                feature_weights.update(sig['features'], went_up)
+                updated = feature_weights.update(sig['features'], went_up, update_id=signal_id)
+                if updated:
+                    ledger.record('model_update', f'{signal_id}:feature', {
+                        'signal_id': signal_id, 'model': 'FeatureWeights',
+                        'model_samples': feature_weights.n_samples,
+                    })
 
             if adaptive_threshold is not None and should_update_threshold():
                 adaptive_threshold.record_outcome(
-                    name, sig.get('confidence', 0), sig['r_multiple']
+                    name, sig.get('confidence', 0), sig['r_multiple'], update_id=signal_id
                 )
 
             if outcome in ('win', 'loss', 'timeout') and performance_stats is not None \
                     and should_record_stats():
-                performance_stats.record(outcome, sig['r_multiple'])
+                performance_stats.record(outcome, sig['r_multiple'], signal_id=signal_id)
 
             if outcome in ('win', 'loss') and circuit_breaker is not None and should_record_stats():
                 circuit_breaker.record_trade(sig['r_multiple'])
@@ -2793,6 +2860,8 @@ def resample_ohlcv(data, group_size=4):
     )
     n = len(closes)
     r_opens, r_highs, r_lows, r_closes, r_volumes = [], [], [], [], []
+    timestamps = data.get('timestamps', [])
+    r_timestamps = []
     for i in range(0, n, group_size):
         c_o = opens[i:i + group_size]
         c_h = highs[i:i + group_size]
@@ -2806,9 +2875,15 @@ def resample_ohlcv(data, group_size=4):
         r_lows.append(min(c_l))
         r_closes.append(c_c[-1])
         r_volumes.append(sum(c_v))
+        if timestamps and i + len(c_c) - 1 < len(timestamps):
+            r_timestamps.append(timestamps[i + len(c_c) - 1])
     if len(r_closes) < 5:
         return None
-    return {'prices': r_closes, 'highs': r_highs, 'lows': r_lows, 'volumes': r_volumes, 'opens': r_opens}
+    result = {'prices': r_closes, 'highs': r_highs, 'lows': r_lows,
+              'volumes': r_volumes, 'opens': r_opens}
+    if len(r_timestamps) == len(r_closes):
+        result['timestamps'] = r_timestamps
+    return result
 
 
 def calculate_base_indicators(data):
