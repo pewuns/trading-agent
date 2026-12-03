@@ -215,9 +215,11 @@ Zasady jakości:
   kierunku, skończonych wartości cech i zgodności znaku wyniku R z etykietą win/loss;
 - `reported_r_multiple` nie jest automatycznie uznawany za zweryfikowane `net_r`;
   kwalifikacja do treningu wymaga jawnego `net_r` i kompletnych, potwierdzonych
-  kosztów prowizji, poślizgu i finansowania oraz flagi `costs_verified=true`;
+  kosztów spreadu, prowizji, poślizgu i finansowania (`spread_verified=true`
+  oraz `costs_verified=true`);
 - rekordy bez kompletnych kosztów pozostają w zbiorze audytowym, ale
-  `training_eligible=false`.
+  `training_eligible=false`. Wyniki o bezwzględnej wartości powyżej 5R są
+  dodatkowo oznaczane do ręcznego sprawdzenia, a nie automatycznie usuwane.
 
 Można zmienić ścieżki wejściowe/wyjściowe przez argumenty CLI, np.:
 

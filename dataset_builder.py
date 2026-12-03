@@ -178,7 +178,9 @@ def build_controlled_dataset(signals_history: dict | None = None,
         commission = record.get("commission")
         slippage = record.get("slippage")
         financing = record.get("financing")
-        costs_verified = (record.get("costs_verified") is True
+        spread_value = record.get("spread_value")
+        spread_verified = record.get("spread_verified") is True and _finite_number(spread_value)
+        costs_verified = (record.get("costs_verified") is True and spread_verified
                           and all(_finite_number(v) for v in
                                   (commission, slippage, financing)))
         net_r = record.get("net_r") if costs_verified and _finite_number(record.get("net_r")) else None
@@ -191,6 +193,9 @@ def build_controlled_dataset(signals_history: dict | None = None,
             exclusion_reasons.append("broker_costs_not_fully_verified")
         if net_r is None:
             exclusion_reasons.append("verified_net_r_unavailable")
+        warnings = []
+        if abs(float(reported_r)) > 5.0:
+            warnings.append("reported_r_multiple_abs_gt_5_review_for_gap_or_risk_distance")
 
         row = {
             "schema_version": SCHEMA_VERSION,
@@ -226,6 +231,7 @@ def build_controlled_dataset(signals_history: dict | None = None,
             "costs": {
                 "spread_estimate": record.get("spread_value") if _finite_number(record.get("spread_value")) else None,
                 "spread_source": record.get("spread_source"),
+                "spread_verified": spread_verified,
                 "commission": float(commission) if _finite_number(commission) else None,
                 "slippage": float(slippage) if _finite_number(slippage) else None,
                 "financing": float(financing) if _finite_number(financing) else None,
@@ -236,6 +242,7 @@ def build_controlled_dataset(signals_history: dict | None = None,
                 "valid_time_order": True,
                 "training_eligible": costs_verified and net_r is not None and target is not None,
                 "exclusion_reasons": exclusion_reasons,
+                "warnings": warnings,
             },
         }
         rows.append(row)
@@ -252,11 +259,14 @@ def build_controlled_dataset(signals_history: dict | None = None,
         "cost_coverage": {
             "fully_verified_rows": sum(row["costs"]["fully_verified"] for row in rows),
             "spread_estimate_rows": sum(row["costs"]["spread_estimate"] is not None for row in rows),
+            "spread_verified_rows": sum(row["costs"]["spread_verified"] for row in rows),
+            "reported_r_abs_gt_5_rows": sum(bool(row["quality"]["warnings"]) for row in rows),
         },
         "notes": [
             "Legacy shadow_trades summaries are not joined to feature_store by signal_key; that key is not unique per trade.",
             "reported_r_multiple is retained for audit only; it is not treated as verified net R.",
-            "Training eligibility requires broker-verified costs and an explicit net_r.",
+            "Training eligibility requires explicit verification of spread, commission, slippage and financing, plus an explicit net_r.",
+            "Reported absolute R above 5 is retained but flagged for manual review; it may reflect gaps or an inconsistent risk-distance denominator.",
             "Support/resistance fields are point-in-time snapshots; advanced strength and ATR-normalized fields are reserved and null until calculated at signal time.",
         ],
     }

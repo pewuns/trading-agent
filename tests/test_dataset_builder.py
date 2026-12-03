@@ -63,6 +63,23 @@ class ControlledDatasetTests(unittest.TestCase):
         self.assertEqual(rows, [])
         self.assertEqual(audit['excluded']['outcome_r_sign_conflict'], 1)
 
+    def test_training_eligibility_requires_verified_spread_and_all_broker_costs(self):
+        base = {
+            'name': 'BTC', 'direction': 'LONG', 'status': 'closed',
+            'timestamp': '2026-01-01T10:00:00+00:00',
+            'closed_at': '2026-01-01T11:00:00+00:00',
+            'outcome': 'win', 'r_multiple': 0.6, 'net_r': 0.5,
+            'features': {'rsi': 0.2}, 'spread_value': 0.01,
+            'commission': 0.001, 'slippage': 0.002, 'financing': 0.0,
+            'costs_verified': True,
+        }
+        rows, _ = build_controlled_dataset({'a': base}, [], [])
+        self.assertFalse(rows[0]['quality']['training_eligible'])
+        complete = dict(base, spread_verified=True)
+        rows, _ = build_controlled_dataset({'a': complete}, [], [])
+        self.assertTrue(rows[0]['quality']['training_eligible'])
+        self.assertEqual(rows[0]['directional_target'], True)
+
     def test_ignores_unlinked_shadow_summaries_instead_of_guessing_join(self):
         shadow = [{'signal_key': 'BTC_LONG', 'timestamp': '2026-01-01T11:00:00+00:00',
                    'outcome': 'win', 'r_multiple': 1.0}]
