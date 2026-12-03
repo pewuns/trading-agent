@@ -1,29 +1,14 @@
 {
-  "date": "2026-12-02",
+  "date": "2026-12-03",
   "scores": {
-    "EUR/USD": {
-      "confidence": 0.5,
-      "direction": "SHORT",
+    "DAX": {
+      "confidence": 0.585,
+      "direction": "LONG",
       "threshold": 0.6
     },
-    "GBP/USD": {
-      "confidence": 0.35,
-      "direction": "SHORT",
-      "threshold": 0.6
-    },
-    "BITCOIN": {
-      "confidence": 0.425,
-      "direction": "SHORT",
-      "threshold": 0.6
-    },
-    "ETHEREUM": {
+    "AUD/USD": {
       "confidence": 0.475,
       "direction": "SHORT",
-      "threshold": 0.6
-    },
-    "SOLANA": {
-      "confidence": 0.425,
-      "direction": "LONG",
       "threshold": 0.6
     }
   }
