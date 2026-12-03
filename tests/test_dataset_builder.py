@@ -11,18 +11,24 @@ class ControlledDatasetTests(unittest.TestCase):
                 'timestamp': '2026-01-01T10:00:00+00:00',
                 'closed_at': '2026-01-01T11:00:00+00:00',
                 'status': 'closed', 'outcome': 'win', 'r_multiple': 1.2,
-                'features': {'rsi': 0.4}, 'support': 98.0, 'resistance': 105.0,
-                'spread_value': 0.01,
+                'features': {'rsi': 0.4, 'support_distance_atr': 0.8,
+                            'support_strength': 75.0, 'support_touch_count': 3},
+                'price_behavior': 'rejection_support',
+                'support': 98.0, 'resistance': 105.0, 'spread_value': 0.01,
             }
         }
         rows, audit = build_controlled_dataset(history, [], [])
         self.assertEqual(len(rows), 1)
         row = rows[0]
         self.assertEqual(row['market'], 'BTC')
-        self.assertEqual(row['features'], {'rsi': 0.4})
+        self.assertEqual(row['features'], {'rsi': 0.4, 'support_distance_atr': 0.8,
+                                               'support_strength': 75.0, 'support_touch_count': 3})
         self.assertEqual(row['support_resistance']['support_price'], 98.0)
         self.assertEqual(row['support_resistance']['resistance_price'], 105.0)
-        self.assertIsNone(row['support_resistance']['support_distance_atr'])
+        self.assertEqual(row['support_resistance']['support_distance_atr'], 0.8)
+        self.assertEqual(row['support_resistance']['support_strength'], 75.0)
+        self.assertEqual(row['support_resistance']['support_touch_count'], 3)
+        self.assertEqual(row['support_resistance']['price_behavior'], 'rejection_support')
         self.assertFalse(row['costs']['fully_verified'])
         self.assertFalse(row['quality']['training_eligible'])
         self.assertEqual(audit['accepted_rows'], 1)

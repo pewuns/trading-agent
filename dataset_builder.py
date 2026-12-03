@@ -50,6 +50,10 @@ def _finite_number(value: Any) -> bool:
             and math.isfinite(float(value)))
 
 
+def _optional_finite(value: Any) -> float | None:
+    return float(value) if _finite_number(value) else None
+
+
 def _parse_time(value: Any) -> datetime | None:
     if not isinstance(value, str) or not value.strip():
         return None
@@ -219,14 +223,14 @@ def build_controlled_dataset(signals_history: dict | None = None,
                 "resistance_price": float(resistance) if resistance_ok else None,
                 "support_distance_price": float(entry) - float(support) if entry_ok and support_ok else None,
                 "resistance_distance_price": float(resistance) - float(entry) if entry_ok and resistance_ok else None,
-                "support_distance_atr": None,
-                "resistance_distance_atr": None,
-                "support_strength": None,
-                "resistance_strength": None,
-                "support_touch_count": None,
-                "resistance_touch_count": None,
-                "multi_timeframe_alignment": None,
-                "price_behavior": None,
+                "support_distance_atr": _optional_finite(record.get("support_distance_atr", features.get("support_distance_atr"))),
+                "resistance_distance_atr": _optional_finite(record.get("resistance_distance_atr", features.get("resistance_distance_atr"))),
+                "support_strength": _optional_finite(record.get("support_strength", features.get("support_strength"))),
+                "resistance_strength": _optional_finite(record.get("resistance_strength", features.get("resistance_strength"))),
+                "support_touch_count": _optional_finite(record.get("support_touch_count", features.get("support_touch_count"))),
+                "resistance_touch_count": _optional_finite(record.get("resistance_touch_count", features.get("resistance_touch_count"))),
+                "multi_timeframe_alignment": record.get("multi_timeframe_alignment", features.get("multi_timeframe_alignment")),
+                "price_behavior": record.get("price_behavior", features.get("price_behavior")),
             },
             "costs": {
                 "spread_estimate": record.get("spread_value") if _finite_number(record.get("spread_value")) else None,

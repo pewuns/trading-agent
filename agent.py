@@ -814,17 +814,29 @@ def calculate_vwap(prices, volumes):
     return sum(p * v for p, v in zip(prices, volumes)) / total_volume
 
 
-def calculate_support_resistance(prices, lookback=20):
-    if len(prices) < lookback:
-        return {'support': None, 'resistance': None, 'nearest_level': None}
-    recent = prices[-lookback:]
-    support = min(recent)
-    resistance = max(recent)
-    current = prices[-1]
-    distance_to_support = current - support
-    distance_to_resistance = resistance - current
-    nearest = 'SUPPORT' if distance_to_support < distance_to_resistance else 'RESISTANCE'
-    return {'support': support, 'resistance': resistance, 'nearest_level': nearest}
+def calculate_support_resistance(prices, lookback=160, highs=None, lows=None, atr=None):
+    """Point-in-time pivot zones; legacy scalar fields remain for callers."""
+    if highs is None or lows is None or atr is None:
+        if len(prices) < 20:
+            return {'support': None, 'resistance': None, 'nearest_level': None}
+        recent = prices[-min(lookback, len(prices)):]
+        support, resistance, current = min(recent), max(recent), prices[-1]
+        return {'support': support, 'resistance': resistance,
+                'nearest_level': 'SUPPORT' if current - support < resistance - current else 'RESISTANCE'}
+    from support_resistance import analyze_support_resistance
+    analysis = analyze_support_resistance(highs, lows, prices, atr, lookback=lookback)
+    support_zone = analysis['nearest_support']
+    resistance_zone = analysis['nearest_resistance']
+    current = float(prices[-1])
+    support = support_zone['price'] if support_zone else None
+    resistance = resistance_zone['price'] if resistance_zone else None
+    nearest = None
+    if support is not None or resistance is not None:
+        nearest = 'SUPPORT' if resistance is None or (support is not None and current-support <= resistance-current) else 'RESISTANCE'
+    return {
+        'support': support, 'resistance': resistance, 'nearest_level': nearest,
+        **analysis,
+    }
 
 
 def detect_candlestick_patterns(opens, highs, lows, closes):
@@ -3050,7 +3062,7 @@ def calculate_full_indicators(data):
     opens = data.get('opens', [])
 
     vwap = calculate_vwap(prices, volumes)
-    sr_levels = calculate_support_resistance(prices)
+    sr_levels = calculate_support_resistance(prices, highs=highs, lows=lows, atr=base.get('atr'))
     patterns = detect_candlestick_patterns(opens, highs, lows, prices)
     order_flow = calculate_order_flow(prices, volumes)
     volume_profile = calculate_volume_profile(prices, volumes)
@@ -3060,6 +3072,16 @@ def calculate_full_indicators(data):
     base['support'] = sr_levels.get('support')
     base['resistance'] = sr_levels.get('resistance')
     base['nearest_level'] = sr_levels.get('nearest_level')
+    # Persist point-in-time S/R evidence for shadow records and the controlled dataset.
+    base['support_distance_atr'] = sr_levels.get('nearest_support_distance_atr')
+    base['resistance_distance_atr'] = sr_levels.get('nearest_resistance_distance_atr')
+    base['support_strength'] = (sr_levels.get('nearest_support') or {}).get('strength')
+    base['resistance_strength'] = (sr_levels.get('nearest_resistance') or {}).get('strength')
+    base['support_touch_count'] = (sr_levels.get('nearest_support') or {}).get('touch_count')
+    base['resistance_touch_count'] = (sr_levels.get('nearest_resistance') or {}).get('touch_count')
+    base['price_behavior'] = sr_levels.get('price_behavior')
+    base['support_zones'] = sr_levels.get('support_zones', [])
+    base['resistance_zones'] = sr_levels.get('resistance_zones', [])
     base['candlestick_patterns'] = patterns
     base['order_flow'] = order_flow
     base['volume_profile'] = volume_profile
@@ -4188,6 +4210,15 @@ def analyze_market(name, market_info, ai_memory, timeframe_weights, xtb_spreads=
         'vwap': ind['vwap'],
         'support': ind['support'],
         'resistance': ind['resistance'],
+        'support_distance_atr': ind.get('support_distance_atr'),
+        'resistance_distance_atr': ind.get('resistance_distance_atr'),
+        'support_strength': ind.get('support_strength'),
+        'resistance_strength': ind.get('resistance_strength'),
+        'support_touch_count': ind.get('support_touch_count'),
+        'resistance_touch_count': ind.get('resistance_touch_count'),
+        'price_behavior': ind.get('price_behavior'),
+        'support_zones': ind.get('support_zones', []),
+        'resistance_zones': ind.get('resistance_zones', []),
         'candlestick_patterns': ind['candlestick_patterns'],
         'order_flow_delta': ind['order_flow']['delta_percent'] if ind['order_flow'] else 0,
         'volume_profile_poc': ind['volume_profile']['poc'] if ind['volume_profile'] else None,

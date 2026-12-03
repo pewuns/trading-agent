@@ -288,3 +288,16 @@ Ostatni eksperyment po dodaniu cech MTF jest zapisany w `walk_forward_reports_mt
 Wykorzystuje Yahoo Finance fallback i testowy koszt 4 bps dla wszystkich rynków,
 więc nie jest kalibracją kosztów XTB. Wyniki pozostają eksploracyjne; adaptacyjny
 model nie uzyskał przewagi na większości badanych rynków i nie jest aktywowany w bocie.
+
+### Analiza stref wsparcia i oporu (shadow / research)
+
+`support_resistance.py` wyznacza strefy z potwierdzonych pivotów OHLC. Pivot
+staje się dostępny dopiero po zamknięciu wymaganych świec po prawej stronie;
+poziomy są grupowane w tolerancji `0.35 × ATR`, a siła strefy uwzględnia
+liczbę dotknięć i świeżość. Wynik zawiera odległości od najbliższych stref w
+ATR oraz etykietę zachowania ceny (m.in. rejection, breakout, retest).
+
+Analiza jest dołączona do wskaźników i może być zapisywana w danych shadow /
+kontrolowanym zbiorze. Nie dodaje punktów do live confidence score i nie
+zmienia decyzji transakcyjnych. Wielointerwałowa konfluencja pozostaje
+nieaktywna do czasu wdrożenia jawnego `available_at` dla każdego interwału.
