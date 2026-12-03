@@ -132,6 +132,34 @@ class SignalLifecycleTests(unittest.TestCase):
         self.assertEqual(closed['outcome'], 'loss')
         self.assertAlmostEqual(closed['r_multiple'], -1.0)
 
+
+    def test_timeout_trains_feature_model_from_net_r_with_fractional_weight(self):
+        from types import SimpleNamespace
+        signal = self.make_signal('LONG', self.now - timedelta(hours=2))
+        signal['features'] = {'rsi': 0.5}
+        updates = []
+        feature_model = SimpleNamespace(
+            n_samples=0,
+            update=lambda features, went_up, **kwargs: updates.append((features, went_up, kwargs)) or True,
+        )
+        timeframe_model = SimpleNamespace(update_from_outcome=lambda *args, **kwargs: None)
+        data = {'opens': [], 'highs': [], 'lows': [], 'prices': [101.0], 'timestamps': []}
+        with patch.object(agent, 'AGENT_MODE', agent.RunMode.SHADOW), \
+                patch.object(agent, 'SHADOW_LEARNING_EVENTS_FILE', str(Path(self.temp_dir.name) / 'learning.jsonl')), \
+                patch.object(agent, 'get_price_data', return_value=(data, 'test')), \
+                patch.object(agent, 'should_update_weights', return_value=True), \
+                patch.object(agent, 'should_update_threshold', return_value=False), \
+                patch.object(agent, 'should_record_stats', return_value=False), \
+                patch.object(agent, 'log_trade_outcome'):
+            self.manager.signals = {signal['signal_id']: signal}
+            self.manager.evaluate_open_signals(
+                timeframe_model, feature_model, max_age_hours=1, now=self.now
+            )
+        self.assertEqual(signal['outcome'], 'timeout')
+        self.assertEqual(len(updates), 1)
+        self.assertTrue(updates[0][1])
+        self.assertAlmostEqual(updates[0][2]['weight'], 1.0 / 1.5)
+
     def test_position_stays_open_when_no_barrier_is_touched(self):
         signal = self.make_signal()
         opened = self.evaluate_with_bar(signal, low=99.0, high=101.0, close=100.5)

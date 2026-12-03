@@ -105,3 +105,22 @@ class NearMissPathTests(unittest.TestCase):
             tracker.evaluate(model, now=now)
         self.assertEqual(len(updates), 1)
         self.assertFalse(updates[0][0][1])
+
+class OutcomeLearningTargetTests(unittest.TestCase):
+    def test_long_target_uses_sign_of_realized_net_r(self):
+        import agent
+        self.assertEqual(agent.derive_learning_target('LONG', 1.2), (True, 1.0))
+        self.assertEqual(agent.derive_learning_target('LONG', -0.5), (False, 0.5))
+
+    def test_short_target_uses_sign_of_realized_net_r(self):
+        import agent
+        self.assertEqual(agent.derive_learning_target('SHORT', 0.8), (False, 0.8))
+        self.assertEqual(agent.derive_learning_target('SHORT', -1.4), (True, 1.0))
+
+    def test_neutral_or_invalid_realized_r_is_not_a_training_sample(self):
+        import agent
+        self.assertIsNone(agent.derive_learning_target('LONG', 0.05))
+        self.assertIsNone(agent.derive_learning_target('LONG', 0.0))
+        self.assertIsNone(agent.derive_learning_target('LONG', True))
+        self.assertIsNone(agent.derive_learning_target('LONG', float('nan')))
+        self.assertIsNone(agent.derive_learning_target('SIDEWAYS', 1.0))

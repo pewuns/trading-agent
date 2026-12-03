@@ -180,7 +180,7 @@ folds = walk_forward_backtest(
 
 `walk_forward_backtest` dobiera próg wyłącznie na validation, a wynik raportuje na osobnym teście. To walidacja aktualnego heurystycznego scorera, nie trening modelu FeatureWeights. Dla eksperymentów z trenowanym modelem dostępny jest generyczny `walk_forward.run_walk_forward(train_model=..., evaluate=...)`. Wyniki syntetyczne służą wyłącznie do testów mechaniki. Koszty muszą zostać ustawione zgodnie z instrumentem i brokerem; wartości domyślne są zerowe i nie stanowią realistycznego kosztorysu.
 
-Uczenie zapisuje append-only zdarzenia `signal_created`, `outcome_resolved`, `model_update` do `learning_events.jsonl` lub `shadow_learning_events.jsonl`. Aktualizacje wag cech, wag interwałów, progów i statystyk są deduplikowane stabilnym `signal_id`. Near-miss jest oceniany na pełnej sekwencji świec OHLC; w jednej świecy obowiązuje konserwatywne SL-first.
+Uczenie zapisuje append-only zdarzenia `signal_created`, `outcome_resolved`, `model_update` do `learning_events.jsonl` lub `shadow_learning_events.jsonl`. Aktualizacje wag cech, wag interwałów, progów i statystyk są deduplikowane stabilnym `signal_id`. Near-miss jest oceniany na pełnej sekwencji świec OHLC; w jednej świecy obowiązuje konserwatywne SL-first. `FeatureWeights` uczy się z kierunku ruchu wynikającego ze zrealizowanego `net R`, a nie wyłącznie z etykiety TP/SL: uwzględnia również timeouty, odrzuca neutralne wyniki poniżej 0.10R i skaluje siłę aktualizacji wagą próbki `min(abs(net R), 1)`. `net R` w obecnym cyklu shadow uwzględnia szacowany spread, ale nie jest jeszcze pełnym kosztem brokera (np. prowizji, poślizgu i finansowania), dlatego uczenie pozostaje eksperymentalne i odseparowane od wag live.
 
 ## Porównawczy walk-forward na rzeczywistych danych
 
