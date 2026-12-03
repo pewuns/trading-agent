@@ -77,3 +77,31 @@ class LearningIdempotencyTests(unittest.TestCase):
             count = weights.update_counts['15m']
             weights.update_from_outcome(signal, 'win')
             self.assertEqual(weights.update_counts['15m'], count)
+
+class NearMissPathTests(unittest.TestCase):
+    def test_same_candle_tp_and_sl_is_labeled_stop_first(self):
+        from datetime import datetime, timedelta
+        from types import SimpleNamespace
+        from unittest.mock import patch
+        import pytz
+        import agent
+        now = datetime(2026, 12, 3, 12, 0, tzinfo=pytz.utc)
+        created = now - timedelta(hours=5)
+        tracker = agent.NearMissTracker('/not/a/real/pending.json')
+        tracker.data = {'nm-1': {
+            'signal_id': 'nm-1', 'name': 'BITCOIN', 'direction': 'LONG',
+            'confidence': 0.55, 'entry': 100.0, 'atr': 1.0,
+            'features': {'rsi': 0.2}, 'created_at': created.isoformat(),
+        }}
+        data = {
+            'opens': [100.0], 'highs': [103.0], 'lows': [98.0],
+            'prices': [101.0], 'volumes': [1000],
+            'timestamps': [(created + timedelta(minutes=5)).timestamp()],
+        }
+        updates = []
+        model = SimpleNamespace(n_samples=1, update=lambda *args, **kwargs: updates.append((args, kwargs)) or True)
+        with patch.dict(agent.MARKETS, {'BITCOIN': {'symbol': 'BTC'}}), \
+                patch.object(agent, 'get_price_data', return_value=(data, 'test')):
+            tracker.evaluate(model, now=now)
+        self.assertEqual(len(updates), 1)
+        self.assertFalse(updates[0][0][1])
