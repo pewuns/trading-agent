@@ -622,7 +622,21 @@ def http_get_with_retry(url, params=None, headers=None, timeout=10, retries=3, b
     return None, (last_detail or 'nieznany błąd')
 
 
-def http_post_with_retry(url, json_payload=None, headers=None, timeout=25, retries=2, backoff=1.5):
+def _retry_after_seconds(value):
+    if not value:
+        return None
+    try:
+        return max(0.0, float(value))
+    except (TypeError, ValueError):
+        try:
+            retry_at = parsedate_to_datetime(value)
+            return max(0.0, (retry_at - datetime.now(retry_at.tzinfo)).total_seconds())
+        except (TypeError, ValueError, OverflowError):
+            return None
+
+
+def http_post_with_retry(url, json_payload=None, headers=None, timeout=25, retries=3, backoff=1.5):
+    """Retry only transient failures; honor Retry-After and never retry permanent 4xx."""
     last_exc = None
     safe_url = re.sub(r'(https://api\.telegram\.org/bot)[^/]+', r'\1[REDACTED]', url)
     for attempt in range(retries):
@@ -630,13 +644,34 @@ def http_post_with_retry(url, json_payload=None, headers=None, timeout=25, retri
             resp = requests.post(url, json=json_payload, headers=headers, timeout=timeout)
             if resp.status_code == 200:
                 return resp
-            logger.warning(f"HTTP {resp.status_code} dla {safe_url} (próba {attempt + 1}/{retries})")
+            status = resp.status_code
+            if status == 429 or status >= 500:
+                delay = _retry_after_seconds(resp.headers.get('Retry-After')) if status == 429 else None
+                if delay is None:
+                    delay = (15.0 * (2 ** attempt)) if status == 429 else (backoff ** attempt)
+                logger.warning(
+                    f"HTTP {status} dla {safe_url} (próba {attempt + 1}/{retries}); "
+                    f"ponowienie za {delay:.1f}s."
+                )
+                if delay > 900:
+                    logger.warning("Retry-After przekracza limit 900s; kończę ponawianie.")
+                    return None
+            else:
+                try:
+                    body = resp.json()
+                    error = body.get('error', {}) if isinstance(body, dict) else {}
+                    code = error.get('code') if isinstance(error, dict) else None
+                    logger.error(f"HTTP {status} dla {safe_url}; błąd API: {str(code or 'client_error')[:80]}.")
+                except (ValueError, AttributeError):
+                    logger.error(f"HTTP {status} dla {safe_url}; błąd klienta API.")
+                return None
         except requests.RequestException as e:
             last_exc = e
             detail = str(e).replace(url, safe_url)
             logger.warning(f"Błąd sieci dla {safe_url}: {type(e).__name__}: {detail} (próba {attempt + 1}/{retries})")
+            delay = backoff ** attempt
         if attempt + 1 < retries:
-            time.sleep(backoff ** attempt)
+            time.sleep(delay)
     if last_exc:
         logger.error(f"Nie udało się wysłać do {safe_url} po {retries} próbach: {type(last_exc).__name__}: {str(last_exc).replace(url, safe_url)}")
     return None
@@ -3033,6 +3068,12 @@ def fetch_market_news(market_name):
 _groq_missing_key_warned = False
 
 
+GROQ_TEXT_MODEL = 'openai/gpt-oss-120b'
+GROQ_VISION_MODEL = 'qwen/qwen3.8-27b'
+_groq_vision_last_request_at = 0.0
+GROQ_VISION_MIN_INTERVAL_SECONDS = 2.0
+
+
 def call_groq(system_prompt, user_prompt, temperature=0.3, max_tokens=800):
     """NAPRAWIONE: brak GROQ_API_KEY wcześniej kończył się cichym `return None`,
     bez żadnego śladu w logach - stąd sentyment newsów zawsze wychodził 0.00
@@ -3049,7 +3090,7 @@ def call_groq(system_prompt, user_prompt, temperature=0.3, max_tokens=800):
     url = "https://api.groq.com/openai/v1/chat/completions"
     headers = {"Authorization": f"Bearer {GROQ_API_KEY}", "Content-Type": "application/json"}
     payload = {
-        "model": "llama-3.3-70b-versatile",
+        "model": GROQ_TEXT_MODEL,
         "messages": [
             {"role": "system", "content": system_prompt},
             {"role": "user", "content": user_prompt}
@@ -3067,11 +3108,6 @@ def call_groq(system_prompt, user_prompt, temperature=0.3, max_tokens=800):
         return None
 
 
-GROQ_VISION_MODEL = 'qwen/qwen3.8-27b'  # podane przez użytkownika - NIEZWERYFIKOWANE (brak sieci w tym
-# środowisku); jeśli Groq zwróci błąd "model not found"/400, sprawdź aktualną nazwę na
-# console.groq.com/docs/models i podmień tę stałą - reszta kodu (call_groq_vision) się nie zmienia.
-
-
 def call_groq_vision(system_prompt, user_prompt, images_base64, temperature=0.3, max_tokens=800):
     """Jak call_groq, ale z obrazami (multimodalny format wiadomości OpenAI-
     -compatible, który Groq też obsługuje). images_base64: lista stringów
@@ -3085,6 +3121,11 @@ def call_groq_vision(system_prompt, user_prompt, images_base64, temperature=0.3,
                             "przez AI będzie zawsze zwracać wartości domyślne (sentyment 0.00 itp.)")
             _groq_missing_key_warned = True
         return None
+    global _groq_vision_last_request_at
+    elapsed = time.monotonic() - _groq_vision_last_request_at
+    if _groq_vision_last_request_at and elapsed < GROQ_VISION_MIN_INTERVAL_SECONDS:
+        time.sleep(GROQ_VISION_MIN_INTERVAL_SECONDS - elapsed)
+    _groq_vision_last_request_at = time.monotonic()
     url = "https://api.groq.com/openai/v1/chat/completions"
     headers = {"Authorization": f"Bearer {GROQ_API_KEY}", "Content-Type": "application/json"}
     content = [{"type": "text", "text": user_prompt}]
@@ -3231,15 +3272,15 @@ def get_cached_chart_ai_analysis(name, max_age_hours=CHART_AI_CACHE_MAX_AGE_HOUR
 
 
 def is_chart_ai_fetch_time(state):
-    """Raz na godzinę (ustalone w rozmowie), dla WSZYSTKICH rynków na raz -
-    sprawdza, czy jesteśmy w pierwszych CYCLE_MINUTES minut godziny i czy w
-    TEJ godzinie jeszcze nie analizowaliśmy (żeby cykl co 15 min nie odpalał
-    tego 4x w tej samej godzinie)."""
-    now = datetime.now(TIMEZONE)
-    if now.minute >= CYCLE_MINUTES:
-        return False
-    hour_key = now.strftime('%Y-%m-%d %H')
+    """Uruchamiaj w każdym cyklu 15-minutowym aż do zakończenia analiz w tej godzinie."""
+    hour_key = datetime.now(TIMEZONE).strftime('%Y-%m-%d %H')
     return state.get('last_run') != hour_key
+
+
+def should_skip_chart_ai_market(state, market_name, hour_key):
+    """Nie pytaj ponownie o rynek, którego analiza w tej godzinie się udała."""
+    entry = state.get('markets', {}).get(market_name, {})
+    return entry.get('last_success_hour') == hour_key
 
 
 def run_chart_ai_analysis_cycle():
@@ -3255,8 +3296,12 @@ def run_chart_ai_analysis_cycle():
     logger.info("Analiza wykresów przez Groq Vision (cykl godzinowy, wszystkie rynki)...")
     state = load_chart_ai_state()
     alerts = []
+    hour_key = datetime.now(TIMEZONE).strftime('%Y-%m-%d %H')
+    failed_markets = []
 
     for name, info in MARKETS.items():
+        if should_skip_chart_ai_market(state, name, hour_key):
+            continue
         data_15m, _ = get_price_data(name, info['symbol'], '15m', '1d')
         data_1h, _ = get_price_data(name, info['symbol'], '60m', '1mo')
         data_1d, _ = get_price_data(name, info['symbol'], '1d', '3mo')
@@ -3265,10 +3310,12 @@ def run_chart_ai_analysis_cycle():
 
         result = analyze_charts_with_ai(name, data_15m or {}, data_1h or {}, data_1d or {})
         if not result:
+            failed_markets.append(name)
             continue
 
         state.setdefault('markets', {})[name] = {
             'analyzed_at': datetime.now(pytz.utc).isoformat(),
+            'last_success_hour': hour_key,
             'result': result,
         }
 
@@ -3276,8 +3323,13 @@ def run_chart_ai_analysis_cycle():
                 and result.get('prediction_30min') in ('up', 'down')):
             alerts.append((name, result))
 
-    now_local = datetime.now(TIMEZONE)
-    state['last_run'] = now_local.strftime('%Y-%m-%d %H')
+    if failed_markets:
+        logger.warning(
+            f"Analiza wykresów niekompletna ({len(failed_markets)} rynków); "
+            "spróbuję ponownie w kolejnym cyklu. Udane rynki pozostają w cache."
+        )
+    else:
+        state['last_run'] = hour_key
     save_chart_ai_state(state)
 
     if alerts and should_send_notifications():
