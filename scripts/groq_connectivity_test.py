@@ -49,7 +49,22 @@ def parse_error(response, api_key=""):
 
 
 def run_check(label, model, messages, headers, url):
-    payload = {"model": model, "messages": messages, "max_tokens": 40, "temperature": 0}
+    # GPT-OSS spends completion tokens on reasoning before producing visible text.
+    # A tiny max_tokens value can therefore yield HTTP 200 with empty content.
+    if label == "text":
+        generation_options = {
+            "max_completion_tokens": 512,
+            "reasoning_effort": "low",
+            "include_reasoning": False,
+        }
+    else:
+        generation_options = {"max_tokens": 40}
+    payload = {
+        "model": model,
+        "messages": messages,
+        "temperature": 0,
+        **generation_options,
+    }
     started = time.monotonic()
     try:
         response = requests.post(url, headers=headers, json=payload, timeout=45)
@@ -60,13 +75,29 @@ def run_check(label, model, messages, headers, url):
     if response.status_code == 200:
         try:
             body = response.json()
-            content = body["choices"][0]["message"]["content"]
+            choice = body["choices"][0]
+            message = choice["message"]
+            content = message.get("content")
+            finish_reason = choice.get("finish_reason", "unknown")
         except (ValueError, KeyError, IndexError, TypeError):
             print(f"FAIL {label}: HTTP=200 but response schema/content was invalid; latency={elapsed}s")
             return False
         usage = body.get("usage", {})
-        print(f"PASS {label}: model={model}, latency={elapsed}s, response_received={'yes' if content else 'empty'}, tokens={usage.get('total_tokens', 'n/a')}")
-        return bool(content)
+        if not content:
+            details = usage.get("completion_tokens_details", {})
+            reasoning_tokens = details.get("reasoning_tokens", "n/a")
+            print(
+                f"FAIL {label}: HTTP=200 but visible response was empty; "
+                f"finish_reason={finish_reason}, reasoning_tokens={reasoning_tokens}, "
+                f"tokens={usage.get('total_tokens', 'n/a')}, latency={elapsed}s"
+            )
+            return False
+        print(
+            f"PASS {label}: model={model}, latency={elapsed}s, "
+            f"response_received=yes, finish_reason={finish_reason}, "
+            f"tokens={usage.get('total_tokens', 'n/a')}"
+        )
+        return True
     code, message = parse_error(response, os.environ.get("GROQ_API_KEY", ""))
     retry_after = response.headers.get("Retry-After")
     retry_note = f", retry_after={retry_after}" if retry_after else ""
