@@ -2,8 +2,9 @@ name: Trading Agent
 
 on:
   schedule:
-    # Uruchamiaj co 15 min przez całą dobę, także w weekendy, aby monitorować
-    # otwarte pozycje krypto poza standardowym oknem analizy rynków.
+    # Uruchamiaj co 15 min przez całą dobę: monitoring otwartych pozycji działa
+    # w każdym cyklu, a analiza nowych rynków jest ograniczona do raz na godzinę
+    # i filtrowana według rzeczywistych sesji instrumentów.
     - cron: '*/15 * * * *'
   workflow_dispatch:
     inputs:
@@ -15,6 +16,10 @@ on:
         options:
           - shadow
           - live
+
+concurrency:
+  group: trading-agent
+  cancel-in-progress: false
 
 jobs:
   run-agent:
