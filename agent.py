@@ -17,6 +17,7 @@ import uuid
 from email.utils import parsedate_to_datetime
 import shutil
 from learning import LearningLedger
+from support_resistance import analyze_mtf_support_resistance
 from market_intelligence import (is_market_open, should_run_hourly, score_trend_candidates,
                                  should_run_morning_report, should_send_alert)
 
@@ -3108,6 +3109,39 @@ def determine_trend(ind):
     return 'SIDEWAYS'
 
 
+def _ohlc_bars_with_availability(data, duration_seconds, use_next_timestamp=False):
+    """Convert source OHLC arrays to bars with explicit UTC close availability."""
+    if not data:
+        return []
+    fields = ('timestamps', 'opens', 'highs', 'lows', 'prices')
+    if any(len(data.get(field, [])) == 0 for field in fields):
+        return []
+    count = min(len(data[field]) for field in fields)
+    bars = []
+    for index in range(count):
+        try:
+            timestamp = float(data['timestamps'][index])
+            next_timestamp = (float(data['timestamps'][index + 1])
+                              if use_next_timestamp and index + 1 < count else None)
+            # For daily session bars, the next daily bar's open is a safe
+            # availability boundary for the previous session's completed bar.
+            available_at = (next_timestamp if next_timestamp is not None
+                            else timestamp + float(duration_seconds))
+            row = {
+                'timestamp': timestamp,
+                'available_at': available_at,
+                'open': float(data['opens'][index]),
+                'high': float(data['highs'][index]),
+                'low': float(data['lows'][index]),
+                'close': float(data['prices'][index]),
+            }
+            if all(np.isfinite(row[key]) for key in ('timestamp', 'available_at', 'open', 'high', 'low', 'close')):
+                bars.append(row)
+        except (TypeError, ValueError, OverflowError):
+            continue
+    return bars
+
+
 def analyze_timeframes(name, symbol, timeframe_weights, price_cache=None):
     """'4h' jest agregowany z tych samych danych 60m co '1h' (resample_ohlcv),
     a nie pobierany osobno.
@@ -3146,6 +3180,8 @@ def analyze_timeframes(name, symbol, timeframe_weights, price_cache=None):
         if data:
             ind = calculate_base_indicators(data)
             if ind:
+                # Preserve the exact source bars for later point-in-time MTF joins.
+                ind['_ohlc_data'] = data
                 ind['weight'] = timeframe_weights.get(tf_name, tf_config['default_weight'])
                 ind['trend'] = determine_trend(ind)
                 timeframe_results[tf_name] = ind
@@ -4004,6 +4040,21 @@ def analyze_market(name, market_info, ai_memory, timeframe_weights, xtb_spreads=
     if xtb_info and xtb_info.get('bid') is not None and xtb_info.get('ask') is not None:
         p = (xtb_info['bid'] + xtb_info['ask']) / 2
 
+    # MTF S/R is observational only: it is recorded for shadow/research and
+    # controlled-dataset validation, never blended into live confidence.
+    mtf_sr_frames = {}
+    if entry_data:
+        mtf_sr_frames['15m'] = _ohlc_bars_with_availability(entry_data, 15 * 60)
+    for tf_name, duration in (('1h', 60 * 60), ('4h', 60 * 60), ('1d', 24 * 60 * 60)):
+        frame_data = timeframe_results.get(tf_name, {}).get('_ohlc_data')
+        if frame_data:
+            mtf_sr_frames[tf_name] = _ohlc_bars_with_availability(
+                frame_data, duration, use_next_timestamp=(tf_name == '1d')
+            )
+    mtf_sr_analysis = analyze_mtf_support_resistance(
+        mtf_sr_frames, datetime.now(pytz.utc).timestamp(), p
+    )
+
     long_score = 0.0
     short_score = 0.0
 
@@ -4219,6 +4270,9 @@ def analyze_market(name, market_info, ai_memory, timeframe_weights, xtb_spreads=
         'price_behavior': ind.get('price_behavior'),
         'support_zones': ind.get('support_zones', []),
         'resistance_zones': ind.get('resistance_zones', []),
+        'multi_timeframe_alignment': mtf_sr_analysis['alignment_score'],
+        'multi_timeframe_alignment_label': mtf_sr_analysis['alignment_label'],
+        'mtf_support_resistance': mtf_sr_analysis,
         'candlestick_patterns': ind['candlestick_patterns'],
         'order_flow_delta': ind['order_flow']['delta_percent'] if ind['order_flow'] else 0,
         'volume_profile_poc': ind['volume_profile']['poc'] if ind['volume_profile'] else None,

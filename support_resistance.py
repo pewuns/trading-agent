@@ -182,8 +182,16 @@ def analyze_mtf_support_resistance(frames, decision_at, current_price, *,
             closes = [float(bar["close"]) for bar in eligible]
             atr = _atr_from_bars(eligible)
             analysis = analyze_support_resistance(highs, lows, closes, atr, lookback=lookback)
-            support_distance = analysis["nearest_support_distance_atr"]
-            resistance_distance = analysis["nearest_resistance_distance_atr"]
+            # Measure proximity from the current decision price, while the
+            # zone geometry itself remains based only on completed OHLC bars.
+            support_candidates = [zone for zone in analysis["support_zones"] if zone["price"] <= price]
+            resistance_candidates = [zone for zone in analysis["resistance_zones"] if zone["price"] >= price]
+            nearest_support = min(support_candidates, key=lambda zone: price - zone["price"], default=None)
+            nearest_resistance = min(resistance_candidates, key=lambda zone: zone["price"] - price, default=None)
+            support_distance = ((price - nearest_support["price"]) / atr) if nearest_support else None
+            resistance_distance = ((nearest_resistance["price"] - price) / atr) if nearest_resistance else None
+            support_distance = round(support_distance, 4) if support_distance is not None else None
+            resistance_distance = round(resistance_distance, 4) if resistance_distance is not None else None
             vote = 0.0
             support_near = support_distance is not None and support_distance <= proximity_atr
             resistance_near = resistance_distance is not None and resistance_distance <= proximity_atr
@@ -195,15 +203,15 @@ def analyze_mtf_support_resistance(frames, decision_at, current_price, *,
             elif resistance_near:
                 vote = -1.0
             frame_result.update({
-                "support": analysis["nearest_support"],
-                "resistance": analysis["nearest_resistance"],
+                "support": nearest_support,
+                "resistance": nearest_resistance,
                 "support_distance_atr": support_distance,
                 "resistance_distance_atr": resistance_distance,
                 "alignment_vote": max(-1.0, min(1.0, vote)),
                 "price_behavior": analysis["price_behavior"],
                 "atr": atr,
             })
-            if analysis["nearest_support"] or analysis["nearest_resistance"]:
+            if nearest_support or nearest_resistance:
                 weighted_votes.append((weights[name], frame_result["alignment_vote"]))
                 result["available_timeframes"].append(name)
         result["timeframes"][name] = frame_result
