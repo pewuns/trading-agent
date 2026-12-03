@@ -151,6 +151,10 @@ class XtbCostModelTests(unittest.TestCase):
         profile = {'spread_type': 'variable', 'spread_bps': None,
             'commission_bps_per_side': 0.0, 'slippage_bps_per_side': None,
             'financing_daily_pct': {'long': -0.01, 'short': 0.02}}
+        with self.assertRaisesRegex(ValueError, 'slippage'):
+            calculate_xtb_trade_cost(profile, [{'timestamp': 1, 'open': 100},
+                {'timestamp': 86401, 'close': 101}], 0, 1, 1.0, 1.0)
+        profile['slippage_bps_per_side'] = 0.0
         with self.assertRaisesRegex(ValueError, 'bid/ask'):
             calculate_xtb_trade_cost(profile, [{'timestamp': 1, 'open': 100},
                 {'timestamp': 86401, 'close': 101}], 0, 1, 1.0, 1.0)

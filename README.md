@@ -341,3 +341,14 @@ Dodatkowo snapshot zapisuje 0,5% marżę przewalutowania XTB. Należy ją
 uwzględniać tylko wtedy, gdy waluta rachunku różni się od waluty rozliczenia
 wyniku instrumentu; jest wbudowana w kurs wymiany i nie może być bezwarunkowo
 doliczana do każdej transakcji.
+
+### Model kosztów XTB w walk-forward
+
+`walk_forward_experiment.py` obsługuje teraz dwa rozdzielone tryby kosztów:
+
+- dotychczasowy, uproszczony koszt round-trip w bps (fallback / legacy),
+- szczegółowy profil XTB z `xtb_costs.json`.
+
+Tryb XTB nie zamienia zmiennego spreadu na stałą wartość ani nie utożsamia ATR/zmienności ze spreadem. Wymaga historycznych kwotowań bid/ask (`bid_open`, `ask_open`, `bid_close`, `ask_close`) i jawnego założenia poślizgu przez `--xtb-slippage-bps-per-side`. Ceny wykonania są liczone po ask przy kupnie i bid przy sprzedaży; prowizja Standard CFD jest osobnym składnikiem. Finansowanie jest liczone od nominału, zależnie od strony pozycji i liczby przekroczonych granic dat UTC. To na razie proxy, nie dokładny kalendarz rollover XTB: nie uwzględnia jeszcze strefy czasu serwera brokera ani potrójnych swapów.
+
+Przykład: `python walk_forward_experiment.py --xtb-cost-config xtb_costs.json --xtb-slippage-bps-per-side 0.5`. Wartość 0.5 bps jest wyłącznie przykładowym założeniem użytkownika, nie daną XTB. Aktualny downloader Yahoo dostarcza OHLC bez historycznego bid/ask, więc uruchomienie trybu XTB na tych danych zakończy się czytelnym błędem zamiast podstawić fikcyjny spread. Koszty przewalutowania są celowo pominięte.

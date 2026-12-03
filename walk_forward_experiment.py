@@ -94,6 +94,7 @@ def resolve_cost_profile(market, profiles=None, fallback_bps=4.0, xtb_profiles=N
             raise ValueError(f'Invalid XTB spread for {market}')
         if normalized['slippage_bps_per_side'] is not None and (not math.isfinite(float(normalized['slippage_bps_per_side'])) or float(normalized['slippage_bps_per_side']) < 0):
             raise ValueError(f'Invalid XTB slippage for {market}')
+        normalized['spread_source'] = 'historical_bid_ask_quotes'
         normalized['costs_complete'] = normalized['slippage_bps_per_side'] is not None
         return normalized
 
@@ -122,7 +123,7 @@ def calculate_xtb_trade_cost(profile, bars, entry_index, exit_index, risk, direc
     if profile.get('slippage_bps_per_side') is None:
         raise ValueError('XTB slippage is unknown; provide an explicit slippage estimate')
     entry_bar, exit_bar = bars[entry_index], bars[exit_index]
-    required = ('bid_open', 'ask_open') if direction > 0 else ('bid_open', 'ask_open')
+    required = ('bid_open', 'ask_open')
     if any(key not in entry_bar for key in required) or 'bid_close' not in exit_bar or 'ask_close' not in exit_bar:
         raise ValueError('XTB historical bid/ask quotes are required; OHLC mid-price data is insufficient')
     bid_in, ask_in = float(entry_bar['bid_open']), float(entry_bar['ask_open'])
@@ -137,7 +138,7 @@ def calculate_xtb_trade_cost(profile, bars, entry_index, exit_index, risk, direc
     rollovers = max(0, (exit_ts - entry_ts).days)
     side = 'long' if direction > 0 else 'short'
     financing_pct = float(profile['financing_daily_pct'][side])
-    financing = entry_exec * rollovers * financing_pct / 100.0
+    financing = -entry_exec * rollovers * financing_pct / 100.0
     return {'entry_execution_price': entry_exec, 'exit_execution_price': exit_exec,
             'rollover_count_utc': rollovers, 'financing_cost_price': financing,
             'commission_cost_price': commission, 'slippage_cost_price': slippage,
@@ -436,6 +437,12 @@ def run_universe(markets=DEFAULT_MARKETS, *, interval='60m', period='2y',
         try:
             bars, source = fetch_market_bars(market, interval, period)
             cost_profile = resolve_cost_profile(market, cost_profiles, cost_bps, xtb_cost_profiles)
+            if cost_profile.get('broker') == 'XTB':
+                if cost_profile.get('slippage_bps_per_side') is None:
+                    raise ValueError('XTB slippage is unknown; pass --xtb-slippage-bps-per-side explicitly')
+                quote_fields = ('bid_open', 'ask_open', 'bid_close', 'ask_close')
+                if any(any(field not in bar for field in quote_fields) for bar in bars):
+                    raise ValueError('XTB mode requires historical bid/ask OHLC; Yahoo OHLC mid-price bars are not sufficient')
             result = compare_strategies(bars, train_size=train_size,
                 validation_size=validation_size, test_size=test_size, step=step,
                 lookback=lookback, horizon=horizon, cost_bps=cost_profile.get('round_trip_bps', 0.0),
@@ -454,7 +461,7 @@ def run_universe(markets=DEFAULT_MARKETS, *, interval='60m', period='2y',
         writer = csv.DictWriter(stream, fieldnames=['market','source','bars','baseline_trades','baseline_expectancy_r',
             'baseline_win_rate','baseline_total_r','adaptive_trades','adaptive_expectancy_r',
             'adaptive_win_rate','adaptive_total_r','adaptive_sr_trades','adaptive_sr_expectancy_r',
-            'adaptive_sr_total_r','cost_round_trip_bps','cost_is_instrument_specific','error'])
+            'adaptive_sr_total_r','cost_round_trip_bps','cost_is_instrument_specific','cost_model','costs_complete','error'])
         writer.writeheader()
         for item in rows_out:
             b, a = item['baseline'], item['adaptive']
@@ -467,7 +474,10 @@ def run_universe(markets=DEFAULT_MARKETS, *, interval='60m', period='2y',
                 'adaptive_sr_expectancy_r': item.get('adaptive_plus_sr', {}).get('expectancy_r'),
                 'adaptive_sr_total_r': item.get('adaptive_plus_sr', {}).get('total_r'),
                 'cost_round_trip_bps': (item.get('cost_profile') or {}).get('round_trip_bps'),
-                'cost_is_instrument_specific': (item.get('cost_profile') or {}).get('is_instrument_specific'), 'error': item['error']})
+                'cost_is_instrument_specific': (item.get('cost_profile') or {}).get('is_instrument_specific',
+                    (item.get('cost_profile') or {}).get('broker') == 'XTB'),
+                'cost_model': (item.get('cost_profile') or {}).get('broker', 'legacy_flat_bps'),
+                'costs_complete': (item.get('cost_profile') or {}).get('costs_complete', True), 'error': item['error']})
     return rows_out
 
 
