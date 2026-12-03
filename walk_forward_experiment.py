@@ -46,9 +46,16 @@ def build_feature_rows(bars, lookback=50, horizon=24):
             'momentum': max(-1.0, min(1.0, (rsi - 50.0) / 25.0)),
             'return5': max(-1.0, min(1.0, (price / closes[i-5] - 1.0) * 20.0)),
         }
+        true_ranges = []
+        for j in range(i-13, i+1):
+            previous_close = closes[j-1] if j > 0 else closes[j]
+            true_ranges.append(max(float(bars[j]['high'])-float(bars[j]['low']),
+                                   abs(float(bars[j]['high'])-previous_close),
+                                   abs(float(bars[j]['low'])-previous_close)))
+        atr = _mean(true_ranges)
         future_return = closes[i+horizon] / price - 1.0
         rows.append({'index': i, 'features': features, 'label': int(future_return > 0),
-                     'future_return': future_return})
+                     'future_return': future_return, 'atr': atr})
     return rows
 
 
@@ -61,7 +68,7 @@ class LogisticModel:
         self.scales = scales or {}
 
     @classmethod
-    def fit(cls, rows, epochs=80, learning_rate=0.08, l2=0.002):
+    def fit(cls, rows, epochs=30, learning_rate=0.08, l2=0.002):
         if len(rows) < 20:
             raise ValueError('at least 20 labeled training rows are required')
         names = sorted(rows[0]['features'])
@@ -99,16 +106,16 @@ def _metrics(values):
     mean = _mean(values)
     std = math.sqrt(_mean([(x-mean)**2 for x in values])) if values else 0.0
     return {'n_trades': len(values), 'win_rate': sum(x > 0 for x in values)/len(values) if values else 0.0,
-            'expectancy_r': mean, 'profit_factor': wins/losses if losses else (float('inf') if wins else 0.0),
+            'expectancy_r': mean, 'profit_factor': wins/losses if losses else (None if wins else 0.0),
             'total_r': sum(values), 'max_drawdown_r': max_dd,
             'sharpe_per_trade': mean/std*math.sqrt(len(values)) if std and values else 0.0}
 
 
-def _evaluate(rows, bars, model, threshold, horizon, cost_bps):
+def _evaluate(rows, bars, model, threshold, horizon, cost_bps, boundary_index=None):
     values, last_exit = [], -1
     for row in rows:
         i = row['index']
-        if i <= last_exit or i+1+horizon >= len(bars):
+        if i <= last_exit or i+1+horizon >= len(bars) or (boundary_index is not None and i+1+horizon >= boundary_index):
             continue
         p_up = model.predict(row['features']) if model else _baseline_probability(row['features'])
         confidence = max(p_up, 1.0-p_up)
@@ -117,7 +124,7 @@ def _evaluate(rows, bars, model, threshold, horizon, cost_bps):
         direction = 1.0 if p_up >= 0.5 else -1.0
         entry = float(bars[i+1]['open'])
         exit_price = float(bars[i+1+horizon]['close'])
-        risk = max(1e-9, abs(float(bars[i]['high'])-float(bars[i]['low'])) * 1.5)
+        risk = max(1e-9, float(row['atr']) * 1.5, abs(entry) * 1e-6)
         gross_r = direction * (exit_price-entry) / risk
         costs = (2.0 * cost_bps / 10000.0) * entry / risk
         values.append(gross_r-costs)
@@ -125,8 +132,8 @@ def _evaluate(rows, bars, model, threshold, horizon, cost_bps):
     return _metrics(values)
 
 
-def compare_strategies(bars, *, train_size=3000, validation_size=500, test_size=500,
-                       step=500, lookback=50, horizon=24, min_validation_trades=10,
+def compare_strategies(bars, *, train_size=1500, validation_size=250, test_size=250,
+                       step=1000, lookback=50, horizon=24, min_validation_trades=5,
                        cost_bps=4.0, embargo_bars=None):
     rows = build_feature_rows(bars, lookback, horizon)
     if embargo_bars is None:
@@ -138,19 +145,21 @@ def compare_strategies(bars, *, train_size=3000, validation_size=500, test_size=
         train_rows = rows[train.start:max(train.start, train.stop-embargo_bars)]
         val_rows = rows[validation.start+embargo_bars:validation.stop-embargo_bars]
         test_rows = rows[test.start+embargo_bars:test.stop]
+        val_boundary = rows[validation.stop-embargo_bars-1]['index'] if validation.stop-embargo_bars > validation.start+embargo_bars else None
+        test_boundary = rows[test.stop-1]['index'] if test.stop > test.start else None
         if len(train_rows) < 20 or not val_rows or not test_rows:
             continue
         model = LogisticModel.fit(train_rows)
         for name, candidate in [('baseline', None), ('adaptive', model)]:
             choices = []
             for threshold in DEFAULT_THRESHOLDS:
-                metrics = _evaluate(val_rows, bars, candidate, threshold, horizon, cost_bps)
+                metrics = _evaluate(val_rows, bars, candidate, threshold, horizon, cost_bps, val_boundary)
                 if metrics['n_trades'] >= min_validation_trades:
                     choices.append((metrics['expectancy_r'], threshold))
             if not choices:
                 continue
             _, selected = max(choices, key=lambda x: (x[0], -x[1]))
-            tested = _evaluate(test_rows, bars, candidate, selected, horizon, cost_bps)
+            tested = _evaluate(test_rows, bars, candidate, selected, horizon, cost_bps, test_boundary)
             fold_results[name].append({'threshold': selected, **tested})
     summary = {}
     for name, folds in fold_results.items():
@@ -194,9 +203,9 @@ def fetch_market_bars(market, interval='60m', period='2y'):
 
 
 def run_universe(markets=DEFAULT_MARKETS, *, interval='60m', period='2y',
-                 train_size=3000, validation_size=500, test_size=500,
-                 step=500, lookback=50, horizon=24, cost_bps=4.0,
-                 min_validation_trades=10, output_dir='walk_forward_reports'):
+                 train_size=1500, validation_size=250, test_size=250,
+                 step=1000, lookback=50, horizon=24, cost_bps=4.0,
+                 min_validation_trades=5, output_dir='walk_forward_reports'):
     output = Path(output_dir)
     output.mkdir(parents=True, exist_ok=True)
     rows_out = []
@@ -234,14 +243,14 @@ def main():
     parser.add_argument('--markets', nargs='+', default=DEFAULT_MARKETS)
     parser.add_argument('--interval', default='60m', choices=['60m'])
     parser.add_argument('--period', default='2y')
-    parser.add_argument('--train-size', type=int, default=3000)
-    parser.add_argument('--validation-size', type=int, default=500)
-    parser.add_argument('--test-size', type=int, default=500)
-    parser.add_argument('--step', type=int, default=500)
+    parser.add_argument('--train-size', type=int, default=1500)
+    parser.add_argument('--validation-size', type=int, default=250)
+    parser.add_argument('--test-size', type=int, default=250)
+    parser.add_argument('--step', type=int, default=1000)
     parser.add_argument('--lookback', type=int, default=50)
     parser.add_argument('--horizon', type=int, default=24)
     parser.add_argument('--cost-bps', type=float, default=4.0, help='round-trip transaction cost in basis points; override per broker/instrument')
-    parser.add_argument('--min-validation-trades', type=int, default=10)
+    parser.add_argument('--min-validation-trades', type=int, default=5)
     parser.add_argument('--output-dir', default='walk_forward_reports')
     args = parser.parse_args()
     if args.cost_bps < 0:

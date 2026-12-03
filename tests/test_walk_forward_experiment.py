@@ -13,6 +13,7 @@ class WalkForwardExperimentTests(unittest.TestCase):
         self.assertEqual(rows[0]['index'], 20)
         self.assertEqual(rows[-1]['index'], 94)
         self.assertEqual(rows[0]['label'], 1)
+        self.assertGreater(rows[0]['atr'], 0)
 
     def test_logistic_model_learns_direction_and_is_independent_of_global_state(self):
         rows = [{'features': {'trend': 1.0}, 'label': 1} for _ in range(30)]

@@ -211,7 +211,7 @@ zgodnie z rzeczywistym spreadem, prowizją, poślizgiem i finansowaniem każdego
 instrumentu. Jeden wspólny koszt dla wszystkich klas aktywów jest uproszczeniem.
 
 Domyślne okna są liczone w świecach 60m: train 1500, validation 250, test 250,
-przesunięcie 250. Ostatnie obserwacje treningowe są odcinane o horyzont
+przesunięcie 1000 (ogranicza koszt obliczeń; można zmienić `--step`). Ostatnie obserwacje treningowe są odcinane o horyzont
 prognozy (purge/embargo). Progi są wybierane wyłącznie na validation, a wyniki
 testowe nie uczestniczą w uczeniu ani selekcji progu. Brak danych lub zbyt mało
 transakcji walidacyjnych jest raportowane jako brak oceny, a nie jako zerowy
