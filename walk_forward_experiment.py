@@ -12,10 +12,13 @@ import math
 from pathlib import Path
 
 import agent as tb
+from support_resistance import analyze_support_resistance, analyze_mtf_support_resistance
 from backtest_engine import chronological_walk_forward_splits, align_timeframes_at
 
 DEFAULT_MARKETS = ['EUR/USD', 'S&P500', 'DAX', 'GOLD', 'BITCOIN', 'ETHEREUM']
 DEFAULT_THRESHOLDS = [0.52, 0.55, 0.58, 0.62, 0.66]
+MIN_OOS_TRADES_FOR_EVIDENCE = 30
+MIN_OOS_FOLDS_FOR_EVIDENCE = 3
 
 
 def _mean(values):
@@ -37,9 +40,11 @@ def resample_timeframe(bars, hours):
         buckets.setdefault(start, []).append(bar)
     result = []
     for start, group in sorted(buckets.items()):
-        if hours != 24 and len(group) != hours:
+        expected = 24 if hours == 24 else hours
+        stamps = [int(float(item['timestamp'])) for item in group]
+        if len(group) != expected or any(b - a != 3600 for a, b in zip(stamps, stamps[1:])):
             continue
-        available_at = int(float(group[-1]['timestamp'])) + 3600 if hours == 24 else start + seconds
+        available_at = start + seconds
         result.append({'timestamp': start, 'available_at': available_at,
             'open': float(group[0]['open']), 'high': max(float(x['high']) for x in group),
             'low': min(float(x['low']) for x in group), 'close': float(group[-1]['close']),
@@ -83,7 +88,60 @@ def aggregate_fold_metrics(folds):
     return _metrics([float(v) for fold in folds for v in fold.get('trade_returns_r', [])])
 
 
-def build_feature_rows(bars, lookback=50, horizon=24, use_mtf=True):
+def _support_resistance_features(bars, index, lookback=160):
+    """Build S/R features using only completed hourly bars through index."""
+    from support_resistance import _atr_from_bars
+    history = bars[max(0, index - lookback + 1):index + 1]
+    if len(history) < 10:
+        return {'sr_support_distance_atr': 10.0, 'sr_resistance_distance_atr': 10.0,
+                'sr_support_strength': 0.0, 'sr_resistance_strength': 0.0,
+                'sr_support_touches': 0.0, 'sr_resistance_touches': 0.0,
+                'sr_behavior': 0.0, 'mtf_alignment': 0.0}
+    highs = [float(item['high']) for item in history]
+    lows = [float(item['low']) for item in history]
+    closes = [float(item['close']) for item in history]
+    atr = _atr_from_bars(history)
+    sr = analyze_support_resistance(highs, lows, closes, atr, lookback=lookback)
+    price = closes[-1]
+    support = sr['nearest_support']
+    resistance = sr['nearest_resistance']
+    support_distance = sr['nearest_support_distance_atr']
+    resistance_distance = sr['nearest_resistance_distance_atr']
+    # Hourly bars and fully closed 4h/1d aggregates are aligned by explicit
+    # availability. No partially formed aggregate is passed to the MTF helper.
+    hourly = []
+    for item in history:
+        timestamp = float(item['timestamp'])
+        hourly.append({**item, 'timestamp': timestamp, 'available_at': timestamp + 3600})
+    frames = {'1h': hourly, '4h': resample_timeframe(history, 4),
+              '1d': resample_timeframe(history, 24)}
+    mtf = analyze_mtf_support_resistance(frames,
+        float(history[-1]['timestamp']) + 3600, price, lookback=lookback)
+    behavior_codes = {'breakout_up': 1.0, 'rejection_support': 0.75,
+        'retest_support': 0.5, 'between_zones': 0.0,
+        'retest_resistance': -0.5, 'rejection_resistance': -0.75,
+        'breakout_down': -1.0}
+    return {
+        'sr_support_distance_atr': min(10.0, float(support_distance)) / 10.0 if support_distance is not None else 1.0,
+        'sr_resistance_distance_atr': min(10.0, float(resistance_distance)) / 10.0 if resistance_distance is not None else 1.0,
+        'sr_support_strength': float(support['strength']) / 100.0 if support else 0.0,
+        'sr_resistance_strength': float(resistance['strength']) / 100.0 if resistance else 0.0,
+        'sr_support_touches': min(10.0, float(support['touch_count'])) / 10.0 if support else 0.0,
+        'sr_resistance_touches': min(10.0, float(resistance['touch_count'])) / 10.0 if resistance else 0.0,
+        'sr_behavior': behavior_codes.get(sr['price_behavior'], 0.0),
+        'mtf_alignment': float(mtf['alignment_score']),
+    }
+
+
+SR_FEATURE_GROUPS = {
+    'sr_proximity': ['sr_support_distance_atr', 'sr_resistance_distance_atr'],
+    'sr_zone_quality': ['sr_support_strength', 'sr_resistance_strength', 'sr_support_touches', 'sr_resistance_touches'],
+    'sr_behavior': ['sr_behavior'],
+    'mtf_alignment': ['mtf_alignment'],
+}
+
+
+def build_feature_rows(bars, lookback=50, horizon=24, use_mtf=True, include_sr=False):
     """Features at i use bars <=i; label uses close[i+horizon]."""
     rows = []
     closes = [float(b['close']) for b in bars]
@@ -111,6 +169,8 @@ def build_feature_rows(bars, lookback=50, horizon=24, use_mtf=True):
                                    abs(float(bars[j]['low'])-previous_close)))
         atr = _mean(true_ranges)
         future_return = closes[i+horizon] / price - 1.0
+        if include_sr:
+            features.update(_support_resistance_features(bars, i))
         rows.append({'index': i, 'features': features, 'label': int(future_return > 0),
                      'future_return': future_return, 'atr': atr})
     return rows
@@ -193,13 +253,13 @@ def _evaluate(rows, bars, model, threshold, horizon, cost_bps, boundary_index=No
 
 def compare_strategies(bars, *, train_size=1500, validation_size=250, test_size=250,
                        step=1000, lookback=50, horizon=24, min_validation_trades=5,
-                       cost_bps=4.0, embargo_bars=None):
-    rows = build_feature_rows(bars, lookback, horizon)
+                       cost_bps=4.0, embargo_bars=None, include_sr=False):
+    rows = build_feature_rows(bars, lookback, horizon, include_sr=include_sr)
     if embargo_bars is None:
         embargo_bars = horizon
     splits = chronological_walk_forward_splits(len(rows), train_size=train_size,
         validation_size=validation_size, test_size=test_size, step=step)
-    fold_results = {'baseline': [], 'adaptive': []}
+    fold_results = {'baseline': [], 'adaptive': [], 'adaptive_plus_sr': []}
     for train, validation, test in splits:
         train_rows = rows[train.start:max(train.start, train.stop-embargo_bars)]
         val_rows = rows[validation.start+embargo_bars:validation.stop-embargo_bars]
@@ -208,23 +268,70 @@ def compare_strategies(bars, *, train_size=1500, validation_size=250, test_size=
         test_boundary = rows[test.stop-1]['index'] if test.stop > test.start else None
         if len(train_rows) < 20 or not val_rows or not test_rows:
             continue
-        model = LogisticModel.fit(train_rows)
-        for name, candidate in [('baseline', None), ('adaptive', model)]:
+        model = LogisticModel.fit([{**r, 'features': {k: v for k, v in r['features'].items() if k not in sum(SR_FEATURE_GROUPS.values(), [])}} for r in train_rows])
+        augmented_model = LogisticModel.fit(train_rows) if include_sr else None
+        candidates = [('baseline', None), ('adaptive', model)]
+        if augmented_model is not None:
+            candidates.append(('adaptive_plus_sr', augmented_model))
+        for name, candidate in candidates:
             choices = []
             for threshold in DEFAULT_THRESHOLDS:
-                metrics = _evaluate(val_rows, bars, candidate, threshold, horizon, cost_bps, val_boundary)
+                scoring_rows = val_rows
+                if name == 'adaptive':
+                    scoring_rows = [{**r, 'features': {k: v for k, v in r['features'].items() if k not in sum(SR_FEATURE_GROUPS.values(), [])}} for r in val_rows]
+                metrics = _evaluate(scoring_rows, bars, candidate, threshold, horizon, cost_bps, val_boundary)
                 if metrics['n_trades'] >= min_validation_trades:
                     choices.append((metrics['expectancy_r'], threshold))
             if not choices:
                 continue
             _, selected = max(choices, key=lambda x: (x[0], -x[1]))
-            tested = _evaluate(test_rows, bars, candidate, selected, horizon, cost_bps, test_boundary)
+            scoring_test_rows = test_rows
+            if name == 'adaptive':
+                scoring_test_rows = [{**r, 'features': {k: v for k, v in r['features'].items() if k not in sum(SR_FEATURE_GROUPS.values(), [])}} for r in test_rows]
+            tested = _evaluate(scoring_test_rows, bars, candidate, selected, horizon, cost_bps, test_boundary)
             fold_results[name].append({'threshold': selected, **tested})
     summary = {}
     for name, folds in fold_results.items():
         pooled = aggregate_fold_metrics(folds)
-        summary[name] = {**pooled, 'folds': len(folds), 'fold_details': folds}
-    return {'folds': len(splits), 'baseline': summary['baseline'], 'adaptive': summary['adaptive']}
+        summary[name] = {**pooled, 'folds': len(folds),
+            'sample_adequate': (pooled['n_trades'] >= MIN_OOS_TRADES_FOR_EVIDENCE
+                                and len(folds) >= MIN_OOS_FOLDS_FOR_EVIDENCE),
+            'fold_details': folds}
+    result = {'folds': len(splits), 'baseline': summary['baseline'], 'adaptive': summary['adaptive']}
+    if include_sr:
+        result['adaptive_plus_sr'] = summary['adaptive_plus_sr']
+        result['sr_ablation'] = {}
+        for group, names in SR_FEATURE_GROUPS.items():
+            ablated_rows = [{**row, 'features': {k: v for k, v in row['features'].items()
+                if k not in sum((values for key, values in SR_FEATURE_GROUPS.items() if key != group), [])}}
+                for row in rows]
+            ablated_folds = []
+            for train, validation, test in splits:
+                train_rows = ablated_rows[train.start:max(train.start, train.stop-embargo_bars)]
+                val_rows = ablated_rows[validation.start+embargo_bars:validation.stop-embargo_bars]
+                test_rows = ablated_rows[test.start+embargo_bars:test.stop]
+                if len(train_rows) < 20 or not val_rows or not test_rows:
+                    continue
+                ablated_model = LogisticModel.fit(train_rows)
+                choices = []
+                val_boundary = rows[validation.stop-embargo_bars-1]['index'] if validation.stop-embargo_bars > validation.start+embargo_bars else None
+                for threshold in DEFAULT_THRESHOLDS:
+                    metrics = _evaluate(val_rows, bars, ablated_model, threshold, horizon, cost_bps, val_boundary)
+                    if metrics['n_trades'] >= min_validation_trades:
+                        choices.append((metrics['expectancy_r'], threshold))
+                if not choices:
+                    continue
+                _, selected = max(choices, key=lambda x: (x[0], -x[1]))
+                test_boundary = rows[test.stop-1]['index'] if test.stop > test.start else None
+                tested = _evaluate(test_rows, bars, ablated_model, selected, horizon, cost_bps, test_boundary)
+                ablated_folds.append({'threshold': selected, **tested})
+            ablated_metrics = aggregate_fold_metrics(ablated_folds)
+            result['sr_ablation'][group] = {**ablated_metrics,
+                'folds': len(ablated_folds),
+                'sample_adequate': (ablated_metrics['n_trades'] >= MIN_OOS_TRADES_FOR_EVIDENCE
+                                    and len(ablated_folds) >= MIN_OOS_FOLDS_FOR_EVIDENCE),
+                'fold_details': ablated_folds}
+    return result
 
 
 def fetch_market_bars(market, interval='60m', period='2y'):
@@ -265,18 +372,21 @@ def run_universe(markets=DEFAULT_MARKETS, *, interval='60m', period='2y',
             result = compare_strategies(bars, train_size=train_size,
                 validation_size=validation_size, test_size=test_size, step=step,
                 lookback=lookback, horizon=horizon, cost_bps=cost_profile['round_trip_bps'],
-                min_validation_trades=min_validation_trades)
+                min_validation_trades=min_validation_trades, include_sr=True)
             rows_out.append({'market': market, 'source': source, 'bars': len(bars), 'cost_profile': cost_profile,
-                'baseline': result['baseline'], 'adaptive': result['adaptive'], 'error': None})
+                'baseline': result['baseline'], 'adaptive': result['adaptive'],
+                'adaptive_plus_sr': result.get('adaptive_plus_sr', {}),
+                'sr_ablation': result.get('sr_ablation', {}), 'error': None})
         except Exception as exc:
             rows_out.append({'market': market, 'source': None, 'bars': 0, 'cost_profile': None,
-                'baseline': {}, 'adaptive': {}, 'error': str(exc)})
+                'baseline': {}, 'adaptive': {}, 'adaptive_plus_sr': {}, 'sr_ablation': {}, 'error': str(exc)})
     serializable = json.loads(json.dumps(rows_out, allow_nan=False, default=str))
     (output/'summary.json').write_text(json.dumps(serializable, indent=2, ensure_ascii=False), encoding='utf-8')
     with (output/'summary.csv').open('w', newline='', encoding='utf-8') as stream:
         writer = csv.DictWriter(stream, fieldnames=['market','source','bars','baseline_trades','baseline_expectancy_r',
             'baseline_win_rate','baseline_total_r','adaptive_trades','adaptive_expectancy_r',
-            'adaptive_win_rate','adaptive_total_r','cost_round_trip_bps','cost_is_instrument_specific','error'])
+            'adaptive_win_rate','adaptive_total_r','adaptive_sr_trades','adaptive_sr_expectancy_r',
+            'adaptive_sr_total_r','cost_round_trip_bps','cost_is_instrument_specific','error'])
         writer.writeheader()
         for item in rows_out:
             b, a = item['baseline'], item['adaptive']
@@ -285,6 +395,9 @@ def run_universe(markets=DEFAULT_MARKETS, *, interval='60m', period='2y',
                 'baseline_win_rate': b.get('win_rate'), 'baseline_total_r': b.get('total_r'),
                 'adaptive_trades': a.get('n_trades'), 'adaptive_expectancy_r': a.get('expectancy_r'),
                 'adaptive_win_rate': a.get('win_rate'), 'adaptive_total_r': a.get('total_r'),
+                'adaptive_sr_trades': item.get('adaptive_plus_sr', {}).get('n_trades'),
+                'adaptive_sr_expectancy_r': item.get('adaptive_plus_sr', {}).get('expectancy_r'),
+                'adaptive_sr_total_r': item.get('adaptive_plus_sr', {}).get('total_r'),
                 'cost_round_trip_bps': (item.get('cost_profile') or {}).get('round_trip_bps'),
                 'cost_is_instrument_specific': (item.get('cost_profile') or {}).get('is_instrument_specific'), 'error': item['error']})
     return rows_out
@@ -317,7 +430,7 @@ def main():
     for row in results:
         print(f"{row['market']}: source={row['source']} bars={row['bars']} error={row['error']}")
         if not row['error']:
-            for strategy in ('baseline','adaptive'):
+            for strategy in ('baseline','adaptive','adaptive_plus_sr'):
                 m=row[strategy]
                 print(f"  {strategy}: trades={m['n_trades']} expectancy={m['expectancy_r']:.4f}R win={m['win_rate']:.1%} total={m['total_r']:.2f}R")
     print(f"Reports: {args.output_dir}/summary.csv and summary.json")

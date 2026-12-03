@@ -248,7 +248,17 @@ python walk_forward_experiment.py
 
 Domyślnie testowane są EUR/USD, S&P 500, DAX, GOLD, BITCOIN i ETHEREUM.
 Raporty `walk_forward_reports/summary.csv` i `summary.json` zawierają wyniki
-bazowe i adaptacyjne osobno dla każdego rynku. Przykład wybranych rynków:
+bazowe, adaptacyjne bez S/R oraz adaptacyjne z cechami S/R. Wariant rozszerzony
+obejmuje odległość wsparcia/oporu w ATR, siłę i liczbę testów strefy, zachowanie
+ceny oraz konfluencję MTF 1h/4h/1d. Dodatkowa sekcja `sr_ablation` porównuje
+osobne modele z pojedynczymi grupami cech S/R (`sr_proximity`, `sr_zone_quality`,
+`sr_behavior`, `mtf_alignment`), trenowane i oceniane na tych samych foldach.
+Agregaty 4h/1d są dopuszczane tylko przy kompletnych, kolejnych godzinach i
+po ich zamknięciu; brakujące godziny oznaczają odrzucenie agregatu. Raport
+oznacza próbkę jako wystarczającą dopiero przy co najmniej 30 transakcjach OOS
+i 3 foldach; mniejsza próbka nie uzasadnia wniosku o przewadze. To nadal
+badanie eksploracyjne — cechy S/R nie są włączane do produkcyjnego scoringu.
+Przykład wybranych rynków:
 
 ```bash
 python walk_forward_experiment.py --markets EUR/USD 'S&P500' GOLD BITCOIN --period 2y --interval 60m --cost-bps 4
@@ -288,6 +298,8 @@ Ostatni eksperyment po dodaniu cech MTF jest zapisany w `walk_forward_reports_mt
 Wykorzystuje Yahoo Finance fallback i testowy koszt 4 bps dla wszystkich rynków,
 więc nie jest kalibracją kosztów XTB. Wyniki pozostają eksploracyjne; adaptacyjny
 model nie uzyskał przewagi na większości badanych rynków i nie jest aktywowany w bocie.
+Nowy eksperyment S/R jest oddzielnym raportem generowanym w `walk_forward_reports/`;
+nie należy utożsamiać go ze starszym snapshotem `walk_forward_reports_mtf/`.
 
 ### Analiza stref wsparcia i oporu (shadow / research)
 

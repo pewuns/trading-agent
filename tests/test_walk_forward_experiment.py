@@ -69,3 +69,51 @@ class WalkForwardEnhancementTests(unittest.TestCase):
         self.assertEqual(result['total_r'], 1.0)
         self.assertEqual(result['expectancy_r'], 0.25)
         self.assertAlmostEqual(result['profit_factor'], 7.0 / 3.0)
+class SupportResistanceWalkForwardTests(unittest.TestCase):
+    def test_sr_feature_rows_are_point_in_time_and_future_invariant(self):
+        from walk_forward_experiment import build_feature_rows
+        bars = []
+        price = 100.0
+        for i in range(260):
+            price += (0.25 if (i // 18) % 2 == 0 else -0.22) + ((i % 5) - 2) * 0.015
+            bars.append({'open': price - 0.05, 'high': price + 0.5,
+                         'low': price - 0.5, 'close': price,
+                         'volume': 1000, 'timestamp': i * 3600})
+        rows = build_feature_rows(bars, lookback=30, horizon=8, include_sr=True)
+        changed = [dict(bar) for bar in bars]
+        for bar in changed[150:]:
+            bar['high'] += 500
+            bar['low'] += 500
+            bar['close'] += 500
+            bar['open'] += 500
+        changed_rows = build_feature_rows(changed, lookback=30, horizon=8, include_sr=True)
+        before = next(row for row in rows if row['index'] == 120)
+        changed_before = next(row for row in changed_rows if row['index'] == 120)
+        self.assertEqual(before['features'], changed_before['features'])
+        self.assertIn('sr_support_distance_atr', before['features'])
+        self.assertIn('mtf_alignment', before['features'])
+
+    def test_sr_ablation_is_reported_separately_from_baseline(self):
+        from walk_forward_experiment import compare_strategies
+        bars = []
+        price = 100.0
+        for i in range(850):
+            price += 0.12 if (i // 90) % 2 == 0 else -0.10
+            bars.append({'open': price, 'high': price+0.4, 'low': price-0.4,
+                         'close': price, 'volume': 1000, 'timestamp': i*3600})
+        result = compare_strategies(bars, train_size=300, validation_size=100,
+            test_size=100, step=100, lookback=30, horizon=8,
+            min_validation_trades=2, include_sr=True)
+        self.assertIn('adaptive_plus_sr', result)
+        self.assertIn('sr_ablation', result)
+        self.assertIn('mtf_alignment', result['sr_ablation'])
+        self.assertIsInstance(result['adaptive_plus_sr']['sample_adequate'], bool)
+
+
+    def test_resampler_rejects_incomplete_or_gapped_higher_timeframe_buckets(self):
+        from walk_forward_experiment import resample_timeframe
+        bars = [{'open': 10+i, 'high': 11+i, 'low': 9+i, 'close': 10.5+i,
+                 'volume': 1, 'timestamp': i*3600} for i in range(4)]
+        self.assertEqual(len(resample_timeframe(bars[:3], 4)), 0)
+        gapped = [bars[0], bars[1], {**bars[2], 'timestamp': 3*3600}, bars[3]]
+        self.assertEqual(len(resample_timeframe(gapped, 4)), 0)
