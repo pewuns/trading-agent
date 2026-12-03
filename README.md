@@ -322,3 +322,22 @@ znacznika czasu oznacza odrzucenie świecy. Wynik zawiera score [-1, 1], etykiet
 kierunku, odległości od stref w ATR oraz listę interwałów, które faktycznie
 wniosły wkład. Score jest zapisywany w sygnale i kontrolowanym zbiorze, ale
 nie trafia do produkcyjnego wektora cech ani do bieżącego scoringu.
+
+### Snapshot kosztów XTB
+
+`xtb_costs.json` przechowuje snapshot warunków XTB Standard dla sześciu instrumentów
+używanych w eksperymentach (EURUSD, US500, DE40, GOLD, BITCOIN, ETHEREUM).
+Zawiera dzienne stawki finansowania long/short z tabeli swapów XTB. Spread w
+specyfikacji XTB jest zmienny, dlatego `spread_bps` pozostaje `null`; do
+wiarygodnego backtestu należy pobrać rzeczywisty bid/ask dla danego instrumentu
+lub odtworzyć historyczny spread. `slippage_bps_per_side` również pozostaje
+`null`, ponieważ XTB nie publikuje w tej tabeli stałej wartości poślizgu.
+Prowizja CFD Standard jest zapisana jako 0 oddzielnie od spreadu. Stawki
+finansowania należy naliczać tylko za rollover, a nie automatycznie jako koszt
+każdej transakcji. Ten snapshot nie jest jeszcze automatycznie podpinany do
+walk-forward jako pełny koszt round-trip — brakujące spread/slippage nie mogą
+być zastępowane arbitralnym 4 bps.
+Dodatkowo snapshot zapisuje 0,5% marżę przewalutowania XTB. Należy ją
+uwzględniać tylko wtedy, gdy waluta rachunku różni się od waluty rozliczenia
+wyniku instrumentu; jest wbudowana w kurs wymiany i nie może być bezwarunkowo
+doliczana do każdej transakcji.

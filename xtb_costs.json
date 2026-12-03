@@ -1,0 +1,97 @@
+{
+  "broker": "XTB",
+  "account_type": "STANDARD",
+  "snapshot_date": "2026-12-03",
+  "sources": {
+    "instrument_specification": "https://www.xtb.com/pl/specyfikacja-instrumentow/dokumenty",
+    "financing_table_pdf": "https://www.xtb.com/pl/swaps-pl.pdf",
+    "fees_and_commissions": "https://www.xtb.com/pl/centrum-pomocy/oplaty-i-platnosci-3/oplaty-i-prowizje-w-xtb"
+  },
+  "important_notes": [
+    "XTB instrument specification labels CFD spreads as variable; this document does not publish fixed numeric spreads.",
+    "spread_bps is intentionally null. Obtain the actual bid/ask spread from XTB quotes at entry/exit; do not substitute a volatility proxy.",
+    "For XTB Standard, opening/closing CFDs (excluding equity CFD and ETF CFD) have no additional transaction commission; commission is recorded as 0 separately from spread.",
+    "slippage_bps is unknown and intentionally null; estimate it from execution records, not from the broker specification PDF.",
+    "Financing rates are daily percentages of nominal exposure and apply only when a position is held across the broker rollover. They are not round-trip spread costs.",
+    "A 0.5% currency-conversion margin may affect CFD transaction results when account currency differs from the instrument currency; apply only when conversion is actually required."
+  ],
+  "instruments": {
+    "EUR/USD": {
+      "xtb_symbol": "EURUSD",
+      "asset_class": "forex_cfd",
+      "spread_type": "variable",
+      "spread_bps": null,
+      "commission_bps_per_side": 0.0,
+      "slippage_bps_per_side": null,
+      "financing_daily_pct": {
+        "short": 0.002107,
+        "long": -0.007662
+      }
+    },
+    "S&P500": {
+      "xtb_symbol": "US500",
+      "asset_class": "index_cfd",
+      "spread_type": "variable",
+      "spread_bps": null,
+      "commission_bps_per_side": 0.0,
+      "slippage_bps_per_side": null,
+      "financing_daily_pct": {
+        "short": -0.000861,
+        "long": -0.021361
+      }
+    },
+    "DAX": {
+      "xtb_symbol": "DE40",
+      "asset_class": "index_cfd",
+      "spread_type": "variable",
+      "spread_bps": null,
+      "commission_bps_per_side": 0.0,
+      "slippage_bps_per_side": null,
+      "financing_daily_pct": {
+        "short": -0.005747,
+        "long": -0.016475
+      }
+    },
+    "GOLD": {
+      "xtb_symbol": "GOLD",
+      "asset_class": "commodity_cfd",
+      "spread_type": "variable",
+      "spread_bps": null,
+      "commission_bps_per_side": 0.0,
+      "slippage_bps_per_side": null,
+      "financing_daily_pct": {
+        "short": -0.003056,
+        "long": -0.024722
+      }
+    },
+    "BITCOIN": {
+      "xtb_symbol": "BITCOIN",
+      "asset_class": "crypto_cfd",
+      "spread_type": "variable",
+      "spread_bps": null,
+      "commission_bps_per_side": 0.0,
+      "slippage_bps_per_side": null,
+      "financing_daily_pct": {
+        "short": -0.027778,
+        "long": -0.097222
+      }
+    },
+    "ETHEREUM": {
+      "xtb_symbol": "ETHEREUM",
+      "asset_class": "crypto_cfd",
+      "spread_type": "variable",
+      "spread_bps": null,
+      "commission_bps_per_side": 0.0,
+      "slippage_bps_per_side": null,
+      "financing_daily_pct": {
+        "short": -0.027778,
+        "long": -0.097222
+      }
+    }
+  },
+  "currency_conversion": {
+    "margin_pct": 0.5,
+    "applies_when": "account currency differs from the instrument/PnL currency",
+    "treatment": "embedded in XTB conversion rate; model separately from spread and financing; do not apply if no conversion is required"
+  }
+}
