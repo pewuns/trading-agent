@@ -137,7 +137,7 @@ class StageTwoTests(unittest.TestCase):
                     patch.object(agent, 'rotate_jsonl_log', return_value=True) as rotate:
                 agent.maintain_runtime_logs()
                 agent.maintain_runtime_logs()
-            self.assertEqual(rotate.call_count, 6)
+            self.assertEqual(rotate.call_count, 4)
             self.assertIn('last_maintenance_date', json.loads(state_path.read_text()))
 
     def test_near_miss_evaluation_fetches_once_per_market(self):

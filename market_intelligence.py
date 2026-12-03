@@ -23,13 +23,6 @@ def is_market_open(info, now):
         # Spot FX: Sunday evening through Friday evening New York time.
         ny = _local(now, NEW_YORK)
         return (ny.weekday() == 6 and ny.time() >= time(17, 0)) or (0 <= ny.weekday() <= 3) or (ny.weekday() == 4 and ny.time() < time(17, 0))
-    if session == 'FUTURES':
-        ny = _local(now, NEW_YORK)
-        if ny.weekday() == 5 or ny.weekday() == 6 and ny.time() < time(18, 0):
-            return False
-        if ny.weekday() == 4 and ny.time() >= time(17, 0):
-            return False
-        return not (time(17, 0) <= ny.time() < time(18, 0))
     if session == 'US' or market_type in ('stock', 'index') and session == 'US':
         ny = _local(now, NEW_YORK)
         return ny.weekday() < 5 and time(9, 30) <= ny.time() < time(16, 0)
@@ -38,15 +31,14 @@ def is_market_open(info, now):
     return True
 
 
-def should_run_hourly(now, last_run_hour=None):
+def should_run_hourly(now):
     local = _local(now)
-    hour_key = local.strftime('%Y-%m-%d %H')
-    return local.minute < 30 and last_run_hour != hour_key
+    return local.minute < 15
 
 
 def should_run_morning_report(now):
     local = _local(now)
-    return local.hour == 7 and 0 <= local.minute < 30
+    return local.hour == 7 and 0 <= local.minute < 15
 
 
 def score_trend_candidates(indicators):

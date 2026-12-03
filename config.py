@@ -49,22 +49,24 @@ MACRO_HOURS = {
 }
 DAILY_SUMMARY_HOUR = (21, 30)  # podsumowanie Top 3 "najbliżej progu" - przesunięte
 
-# --- Harmonogram uruchomień: GitHub Actions co 15 min; analiza rynków raz na godzinę, według sesji instrumentu. ---
+# --- Główny cykl agenta: 6:00-22:00 (czas Europe/Warsaw), co 15 minut. ---
 TRADING_WINDOW_START = (6, 0)
 TRADING_WINDOW_END = (22, 0)
 CYCLE_MINUTES = 15
 
-# Odświeżanie forex przez Twelve Data w pierwszych 15 minutach każdej
-# godziny otwartej sesji (strefa America/New_York; DST automatyczne).
+# Harmonogram odświeżania interwałów w ramach cyklu (dotyczy na razie tylko
+# forexu przez Twelve Data - patrz agent.py: forex_intervals_for_now).
+# Cykl 0 (6:00): tylko 1d. Cykl 1 (6:15): tylko 1h. Cykl >=2: zawsze 5m,
+# +1h co 4 cykle (godzinowo), +15m co 2 cykle (co 30 min).
 FOREX_1H_EVERY_N_CYCLES = 4
 FOREX_15M_EVERY_N_CYCLES = 2
 
 # --- Analiza wykresów przez Groq Vision (Kalman... nie, to osobna funkcja) ---
-# Raz na godzinę liczbowo oceniamy wszystkie otwarte instrumenty. Wykresy
-# Vision pobieramy tylko dla kandydatów z reversal_score lub continuation_score >= 40/100;
-# limit wywołań chroni budżet API. Score jest heurystyką, nie prawdopodobieństwem.
-CHART_AI_CACHE_MAX_AGE_HOURS = 1.5
-CHART_AI_CANDIDATE_SCORE_THRESHOLD = 40  # heurystyczny próg selekcji Vision
+# Raz na godzinę, dla WSZYSTKICH rynków (ustalone w rozmowie) - wynik wpięty
+# do scoringu jako dodatkowa cecha ORAZ jako osobny alert na Telegram, ale
+# TYLKO gdy pewność jest wysoka (CHART_AI_ALERT_MIN_CONFIDENCE) i AI
+# faktycznie przewiduje odwrócenie trendu (nie samo "trend będzie trwał").
+CHART_AI_CACHE_MAX_AGE_HOURS = 1.5  # dłużej niż godzina odstępu, żeby jeden spóźniony cykl nie unieważnił cache
 CHART_AI_MIN_SCORING_CONFIDENCE = 0.5   # próg pewności, od którego wynik w ogóle wchodzi do scoringu
 CHART_AI_ALERT_MIN_CONFIDENCE = 0.75    # próg dla SAMODZIELNEGO alertu na Telegram (wyższy niż do scoringu)
 # z 21:50 na 21:30, żeby po poszerzeniu okna do 20 min (21:30-21:49) nie
