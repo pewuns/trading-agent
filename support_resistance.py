@@ -23,7 +23,6 @@ def _finite_series(values):
 
 def _pivot_points(values, left_bars, right_bars, kind):
     points = []
-    # A pivot is only observable after all right-hand confirmation bars exist.
     for index in range(left_bars, len(values) - right_bars):
         window = values[index-left_bars:index+right_bars+1]
         value = values[index]
@@ -37,7 +36,8 @@ def _pivot_points(values, left_bars, right_bars, kind):
 def _cluster(points, tolerance, total_bars):
     clusters = []
     for index, price in sorted(points, key=lambda item: item[1]):
-        match = next((zone for zone in clusters if abs(price - (sum(zone["prices"]) / len(zone["prices"]))) <= tolerance), None)
+        match = next((zone for zone in clusters
+                      if abs(price - (sum(zone["prices"]) / len(zone["prices"]))) <= tolerance), None)
         if match is None:
             clusters.append({"prices": [price], "indices": [index]})
         else:
@@ -78,12 +78,11 @@ def analyze_support_resistance(highs, lows, closes, atr, *, lookback=160,
     if end < 0:
         return result
     start = max(0, end - max(lookback, left_bars + right_bars + 1) + 1)
-    h, l, c = list(map(float, highs[start:end+1])), list(map(float, lows[start:end+1])), list(map(float, closes[start:end+1]))
-    if len(c) < left_bars + right_bars + 2:
+    h = list(map(float, highs[start:end+1]))
+    l = list(map(float, lows[start:end+1]))
+    c = list(map(float, closes[start:end+1]))
+    if len(c) < left_bars + right_bars + 2 or any(low > high for low, high in zip(l, h)):
         return result
-    if any(low > high for low, high in zip(l, h)):
-        return result
-    # The final right_bars candles are deliberately excluded as pivot candidates.
     resistance_points = _pivot_points(h, left_bars, right_bars, "high")
     support_points = _pivot_points(l, left_bars, right_bars, "low")
     tolerance = max(atr * 0.35, 1e-12)
@@ -125,4 +124,93 @@ def analyze_support_resistance(highs, lows, closes, atr, *, lookback=160,
         "nearest_resistance_distance_atr": round(resistance_distance, 4) if resistance_distance is not None else None,
         "price_behavior": behavior,
     })
+    return result
+
+
+def _atr_from_bars(bars, period=14):
+    ranges = []
+    for index, bar in enumerate(bars):
+        high, low = float(bar["high"]), float(bar["low"])
+        previous = float(bars[index - 1]["close"]) if index else float(bar["close"])
+        ranges.append(max(high - low, abs(high - previous), abs(low - previous)))
+    return sum(ranges[-period:]) / min(len(ranges), period) if ranges else 0.0
+
+
+def analyze_mtf_support_resistance(frames, decision_at, current_price, *,
+                                   lookback=160, proximity_atr=1.5):
+    """Align S/R from 15m/1h/4h/1d bars using explicit completed-bar availability.
+
+    decision_at and each bar's available_at are UTC epoch seconds. Bars without
+    explicit availability, or available after the decision, are ignored.
+    """
+    result = {
+        "alignment_score": 0.0, "alignment_label": "neutral",
+        "available_timeframes": [], "timeframes": {},
+    }
+    try:
+        decision = float(decision_at)
+        price = float(current_price)
+    except (TypeError, ValueError):
+        return result
+    if not isfinite(decision) or not isfinite(price):
+        return result
+    weights = {"15m": 1.0, "1h": 1.5, "4h": 2.0, "1d": 2.5}
+    weighted_votes = []
+    for name in ("15m", "1h", "4h", "1d"):
+        eligible = []
+        for bar in (frames or {}).get(name, []):
+            try:
+                available = float(bar["available_at"])
+                values = [float(bar[key]) for key in ("high", "low", "close")]
+                timestamp = float(bar["timestamp"])
+                if (isfinite(available) and isfinite(timestamp) and available <= decision
+                        and all(isfinite(value) for value in values) and values[1] <= values[0]):
+                    eligible.append({**bar, "available_at": available, "timestamp": timestamp})
+            except (KeyError, TypeError, ValueError):
+                continue
+        eligible.sort(key=lambda bar: (bar["available_at"], bar["timestamp"]))
+        eligible = eligible[-max(lookback, 8):]
+        frame_result = {
+            "bars_used": len(eligible),
+            "available_at": eligible[-1]["available_at"] if eligible else None,
+            "support_distance_atr": None, "resistance_distance_atr": None,
+            "alignment_vote": 0.0, "price_behavior": "insufficient_data",
+        }
+        if len(eligible) >= 8:
+            highs = [float(bar["high"]) for bar in eligible]
+            lows = [float(bar["low"]) for bar in eligible]
+            closes = [float(bar["close"]) for bar in eligible]
+            atr = _atr_from_bars(eligible)
+            analysis = analyze_support_resistance(highs, lows, closes, atr, lookback=lookback)
+            support_distance = analysis["nearest_support_distance_atr"]
+            resistance_distance = analysis["nearest_resistance_distance_atr"]
+            vote = 0.0
+            support_near = support_distance is not None and support_distance <= proximity_atr
+            resistance_near = resistance_distance is not None and resistance_distance <= proximity_atr
+            if support_near and resistance_near:
+                vote = ((resistance_distance - support_distance)
+                        / max(support_distance + resistance_distance, 1e-9))
+            elif support_near:
+                vote = 1.0
+            elif resistance_near:
+                vote = -1.0
+            frame_result.update({
+                "support": analysis["nearest_support"],
+                "resistance": analysis["nearest_resistance"],
+                "support_distance_atr": support_distance,
+                "resistance_distance_atr": resistance_distance,
+                "alignment_vote": max(-1.0, min(1.0, vote)),
+                "price_behavior": analysis["price_behavior"],
+                "atr": atr,
+            })
+            if analysis["nearest_support"] or analysis["nearest_resistance"]:
+                weighted_votes.append((weights[name], frame_result["alignment_vote"]))
+                result["available_timeframes"].append(name)
+        result["timeframes"][name] = frame_result
+    total_weight = sum(weight for weight, _ in weighted_votes)
+    if total_weight:
+        score = sum(weight * vote for weight, vote in weighted_votes) / total_weight
+        result["alignment_score"] = round(max(-1.0, min(1.0, score)), 4)
+        result["alignment_label"] = ("bullish" if score > 0.2 else
+                                     "bearish" if score < -0.2 else "mixed")
     return result
