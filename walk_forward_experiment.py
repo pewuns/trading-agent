@@ -9,6 +9,7 @@ from bisect import bisect_right
 import csv
 import json
 import math
+from datetime import datetime, timezone
 from pathlib import Path
 
 import agent as tb
@@ -68,8 +69,34 @@ def add_mtf_features(rows, bars):
                     1.0 if float(frame[idx]['close']) >= float(frame[idx-1]['close']) else -1.0)
     return rows
 
-def resolve_cost_profile(market, profiles=None, fallback_bps=4.0):
-    """spread_bps is full spread; commission/slippage are per side."""
+def resolve_cost_profile(market, profiles=None, fallback_bps=4.0, xtb_profiles=None):
+    """Resolve legacy flat costs or a detailed XTB quote/financing profile.
+
+    XTB profiles deliberately do not invent variable spread or slippage values.
+    They are not convertible to a flat round-trip bps number.
+    """
+    if xtb_profiles is not None:
+        profile = xtb_profiles.get(market)
+        if profile is None:
+            raise ValueError(f'No XTB cost profile for {market}')
+        financing = profile.get('financing_daily_pct') or {}
+        normalized = {
+            'broker': 'XTB', 'spread_type': profile.get('spread_type', 'variable'),
+            'spread_bps': profile.get('spread_bps'),
+            'commission_bps_per_side': float(profile.get('commission_bps_per_side', 0.0)),
+            'slippage_bps_per_side': profile.get('slippage_bps_per_side'),
+            'financing_daily_pct': {'long': float(financing['long']), 'short': float(financing['short'])},
+        }
+        values = [normalized['commission_bps_per_side'], *normalized['financing_daily_pct'].values()]
+        if any(not math.isfinite(v) for v in values) or normalized['commission_bps_per_side'] < 0:
+            raise ValueError(f'Invalid XTB transaction cost profile for {market}')
+        if normalized['spread_bps'] is not None and (not math.isfinite(float(normalized['spread_bps'])) or float(normalized['spread_bps']) < 0):
+            raise ValueError(f'Invalid XTB spread for {market}')
+        if normalized['slippage_bps_per_side'] is not None and (not math.isfinite(float(normalized['slippage_bps_per_side'])) or float(normalized['slippage_bps_per_side']) < 0):
+            raise ValueError(f'Invalid XTB slippage for {market}')
+        normalized['costs_complete'] = normalized['slippage_bps_per_side'] is not None
+        return normalized
+
     profile = (profiles or {}).get(market)
     if not profile:
         return {'round_trip_bps': float(fallback_bps), 'is_instrument_specific': False,
@@ -82,6 +109,40 @@ def resolve_cost_profile(market, profiles=None, fallback_bps=4.0):
         raise ValueError(f'Invalid transaction cost profile for {market}')
     return {'round_trip_bps': sum(components.values()), 'is_instrument_specific': True,
             'components_bps': components}
+
+
+def calculate_xtb_trade_cost(profile, bars, entry_index, exit_index, risk, direction):
+    """Return executable prices and cost in price units; rollover proxy is UTC date change.
+
+    Quote bars must contain bid_open/ask_open and bid_close/ask_close. Slippage
+    must be explicitly supplied; a null broker value is never treated as zero.
+    UTC date changes are a documented proxy until XTB server rollover timestamps
+    and triple-swap calendar are ingested. FX conversion is intentionally excluded.
+    """
+    if profile.get('slippage_bps_per_side') is None:
+        raise ValueError('XTB slippage is unknown; provide an explicit slippage estimate')
+    entry_bar, exit_bar = bars[entry_index], bars[exit_index]
+    required = ('bid_open', 'ask_open') if direction > 0 else ('bid_open', 'ask_open')
+    if any(key not in entry_bar for key in required) or 'bid_close' not in exit_bar or 'ask_close' not in exit_bar:
+        raise ValueError('XTB historical bid/ask quotes are required; OHLC mid-price data is insufficient')
+    bid_in, ask_in = float(entry_bar['bid_open']), float(entry_bar['ask_open'])
+    bid_out, ask_out = float(exit_bar['bid_close']), float(exit_bar['ask_close'])
+    if not (0 < bid_in <= ask_in and 0 < bid_out <= ask_out):
+        raise ValueError('Invalid XTB bid/ask quote values')
+    entry_exec, exit_exec = (ask_in, bid_out) if direction > 0 else (bid_in, ask_out)
+    slippage = float(profile['slippage_bps_per_side']) / 10000.0 * (entry_exec + exit_exec)
+    commission = float(profile['commission_bps_per_side']) / 10000.0 * (entry_exec + exit_exec)
+    entry_ts = datetime.fromtimestamp(float(entry_bar['timestamp']), timezone.utc).date()
+    exit_ts = datetime.fromtimestamp(float(exit_bar['timestamp']), timezone.utc).date()
+    rollovers = max(0, (exit_ts - entry_ts).days)
+    side = 'long' if direction > 0 else 'short'
+    financing_pct = float(profile['financing_daily_pct'][side])
+    financing = entry_exec * rollovers * financing_pct / 100.0
+    return {'entry_execution_price': entry_exec, 'exit_execution_price': exit_exec,
+            'rollover_count_utc': rollovers, 'financing_cost_price': financing,
+            'commission_cost_price': commission, 'slippage_cost_price': slippage,
+            'total_cost_r': (commission + slippage + financing) / max(float(risk), 1e-9),
+            'rollover_timezone': 'UTC date-boundary proxy', 'currency_conversion_included': False}
 
 
 def aggregate_fold_metrics(folds):
@@ -228,7 +289,7 @@ def _metrics(values):
             'sharpe_per_trade': mean/std*math.sqrt(len(values)) if std and values else 0.0}
 
 
-def _evaluate(rows, bars, model, threshold, horizon, cost_bps, boundary_index=None):
+def _evaluate(rows, bars, model, threshold, horizon, cost_bps, boundary_index=None, cost_profile=None):
     values, last_exit = [], -1
     for row in rows:
         i = row['index']
@@ -239,12 +300,18 @@ def _evaluate(rows, bars, model, threshold, horizon, cost_bps, boundary_index=No
         if confidence < threshold:
             continue
         direction = 1.0 if p_up >= 0.5 else -1.0
-        entry = float(bars[i+1]['open'])
-        exit_price = float(bars[i+1+horizon]['close'])
+        entry_bar, exit_bar = bars[i+1], bars[i+1+horizon]
+        entry = float(entry_bar['open'])
+        exit_price = float(exit_bar['close'])
         risk = max(1e-9, float(row['atr']) * 1.5, abs(entry) * 1e-6)
-        gross_r = direction * (exit_price-entry) / risk
-        costs = (cost_bps / 10000.0) * entry / risk
-        values.append(gross_r-costs)
+        if cost_profile is not None and cost_profile.get('broker') == 'XTB':
+            xtb_cost = calculate_xtb_trade_cost(cost_profile, bars, i+1, i+1+horizon, risk, direction)
+            gross_r = direction * (xtb_cost['exit_execution_price']-xtb_cost['entry_execution_price']) / risk
+            values.append(gross_r-xtb_cost['total_cost_r'])
+        else:
+            gross_r = direction * (exit_price-entry) / risk
+            costs = (cost_bps / 10000.0) * entry / risk
+            values.append(gross_r-costs)
         last_exit = i+horizon
     metrics = _metrics(values)
     metrics['trade_returns_r'] = values
@@ -253,7 +320,7 @@ def _evaluate(rows, bars, model, threshold, horizon, cost_bps, boundary_index=No
 
 def compare_strategies(bars, *, train_size=1500, validation_size=250, test_size=250,
                        step=1000, lookback=50, horizon=24, min_validation_trades=5,
-                       cost_bps=4.0, embargo_bars=None, include_sr=False):
+                       cost_bps=4.0, embargo_bars=None, include_sr=False, cost_profile=None):
     rows = build_feature_rows(bars, lookback, horizon, include_sr=include_sr)
     if embargo_bars is None:
         embargo_bars = horizon
@@ -279,7 +346,7 @@ def compare_strategies(bars, *, train_size=1500, validation_size=250, test_size=
                 scoring_rows = val_rows
                 if name == 'adaptive':
                     scoring_rows = [{**r, 'features': {k: v for k, v in r['features'].items() if k not in sum(SR_FEATURE_GROUPS.values(), [])}} for r in val_rows]
-                metrics = _evaluate(scoring_rows, bars, candidate, threshold, horizon, cost_bps, val_boundary)
+                metrics = _evaluate(scoring_rows, bars, candidate, threshold, horizon, cost_bps, val_boundary, cost_profile)
                 if metrics['n_trades'] >= min_validation_trades:
                     choices.append((metrics['expectancy_r'], threshold))
             if not choices:
@@ -288,7 +355,7 @@ def compare_strategies(bars, *, train_size=1500, validation_size=250, test_size=
             scoring_test_rows = test_rows
             if name == 'adaptive':
                 scoring_test_rows = [{**r, 'features': {k: v for k, v in r['features'].items() if k not in sum(SR_FEATURE_GROUPS.values(), [])}} for r in test_rows]
-            tested = _evaluate(scoring_test_rows, bars, candidate, selected, horizon, cost_bps, test_boundary)
+            tested = _evaluate(scoring_test_rows, bars, candidate, selected, horizon, cost_bps, test_boundary, cost_profile)
             fold_results[name].append({'threshold': selected, **tested})
     summary = {}
     for name, folds in fold_results.items():
@@ -316,14 +383,14 @@ def compare_strategies(bars, *, train_size=1500, validation_size=250, test_size=
                 choices = []
                 val_boundary = rows[validation.stop-embargo_bars-1]['index'] if validation.stop-embargo_bars > validation.start+embargo_bars else None
                 for threshold in DEFAULT_THRESHOLDS:
-                    metrics = _evaluate(val_rows, bars, ablated_model, threshold, horizon, cost_bps, val_boundary)
+                    metrics = _evaluate(val_rows, bars, ablated_model, threshold, horizon, cost_bps, val_boundary, cost_profile)
                     if metrics['n_trades'] >= min_validation_trades:
                         choices.append((metrics['expectancy_r'], threshold))
                 if not choices:
                     continue
                 _, selected = max(choices, key=lambda x: (x[0], -x[1]))
                 test_boundary = rows[test.stop-1]['index'] if test.stop > test.start else None
-                tested = _evaluate(test_rows, bars, ablated_model, selected, horizon, cost_bps, test_boundary)
+                tested = _evaluate(test_rows, bars, ablated_model, selected, horizon, cost_bps, test_boundary, cost_profile)
                 ablated_folds.append({'threshold': selected, **tested})
             ablated_metrics = aggregate_fold_metrics(ablated_folds)
             result['sr_ablation'][group] = {**ablated_metrics,
@@ -361,18 +428,19 @@ def fetch_market_bars(market, interval='60m', period='2y'):
 def run_universe(markets=DEFAULT_MARKETS, *, interval='60m', period='2y',
                  train_size=1500, validation_size=250, test_size=250,
                  step=1000, lookback=50, horizon=24, cost_bps=4.0,
-                 min_validation_trades=5, output_dir='walk_forward_reports', cost_profiles=None):
+                 min_validation_trades=5, output_dir='walk_forward_reports', cost_profiles=None, xtb_cost_profiles=None):
     output = Path(output_dir)
     output.mkdir(parents=True, exist_ok=True)
     rows_out = []
     for market in markets:
         try:
             bars, source = fetch_market_bars(market, interval, period)
-            cost_profile = resolve_cost_profile(market, cost_profiles, cost_bps)
+            cost_profile = resolve_cost_profile(market, cost_profiles, cost_bps, xtb_cost_profiles)
             result = compare_strategies(bars, train_size=train_size,
                 validation_size=validation_size, test_size=test_size, step=step,
-                lookback=lookback, horizon=horizon, cost_bps=cost_profile['round_trip_bps'],
-                min_validation_trades=min_validation_trades, include_sr=True)
+                lookback=lookback, horizon=horizon, cost_bps=cost_profile.get('round_trip_bps', 0.0),
+                min_validation_trades=min_validation_trades, include_sr=True,
+                cost_profile=cost_profile if cost_profile.get('broker') == 'XTB' else None)
             rows_out.append({'market': market, 'source': source, 'bars': len(bars), 'cost_profile': cost_profile,
                 'baseline': result['baseline'], 'adaptive': result['adaptive'],
                 'adaptive_plus_sr': result.get('adaptive_plus_sr', {}),
@@ -415,18 +483,26 @@ def main():
     parser.add_argument('--lookback', type=int, default=50)
     parser.add_argument('--horizon', type=int, default=24)
     parser.add_argument('--cost-bps', type=float, default=4.0, help='fallback round-trip transaction cost in bps')
-    parser.add_argument('--cost-profiles', help='JSON map: market -> spread_bps, commission_bps, slippage_bps, financing_bps')
+    parser.add_argument('--cost-profiles', help='Legacy JSON map: market -> flat cost components')
+    parser.add_argument('--xtb-cost-config', help='XTB cost snapshot JSON; requires historical bid/ask bars and explicit slippage values')
+    parser.add_argument('--xtb-slippage-bps-per-side', type=float, help='Explicit slippage assumption for every XTB instrument; never inferred from volatility')
     parser.add_argument('--min-validation-trades', type=int, default=5)
     parser.add_argument('--output-dir', default='walk_forward_reports')
     args = parser.parse_args()
     if args.cost_bps < 0:
         parser.error('--cost-bps must be >= 0')
     profiles = json.loads(Path(args.cost_profiles).read_text(encoding='utf-8')) if args.cost_profiles else None
+    xtb_profiles = None
+    if args.xtb_cost_config:
+        xtb_data = json.loads(Path(args.xtb_cost_config).read_text(encoding='utf-8'))
+        xtb_profiles = {market: {**item, 'slippage_bps_per_side': args.xtb_slippage_bps_per_side}
+                        for market, item in xtb_data['instruments'].items()}
     results = run_universe(args.markets, interval=args.interval, period=args.period,
         train_size=args.train_size, validation_size=args.validation_size,
         test_size=args.test_size, step=args.step, lookback=args.lookback,
         horizon=args.horizon, cost_bps=args.cost_bps,
-        min_validation_trades=args.min_validation_trades, output_dir=args.output_dir, cost_profiles=profiles)
+        min_validation_trades=args.min_validation_trades, output_dir=args.output_dir, cost_profiles=profiles,
+        xtb_cost_profiles=xtb_profiles)
     for row in results:
         print(f"{row['market']}: source={row['source']} bars={row['bars']} error={row['error']}")
         if not row['error']:

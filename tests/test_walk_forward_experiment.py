@@ -117,3 +117,40 @@ class SupportResistanceWalkForwardTests(unittest.TestCase):
         self.assertEqual(len(resample_timeframe(bars[:3], 4)), 0)
         gapped = [bars[0], bars[1], {**bars[2], 'timestamp': 3*3600}, bars[3]]
         self.assertEqual(len(resample_timeframe(gapped, 4)), 0)
+
+class XtbCostModelTests(unittest.TestCase):
+    def test_xtb_profile_keeps_variable_spread_and_unknown_slippage_unpriced(self):
+        from walk_forward_experiment import resolve_cost_profile
+        profile = resolve_cost_profile('EUR/USD', xtb_profiles={'EUR/USD': {
+            'spread_type': 'variable', 'spread_bps': None,
+            'commission_bps_per_side': 0.0, 'slippage_bps_per_side': None,
+            'financing_daily_pct': {'long': -0.007662, 'short': 0.002107}}})
+        self.assertIsNone(profile['spread_bps'])
+        self.assertIsNone(profile['slippage_bps_per_side'])
+        self.assertFalse(profile['costs_complete'])
+        self.assertNotIn('round_trip_bps', profile)
+
+    def test_xtb_cost_uses_executable_bid_ask_and_rollover_financing_without_fx_conversion(self):
+        from walk_forward_experiment import calculate_xtb_trade_cost
+        profile = {'spread_type': 'variable', 'spread_bps': None,
+            'commission_bps_per_side': 0.0, 'slippage_bps_per_side': 0.0,
+            'financing_daily_pct': {'long': -0.01, 'short': 0.02}}
+        bars = [
+            {'timestamp': 1704063600, 'open': 100, 'bid_open': 99.9, 'ask_open': 100.1},
+            {'timestamp': 1704150000, 'close': 101, 'bid_close': 100.9, 'ask_close': 101.1},
+        ]
+        result = calculate_xtb_trade_cost(profile, bars, 0, 1, 1.0, 1.0)
+        self.assertAlmostEqual(result['entry_execution_price'], 100.1)
+        self.assertAlmostEqual(result['exit_execution_price'], 100.9)
+        self.assertEqual(result['rollover_count_utc'], 1)
+        self.assertAlmostEqual(result['financing_cost_price'], 0.01001)
+        self.assertNotIn('currency_conversion', result)
+
+    def test_xtb_cost_refuses_missing_bid_ask_or_unknown_slippage(self):
+        from walk_forward_experiment import calculate_xtb_trade_cost
+        profile = {'spread_type': 'variable', 'spread_bps': None,
+            'commission_bps_per_side': 0.0, 'slippage_bps_per_side': None,
+            'financing_daily_pct': {'long': -0.01, 'short': 0.02}}
+        with self.assertRaisesRegex(ValueError, 'bid/ask'):
+            calculate_xtb_trade_cost(profile, [{'timestamp': 1, 'open': 100},
+                {'timestamp': 86401, 'close': 101}], 0, 1, 1.0, 1.0)
