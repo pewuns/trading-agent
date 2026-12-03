@@ -1,0 +1,264 @@
+"""Leakage-aware, hourly OHLCV walk-forward comparison: fixed vs learned scoring.
+
+This research harness deliberately uses a single common timeframe (60m) across
+assets because intraday history retention differs by provider. It does not
+mutate production FeatureWeights or live/shadow state.
+"""
+import argparse
+import csv
+import json
+import math
+from pathlib import Path
+
+import agent as tb
+from backtest_engine import chronological_walk_forward_splits
+
+DEFAULT_MARKETS = ['EUR/USD', 'S&P500', 'DAX', 'GOLD', 'BITCOIN', 'ETHEREUM']
+DEFAULT_THRESHOLDS = [0.52, 0.55, 0.58, 0.62, 0.66]
+
+
+def _mean(values):
+    return sum(values) / len(values) if values else 0.0
+
+
+def _sigmoid(value):
+    value = max(-30.0, min(30.0, value))
+    return 1.0 / (1.0 + math.exp(-value))
+
+
+def build_feature_rows(bars, lookback=50, horizon=24):
+    """Features at i use bars <=i; label uses close[i+horizon]."""
+    rows = []
+    closes = [float(b['close']) for b in bars]
+    for i in range(lookback, len(bars) - horizon):
+        recent = closes[i-lookback+1:i+1]
+        sma20 = _mean(recent[-20:])
+        sma50 = _mean(recent)
+        changes = [recent[j] - recent[j-1] for j in range(1, len(recent))]
+        gains = [max(0.0, x) for x in changes[-14:]]
+        losses = [max(0.0, -x) for x in changes[-14:]]
+        avg_gain, avg_loss = _mean(gains), _mean(losses)
+        rsi = 100.0 if avg_loss == 0 else 100.0 - 100.0 / (1.0 + avg_gain / avg_loss)
+        price = closes[i]
+        features = {
+            'trend20': 1.0 if price >= sma20 else -1.0,
+            'trend50': 1.0 if price >= sma50 else -1.0,
+            'momentum': max(-1.0, min(1.0, (rsi - 50.0) / 25.0)),
+            'return5': max(-1.0, min(1.0, (price / closes[i-5] - 1.0) * 20.0)),
+        }
+        future_return = closes[i+horizon] / price - 1.0
+        rows.append({'index': i, 'features': features, 'label': int(future_return > 0),
+                     'future_return': future_return})
+    return rows
+
+
+class LogisticModel:
+    """Small deterministic standardized logistic SGD model for research only."""
+    def __init__(self, weights=None, bias=0.0, means=None, scales=None):
+        self.weights = weights or {}
+        self.bias = float(bias)
+        self.means = means or {}
+        self.scales = scales or {}
+
+    @classmethod
+    def fit(cls, rows, epochs=80, learning_rate=0.08, l2=0.002):
+        if len(rows) < 20:
+            raise ValueError('at least 20 labeled training rows are required')
+        names = sorted(rows[0]['features'])
+        means = {k: _mean([r['features'][k] for r in rows]) for k in names}
+        scales = {k: max(1e-8, math.sqrt(_mean([(r['features'][k]-means[k])**2 for r in rows]))) for k in names}
+        weights, bias = {k: 0.0 for k in names}, 0.0
+        for _ in range(epochs):
+            for row in rows:
+                x = {k: (row['features'][k]-means[k])/scales[k] for k in names}
+                p = _sigmoid(bias + sum(weights[k]*x[k] for k in names))
+                error = p - row['label']
+                for k in names:
+                    weights[k] -= learning_rate * (error*x[k] + l2*weights[k])
+                bias -= learning_rate * error
+        return cls(weights, bias, means, scales)
+
+    def predict(self, features):
+        x = {k: (features[k]-self.means[k])/self.scales[k] for k in self.weights}
+        return _sigmoid(self.bias + sum(self.weights[k]*x[k] for k in self.weights))
+
+
+def _baseline_probability(features):
+    raw = 0.35*features['trend20'] + 0.30*features['trend50'] + 0.20*features['momentum'] + 0.15*features['return5']
+    return _sigmoid(2.0 * raw)
+
+
+def _metrics(values):
+    wins = sum(x for x in values if x > 0)
+    losses = -sum(x for x in values if x < 0)
+    equity = peak = max_dd = 0.0
+    for value in values:
+        equity += value
+        peak = max(peak, equity)
+        max_dd = max(max_dd, peak-equity)
+    mean = _mean(values)
+    std = math.sqrt(_mean([(x-mean)**2 for x in values])) if values else 0.0
+    return {'n_trades': len(values), 'win_rate': sum(x > 0 for x in values)/len(values) if values else 0.0,
+            'expectancy_r': mean, 'profit_factor': wins/losses if losses else (float('inf') if wins else 0.0),
+            'total_r': sum(values), 'max_drawdown_r': max_dd,
+            'sharpe_per_trade': mean/std*math.sqrt(len(values)) if std and values else 0.0}
+
+
+def _evaluate(rows, bars, model, threshold, horizon, cost_bps):
+    values, last_exit = [], -1
+    for row in rows:
+        i = row['index']
+        if i <= last_exit or i+1+horizon >= len(bars):
+            continue
+        p_up = model.predict(row['features']) if model else _baseline_probability(row['features'])
+        confidence = max(p_up, 1.0-p_up)
+        if confidence < threshold:
+            continue
+        direction = 1.0 if p_up >= 0.5 else -1.0
+        entry = float(bars[i+1]['open'])
+        exit_price = float(bars[i+1+horizon]['close'])
+        risk = max(1e-9, abs(float(bars[i]['high'])-float(bars[i]['low'])) * 1.5)
+        gross_r = direction * (exit_price-entry) / risk
+        costs = (2.0 * cost_bps / 10000.0) * entry / risk
+        values.append(gross_r-costs)
+        last_exit = i+horizon
+    return _metrics(values)
+
+
+def compare_strategies(bars, *, train_size=3000, validation_size=500, test_size=500,
+                       step=500, lookback=50, horizon=24, min_validation_trades=10,
+                       cost_bps=4.0, embargo_bars=None):
+    rows = build_feature_rows(bars, lookback, horizon)
+    if embargo_bars is None:
+        embargo_bars = horizon
+    splits = chronological_walk_forward_splits(len(rows), train_size=train_size,
+        validation_size=validation_size, test_size=test_size, step=step)
+    fold_results = {'baseline': [], 'adaptive': []}
+    for train, validation, test in splits:
+        train_rows = rows[train.start:max(train.start, train.stop-embargo_bars)]
+        val_rows = rows[validation.start+embargo_bars:validation.stop-embargo_bars]
+        test_rows = rows[test.start+embargo_bars:test.stop]
+        if len(train_rows) < 20 or not val_rows or not test_rows:
+            continue
+        model = LogisticModel.fit(train_rows)
+        for name, candidate in [('baseline', None), ('adaptive', model)]:
+            choices = []
+            for threshold in DEFAULT_THRESHOLDS:
+                metrics = _evaluate(val_rows, bars, candidate, threshold, horizon, cost_bps)
+                if metrics['n_trades'] >= min_validation_trades:
+                    choices.append((metrics['expectancy_r'], threshold))
+            if not choices:
+                continue
+            _, selected = max(choices, key=lambda x: (x[0], -x[1]))
+            tested = _evaluate(test_rows, bars, candidate, selected, horizon, cost_bps)
+            fold_results[name].append({'threshold': selected, **tested})
+    summary = {}
+    for name, folds in fold_results.items():
+        all_values = []
+        # Fold summaries are aggregated by trade count weighted expectancy; do not
+        # manufacture a combined equity curve from disjoint asset/test windows.
+        n = sum(f['n_trades'] for f in folds)
+        summary[name] = {
+            'folds': len(folds), 'n_trades': n,
+            'expectancy_r': sum(f['expectancy_r']*f['n_trades'] for f in folds)/n if n else 0.0,
+            'total_r': sum(f['total_r'] for f in folds),
+            'win_rate': sum(f['win_rate']*f['n_trades'] for f in folds)/n if n else 0.0,
+            'profit_factor': None, 'max_drawdown_r': max((f['max_drawdown_r'] for f in folds), default=0.0),
+            'sharpe_per_trade': None, 'fold_details': folds,
+        }
+    return {'folds': len(splits), 'baseline': summary['baseline'], 'adaptive': summary['adaptive']}
+
+
+def fetch_market_bars(market, interval='60m', period='2y'):
+    info = tb.MARKETS.get(market)
+    if not info:
+        raise ValueError(f'Unsupported market: {market}')
+    data, source = tb.get_price_data(market, info['symbol'], interval, period)
+    if not data:
+        raise RuntimeError(f'No historical data for {market} ({interval}/{period})')
+    keys = ('opens', 'highs', 'lows', 'prices', 'volumes', 'timestamps')
+    if any(len(data.get(key, [])) == 0 for key in keys):
+        raise RuntimeError(f'Incomplete OHLCV data for {market}')
+    n = min(len(data[k]) for k in keys)
+    bars = [{'open': data['opens'][i], 'high': data['highs'][i], 'low': data['lows'][i],
+             'close': data['prices'][i], 'volume': data['volumes'][i],
+             'timestamp': data['timestamps'][i]} for i in range(n)]
+    bars.sort(key=lambda x: x['timestamp'])
+    deduped = []
+    seen = set()
+    for bar in bars:
+        ts = bar['timestamp']
+        if ts not in seen:
+            deduped.append(bar); seen.add(ts)
+    return deduped, source
+
+
+def run_universe(markets=DEFAULT_MARKETS, *, interval='60m', period='2y',
+                 train_size=3000, validation_size=500, test_size=500,
+                 step=500, lookback=50, horizon=24, cost_bps=4.0,
+                 min_validation_trades=10, output_dir='walk_forward_reports'):
+    output = Path(output_dir)
+    output.mkdir(parents=True, exist_ok=True)
+    rows_out = []
+    for market in markets:
+        try:
+            bars, source = fetch_market_bars(market, interval, period)
+            result = compare_strategies(bars, train_size=train_size,
+                validation_size=validation_size, test_size=test_size, step=step,
+                lookback=lookback, horizon=horizon, cost_bps=cost_bps,
+                min_validation_trades=min_validation_trades)
+            rows_out.append({'market': market, 'source': source, 'bars': len(bars),
+                'baseline': result['baseline'], 'adaptive': result['adaptive'], 'error': None})
+        except Exception as exc:
+            rows_out.append({'market': market, 'source': None, 'bars': 0,
+                'baseline': {}, 'adaptive': {}, 'error': str(exc)})
+    serializable = json.loads(json.dumps(rows_out, allow_nan=False, default=str))
+    (output/'summary.json').write_text(json.dumps(serializable, indent=2, ensure_ascii=False), encoding='utf-8')
+    with (output/'summary.csv').open('w', newline='', encoding='utf-8') as stream:
+        writer = csv.DictWriter(stream, fieldnames=['market','source','bars','baseline_trades','baseline_expectancy_r',
+            'baseline_win_rate','baseline_total_r','adaptive_trades','adaptive_expectancy_r',
+            'adaptive_win_rate','adaptive_total_r','error'])
+        writer.writeheader()
+        for item in rows_out:
+            b, a = item['baseline'], item['adaptive']
+            writer.writerow({'market': item['market'], 'source': item['source'], 'bars': item['bars'],
+                'baseline_trades': b.get('n_trades'), 'baseline_expectancy_r': b.get('expectancy_r'),
+                'baseline_win_rate': b.get('win_rate'), 'baseline_total_r': b.get('total_r'),
+                'adaptive_trades': a.get('n_trades'), 'adaptive_expectancy_r': a.get('expectancy_r'),
+                'adaptive_win_rate': a.get('win_rate'), 'adaptive_total_r': a.get('total_r'), 'error': item['error']})
+    return rows_out
+
+
+def main():
+    parser = argparse.ArgumentParser(description='Real-data walk-forward: fixed vs adaptive scoring')
+    parser.add_argument('--markets', nargs='+', default=DEFAULT_MARKETS)
+    parser.add_argument('--interval', default='60m', choices=['60m'])
+    parser.add_argument('--period', default='2y')
+    parser.add_argument('--train-size', type=int, default=3000)
+    parser.add_argument('--validation-size', type=int, default=500)
+    parser.add_argument('--test-size', type=int, default=500)
+    parser.add_argument('--step', type=int, default=500)
+    parser.add_argument('--lookback', type=int, default=50)
+    parser.add_argument('--horizon', type=int, default=24)
+    parser.add_argument('--cost-bps', type=float, default=4.0, help='round-trip transaction cost in basis points; override per broker/instrument')
+    parser.add_argument('--min-validation-trades', type=int, default=10)
+    parser.add_argument('--output-dir', default='walk_forward_reports')
+    args = parser.parse_args()
+    if args.cost_bps < 0:
+        parser.error('--cost-bps must be >= 0')
+    results = run_universe(args.markets, interval=args.interval, period=args.period,
+        train_size=args.train_size, validation_size=args.validation_size,
+        test_size=args.test_size, step=args.step, lookback=args.lookback,
+        horizon=args.horizon, cost_bps=args.cost_bps,
+        min_validation_trades=args.min_validation_trades, output_dir=args.output_dir)
+    for row in results:
+        print(f"{row['market']}: source={row['source']} bars={row['bars']} error={row['error']}")
+        if not row['error']:
+            for strategy in ('baseline','adaptive'):
+                m=row[strategy]
+                print(f"  {strategy}: trades={m['n_trades']} expectancy={m['expectancy_r']:.4f}R win={m['win_rate']:.1%} total={m['total_r']:.2f}R")
+    print(f"Reports: {args.output_dir}/summary.csv and summary.json")
+
+
+if __name__ == '__main__':
+    main()

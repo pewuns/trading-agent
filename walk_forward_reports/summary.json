@@ -1,0 +1,1100 @@
+[
+  {
+    "market": "EUR/USD",
+    "source": "yahoo",
+    "bars": 12255,
+    "baseline": {
+      "folds": 9,
+      "n_trades": 171,
+      "expectancy_r": -0.9912761792489726,
+      "total_r": -169.50822665157426,
+      "win_rate": 0.38011695906432746,
+      "profit_factor": null,
+      "max_drawdown_r": 41.30048739194396,
+      "sharpe_per_trade": null,
+      "fold_details": [
+        {
+          "threshold": 0.52,
+          "n_trades": 19,
+          "win_rate": 0.42105263157894735,
+          "expectancy_r": -1.2244105150434952,
+          "profit_factor": 0.4502682714009008,
+          "total_r": -23.263799785826407,
+          "max_drawdown_r": 23.6199663810951,
+          "sharpe_per_trade": -1.284230231201434
+        },
+        {
+          "threshold": 0.62,
+          "n_trades": 19,
+          "win_rate": 0.3157894736842105,
+          "expectancy_r": -1.189364562623451,
+          "profit_factor": 0.493046924289418,
+          "total_r": -22.59792668984557,
+          "max_drawdown_r": 26.086770103001474,
+          "sharpe_per_trade": -1.2646837634404051
+        },
+        {
+          "threshold": 0.66,
+          "n_trades": 19,
+          "win_rate": 0.47368421052631576,
+          "expectancy_r": -0.021847051279495513,
+          "profit_factor": 0.9681698645604608,
+          "total_r": -0.4150939743104147,
+          "max_drawdown_r": 5.431312095289373,
+          "sharpe_per_trade": -0.05230521227541846
+        },
+        {
+          "threshold": 0.66,
+          "n_trades": 19,
+          "win_rate": 0.3157894736842105,
+          "expectancy_r": -1.6391768868760412,
+          "profit_factor": 0.3914041936929888,
+          "total_r": -31.144360850644784,
+          "max_drawdown_r": 41.30048739194396,
+          "sharpe_per_trade": -1.503079560592106
+        },
+        {
+          "threshold": 0.62,
+          "n_trades": 19,
+          "win_rate": 0.3684210526315789,
+          "expectancy_r": -0.5787689898361892,
+          "profit_factor": 0.6582898284373951,
+          "total_r": -10.996610806887594,
+          "max_drawdown_r": 25.448231329759395,
+          "sharpe_per_trade": -0.6822425325156697
+        },
+        {
+          "threshold": 0.52,
+          "n_trades": 19,
+          "win_rate": 0.3157894736842105,
+          "expectancy_r": -2.056216622537346,
+          "profit_factor": 0.22132254335516313,
+          "total_r": -39.06811582820958,
+          "max_drawdown_r": 41.03273420715786,
+          "sharpe_per_trade": -2.0312574640162864
+        },
+        {
+          "threshold": 0.62,
+          "n_trades": 19,
+          "win_rate": 0.21052631578947367,
+          "expectancy_r": -1.3576700519165303,
+          "profit_factor": 0.0472109154491219,
+          "total_r": -25.79573098641408,
+          "max_drawdown_r": 25.79573098641408,
+          "sharpe_per_trade": -3.3694887993645
+        },
+        {
+          "threshold": 0.58,
+          "n_trades": 19,
+          "win_rate": 0.42105263157894735,
+          "expectancy_r": 0.5500642319513619,
+          "profit_factor": 1.6013259509558033,
+          "total_r": 10.451220407075876,
+          "max_drawdown_r": 12.990215482900258,
+          "sharpe_per_trade": 0.6440029241056644
+        },
+        {
+          "threshold": 0.66,
+          "n_trades": 19,
+          "win_rate": 0.5789473684210527,
+          "expectancy_r": -1.404095165079566,
+          "profit_factor": 0.4107253518714759,
+          "total_r": -26.677808136511757,
+          "max_drawdown_r": 31.717479241243687,
+          "sharpe_per_trade": -1.0542376510320393
+        }
+      ]
+    },
+    "adaptive": {
+      "folds": 9,
+      "n_trades": 175,
+      "expectancy_r": 3968.3281385686264,
+      "total_r": 694457.4242495096,
+      "win_rate": 0.4228571428571429,
+      "profit_factor": null,
+      "max_drawdown_r": 34.264343906801244,
+      "sharpe_per_trade": null,
+      "fold_details": [
+        {
+          "threshold": 0.55,
+          "n_trades": 19,
+          "win_rate": 0.3157894736842105,
+          "expectancy_r": -1.2475953624157186,
+          "profit_factor": 0.3888992362619475,
+          "total_r": -23.704311885898655,
+          "max_drawdown_r": 23.704311885898655,
+          "sharpe_per_trade": -1.7290399160509224
+        },
+        {
+          "threshold": 0.52,
+          "n_trades": 20,
+          "win_rate": 0.45,
+          "expectancy_r": -0.39797537661898624,
+          "profit_factor": 0.7086086883956367,
+          "total_r": -7.959507532379725,
+          "max_drawdown_r": 19.374592484686374,
+          "sharpe_per_trade": -0.5801445479469786
+        },
+        {
+          "threshold": 0.66,
+          "n_trades": 20,
+          "win_rate": 0.25,
+          "expectancy_r": -1.3292657926326334,
+          "profit_factor": 0.24681295723995197,
+          "total_r": -26.58531585265267,
+          "max_drawdown_r": 29.546901641972116,
+          "sharpe_per_trade": -2.3482570149398607
+        },
+        {
+          "threshold": 0.66,
+          "n_trades": 18,
+          "win_rate": 0.3888888888888889,
+          "expectancy_r": 38587.54371164234,
+          "profit_factor": 22380.527781199093,
+          "total_r": 694575.7868095621,
+          "max_drawdown_r": 21.819720391020333,
+          "sharpe_per_trade": 1.028969072269457
+        },
+        {
+          "threshold": 0.55,
+          "n_trades": 19,
+          "win_rate": 0.3157894736842105,
+          "expectancy_r": -1.273310350988328,
+          "profit_factor": 0.391900122528522,
+          "total_r": -24.19289666877823,
+          "max_drawdown_r": 27.92811455486635,
+          "sharpe_per_trade": -1.5395887920392204
+        },
+        {
+          "threshold": 0.52,
+          "n_trades": 20,
+          "win_rate": 0.5,
+          "expectancy_r": -0.3833533539642465,
+          "profit_factor": 0.7490815917428465,
+          "total_r": -7.667067079284931,
+          "max_drawdown_r": 18.659684880118256,
+          "sharpe_per_trade": -0.3965911921224218
+        },
+        {
+          "threshold": 0.55,
+          "n_trades": 20,
+          "win_rate": 0.55,
+          "expectancy_r": -0.25597081536298066,
+          "profit_factor": 0.7872484833200165,
+          "total_r": -5.1194163072596135,
+          "max_drawdown_r": 17.588026158593518,
+          "sharpe_per_trade": -0.4338049461287398
+        },
+        {
+          "threshold": 0.52,
+          "n_trades": 19,
+          "win_rate": 0.42105263157894735,
+          "expectancy_r": -1.8033865214105917,
+          "profit_factor": 0.23820617332693958,
+          "total_r": -34.264343906801244,
+          "max_drawdown_r": 34.264343906801244,
+          "sharpe_per_trade": -1.8393482016105476
+        },
+        {
+          "threshold": 0.52,
+          "n_trades": 20,
+          "win_rate": 0.6,
+          "expectancy_r": 0.5565149590318675,
+          "profit_factor": 1.373375707850141,
+          "total_r": 11.130299180637351,
+          "max_drawdown_r": 17.418149413524027,
+          "sharpe_per_trade": 0.48991112733025527
+        }
+      ]
+    },
+    "error": null
+  },
+  {
+    "market": "S&P500",
+    "source": "yahoo",
+    "bars": 3467,
+    "baseline": {
+      "folds": 0,
+      "n_trades": 0,
+      "expectancy_r": 0.0,
+      "total_r": 0,
+      "win_rate": 0.0,
+      "profit_factor": null,
+      "max_drawdown_r": 0.0,
+      "sharpe_per_trade": null,
+      "fold_details": []
+    },
+    "adaptive": {
+      "folds": 0,
+      "n_trades": 0,
+      "expectancy_r": 0.0,
+      "total_r": 0,
+      "win_rate": 0.0,
+      "profit_factor": null,
+      "max_drawdown_r": 0.0,
+      "sharpe_per_trade": null,
+      "fold_details": []
+    },
+    "error": null
+  },
+  {
+    "market": "DAX",
+    "source": "yahoo",
+    "bars": 4517,
+    "baseline": {
+      "folds": 1,
+      "n_trades": 19,
+      "expectancy_r": 0.5170431967625375,
+      "total_r": 9.823820738488212,
+      "win_rate": 0.5789473684210527,
+      "profit_factor": null,
+      "max_drawdown_r": 8.297743176340592,
+      "sharpe_per_trade": null,
+      "fold_details": [
+        {
+          "threshold": 0.55,
+          "n_trades": 19,
+          "win_rate": 0.5789473684210527,
+          "expectancy_r": 0.5170431967625375,
+          "profit_factor": 1.7235913304072188,
+          "total_r": 9.823820738488212,
+          "max_drawdown_r": 8.297743176340592,
+          "sharpe_per_trade": 0.8314124311341613
+        }
+      ]
+    },
+    "adaptive": {
+      "folds": 1,
+      "n_trades": 18,
+      "expectancy_r": -0.2883095699900996,
+      "total_r": -5.189572259821793,
+      "win_rate": 0.5,
+      "profit_factor": null,
+      "max_drawdown_r": 12.67228633502256,
+      "sharpe_per_trade": null,
+      "fold_details": [
+        {
+          "threshold": 0.66,
+          "n_trades": 18,
+          "win_rate": 0.5,
+          "expectancy_r": -0.2883095699900996,
+          "profit_factor": 0.7809434552618657,
+          "total_r": -5.189572259821793,
+          "max_drawdown_r": 12.67228633502256,
+          "sharpe_per_trade": -0.43829025157156554
+        }
+      ]
+    },
+    "error": null
+  },
+  {
+    "market": "GOLD",
+    "source": "yahoo",
+    "bars": 11401,
+    "baseline": {
+      "folds": 8,
+      "n_trades": 152,
+      "expectancy_r": 0.16785058315640597,
+      "total_r": 25.513288639773705,
+      "win_rate": 0.4934210526315789,
+      "profit_factor": null,
+      "max_drawdown_r": 19.683727748419912,
+      "sharpe_per_trade": null,
+      "fold_details": [
+        {
+          "threshold": 0.66,
+          "n_trades": 19,
+          "win_rate": 0.631578947368421,
+          "expectancy_r": 0.5127886620406865,
+          "profit_factor": 1.4605483607804735,
+          "total_r": 9.742984578773044,
+          "max_drawdown_r": 9.566278197824962,
+          "sharpe_per_trade": 0.5937175366189746
+        },
+        {
+          "threshold": 0.58,
+          "n_trades": 19,
+          "win_rate": 0.47368421052631576,
+          "expectancy_r": -0.4182946023122679,
+          "profit_factor": 0.6926756770203922,
+          "total_r": -7.94759744393309,
+          "max_drawdown_r": 10.187730630815562,
+          "sharpe_per_trade": -0.6790299851132887
+        },
+        {
+          "threshold": 0.52,
+          "n_trades": 19,
+          "win_rate": 0.5263157894736842,
+          "expectancy_r": 0.5542283483525283,
+          "profit_factor": 1.967462836399113,
+          "total_r": 10.530338618698039,
+          "max_drawdown_r": 5.746718289145538,
+          "sharpe_per_trade": 1.033710826487759
+        },
+        {
+          "threshold": 0.55,
+          "n_trades": 19,
+          "win_rate": 0.3684210526315789,
+          "expectancy_r": -0.9058620052659322,
+          "profit_factor": 0.4918705620308958,
+          "total_r": -17.211378100052713,
+          "max_drawdown_r": 19.683727748419912,
+          "sharpe_per_trade": -0.8541546211657015
+        },
+        {
+          "threshold": 0.62,
+          "n_trades": 19,
+          "win_rate": 0.42105263157894735,
+          "expectancy_r": 0.2672452086247496,
+          "profit_factor": 1.3622758832292592,
+          "total_r": 5.077658963870243,
+          "max_drawdown_r": 6.585858623511794,
+          "sharpe_per_trade": 0.4046677721634435
+        },
+        {
+          "threshold": 0.52,
+          "n_trades": 19,
+          "win_rate": 0.5263157894736842,
+          "expectancy_r": 0.6035690915420551,
+          "profit_factor": 1.5305683371848082,
+          "total_r": 11.467812739299045,
+          "max_drawdown_r": 11.124403954145013,
+          "sharpe_per_trade": 0.6676072705947389
+        },
+        {
+          "threshold": 0.58,
+          "n_trades": 19,
+          "win_rate": 0.5263157894736842,
+          "expectancy_r": 0.37661368137302914,
+          "profit_factor": 1.3843738058835724,
+          "total_r": 7.155659946087553,
+          "max_drawdown_r": 8.619652120891377,
+          "sharpe_per_trade": 0.5217264464402206
+        },
+        {
+          "threshold": 0.52,
+          "n_trades": 19,
+          "win_rate": 0.47368421052631576,
+          "expectancy_r": 0.3525162808963992,
+          "profit_factor": 1.3410552983376698,
+          "total_r": 6.697809337031584,
+          "max_drawdown_r": 9.322038792702973,
+          "sharpe_per_trade": 0.4590874391076953
+        }
+      ]
+    },
+    "adaptive": {
+      "folds": 8,
+      "n_trades": 153,
+      "expectancy_r": 0.07107407673618651,
+      "total_r": 10.874333740636539,
+      "win_rate": 0.47058823529411764,
+      "profit_factor": null,
+      "max_drawdown_r": 25.28332943495625,
+      "sharpe_per_trade": null,
+      "fold_details": [
+        {
+          "threshold": 0.55,
+          "n_trades": 19,
+          "win_rate": 0.47368421052631576,
+          "expectancy_r": 1.188913788195527,
+          "profit_factor": 2.138790004849414,
+          "total_r": 22.58936197571501,
+          "max_drawdown_r": 10.956768389351943,
+          "sharpe_per_trade": 1.1618821361468492
+        },
+        {
+          "threshold": 0.52,
+          "n_trades": 20,
+          "win_rate": 0.45,
+          "expectancy_r": -0.15708807301938482,
+          "profit_factor": 0.8960012785188034,
+          "total_r": -3.141761460387696,
+          "max_drawdown_r": 17.486620564046266,
+          "sharpe_per_trade": -0.1962340458056063
+        },
+        {
+          "threshold": 0.66,
+          "n_trades": 19,
+          "win_rate": 0.3684210526315789,
+          "expectancy_r": 0.05874316198384957,
+          "profit_factor": 1.108575440058622,
+          "total_r": 1.116120077693142,
+          "max_drawdown_r": 5.411949847901218,
+          "sharpe_per_trade": 0.13640190358664236
+        },
+        {
+          "threshold": 0.52,
+          "n_trades": 20,
+          "win_rate": 0.6,
+          "expectancy_r": 0.8366923065618621,
+          "profit_factor": 2.2693606425157324,
+          "total_r": 16.733846131237243,
+          "max_drawdown_r": 7.392460481127409,
+          "sharpe_per_trade": 1.23767806687081
+        },
+        {
+          "threshold": 0.52,
+          "n_trades": 19,
+          "win_rate": 0.3684210526315789,
+          "expectancy_r": -0.05948307602908062,
+          "profit_factor": 0.9325706199774901,
+          "total_r": -1.1301784445525318,
+          "max_drawdown_r": 11.65307712994727,
+          "sharpe_per_trade": -0.1168330629633823
+        },
+        {
+          "threshold": 0.58,
+          "n_trades": 19,
+          "win_rate": 0.47368421052631576,
+          "expectancy_r": -1.0486398222696487,
+          "profit_factor": 0.5014305228002468,
+          "total_r": -19.924156623123324,
+          "max_drawdown_r": 25.28332943495625,
+          "sharpe_per_trade": -1.1212192092199627
+        },
+        {
+          "threshold": 0.66,
+          "n_trades": 18,
+          "win_rate": 0.4444444444444444,
+          "expectancy_r": -0.09521002076066945,
+          "profit_factor": 0.9377925503551778,
+          "total_r": -1.71378037369205,
+          "max_drawdown_r": 24.6199113176158,
+          "sharpe_per_trade": -0.08851036337093454
+        },
+        {
+          "threshold": 0.66,
+          "n_trades": 19,
+          "win_rate": 0.5789473684210527,
+          "expectancy_r": -0.1923746074870137,
+          "profit_factor": 0.8753388218443657,
+          "total_r": -3.6551175422532602,
+          "max_drawdown_r": 19.33433950396458,
+          "sharpe_per_trade": -0.21243673343177796
+        }
+      ]
+    },
+    "error": null
+  },
+  {
+    "market": "BITCOIN",
+    "source": "yahoo",
+    "bars": 17489,
+    "baseline": {
+      "folds": 14,
+      "n_trades": 267,
+      "expectancy_r": -0.3353633942771544,
+      "total_r": -89.54202627200024,
+      "win_rate": 0.4943820224719101,
+      "profit_factor": null,
+      "max_drawdown_r": 53.43670128131964,
+      "sharpe_per_trade": null,
+      "fold_details": [
+        {
+          "threshold": 0.62,
+          "n_trades": 19,
+          "win_rate": 0.5789473684210527,
+          "expectancy_r": 0.028808328743864322,
+          "profit_factor": 1.0305062010794688,
+          "total_r": 0.5473582461334221,
+          "max_drawdown_r": 12.15859143575733,
+          "sharpe_per_trade": 0.05038557648944
+        },
+        {
+          "threshold": 0.58,
+          "n_trades": 19,
+          "win_rate": 0.5263157894736842,
+          "expectancy_r": -0.11407909857916587,
+          "profit_factor": 0.9011152658185924,
+          "total_r": -2.1675028730041515,
+          "max_drawdown_r": 10.644114510342192,
+          "sharpe_per_trade": -0.1577671686163917
+        },
+        {
+          "threshold": 0.58,
+          "n_trades": 19,
+          "win_rate": 0.47368421052631576,
+          "expectancy_r": 0.2501263755092408,
+          "profit_factor": 1.2022834431151357,
+          "total_r": 4.752401134675575,
+          "max_drawdown_r": 10.879269725693117,
+          "sharpe_per_trade": 0.31895637611457767
+        },
+        {
+          "threshold": 0.62,
+          "n_trades": 19,
+          "win_rate": 0.47368421052631576,
+          "expectancy_r": -1.1111354160720206,
+          "profit_factor": 0.41006690499505427,
+          "total_r": -21.11157290536839,
+          "max_drawdown_r": 31.422147255897656,
+          "sharpe_per_trade": -1.2408002718169833
+        },
+        {
+          "threshold": 0.52,
+          "n_trades": 19,
+          "win_rate": 0.5789473684210527,
+          "expectancy_r": -0.3072963340184744,
+          "profit_factor": 0.8369632297996739,
+          "total_r": -5.838630346351014,
+          "max_drawdown_r": 25.074913390763196,
+          "sharpe_per_trade": -0.22772181709782224
+        },
+        {
+          "threshold": 0.62,
+          "n_trades": 19,
+          "win_rate": 0.3157894736842105,
+          "expectancy_r": -1.9917363670806263,
+          "profit_factor": 0.15998539975955947,
+          "total_r": -37.8429909745319,
+          "max_drawdown_r": 37.8429909745319,
+          "sharpe_per_trade": -2.6568109541736176
+        },
+        {
+          "threshold": 0.52,
+          "n_trades": 19,
+          "win_rate": 0.5263157894736842,
+          "expectancy_r": 1.857915166196157,
+          "profit_factor": 3.9476083538222912,
+          "total_r": 35.300388157726985,
+          "max_drawdown_r": 3.7257292770938992,
+          "sharpe_per_trade": 1.8840079134122876
+        },
+        {
+          "threshold": 0.62,
+          "n_trades": 19,
+          "win_rate": 0.6842105263157895,
+          "expectancy_r": 1.0012694459709501,
+          "profit_factor": 2.2089915500573327,
+          "total_r": 19.024119473448053,
+          "max_drawdown_r": 5.102503934823206,
+          "sharpe_per_trade": 1.2029004683209648
+        },
+        {
+          "threshold": 0.62,
+          "n_trades": 19,
+          "win_rate": 0.2631578947368421,
+          "expectancy_r": -2.665059339796413,
+          "profit_factor": 0.1650498673348694,
+          "total_r": -50.63612745613185,
+          "max_drawdown_r": 53.43670128131964,
+          "sharpe_per_trade": -2.2370066703993947
+        },
+        {
+          "threshold": 0.55,
+          "n_trades": 19,
+          "win_rate": 0.5263157894736842,
+          "expectancy_r": 0.4150351587652247,
+          "profit_factor": 1.512046028872,
+          "total_r": 7.8856680165392685,
+          "max_drawdown_r": 5.939828285156565,
+          "sharpe_per_trade": 0.7320159152088846
+        },
+        {
+          "threshold": 0.52,
+          "n_trades": 19,
+          "win_rate": 0.5789473684210527,
+          "expectancy_r": 0.7441665634515724,
+          "profit_factor": 2.777873399372789,
+          "total_r": 14.139164705579875,
+          "max_drawdown_r": 4.5832756835309265,
+          "sharpe_per_trade": 1.6929648432068536
+        },
+        {
+          "threshold": 0.62,
+          "n_trades": 19,
+          "win_rate": 0.5789473684210527,
+          "expectancy_r": -1.947832572371398,
+          "profit_factor": 0.2873900743503686,
+          "total_r": -37.00881887505656,
+          "max_drawdown_r": 43.08562882524915,
+          "sharpe_per_trade": -1.2872315386441098
+        },
+        {
+          "threshold": 0.55,
+          "n_trades": 19,
+          "win_rate": 0.42105263157894735,
+          "expectancy_r": -0.060739418996863394,
+          "profit_factor": 0.9531383236043393,
+          "total_r": -1.1540489609404045,
+          "max_drawdown_r": 19.04102680481484,
+          "sharpe_per_trade": -0.07118739039289539
+        },
+        {
+          "threshold": 0.52,
+          "n_trades": 20,
+          "win_rate": 0.4,
+          "expectancy_r": -0.7715716807359569,
+          "profit_factor": 0.5322083622826743,
+          "total_r": -15.43143361471914,
+          "max_drawdown_r": 26.142144122191834,
+          "sharpe_per_trade": -1.0476840483955572
+        }
+      ]
+    },
+    "adaptive": {
+      "folds": 14,
+      "n_trades": 254,
+      "expectancy_r": -0.33636040240903586,
+      "total_r": -85.43554221189511,
+      "win_rate": 0.46062992125984253,
+      "profit_factor": null,
+      "max_drawdown_r": 40.3724441242235,
+      "sharpe_per_trade": null,
+      "fold_details": [
+        {
+          "threshold": 0.66,
+          "n_trades": 19,
+          "win_rate": 0.21052631578947367,
+          "expectancy_r": -2.0740905148150746,
+          "profit_factor": 0.11575003642999428,
+          "total_r": -39.40771978148641,
+          "max_drawdown_r": 40.3724441242235,
+          "sharpe_per_trade": -2.532719500778053
+        },
+        {
+          "threshold": 0.52,
+          "n_trades": 20,
+          "win_rate": 0.5,
+          "expectancy_r": 0.17519678356246052,
+          "profit_factor": 1.147085836496029,
+          "total_r": 3.5039356712492102,
+          "max_drawdown_r": 14.220059068669585,
+          "sharpe_per_trade": 0.21651075974066436
+        },
+        {
+          "threshold": 0.58,
+          "n_trades": 16,
+          "win_rate": 0.3125,
+          "expectancy_r": -0.788933183743949,
+          "profit_factor": 0.40576352141528993,
+          "total_r": -12.622930939903185,
+          "max_drawdown_r": 14.886433690745411,
+          "sharpe_per_trade": -1.5242763335663136
+        },
+        {
+          "threshold": 0.66,
+          "n_trades": 19,
+          "win_rate": 0.5789473684210527,
+          "expectancy_r": 0.4438939568333057,
+          "profit_factor": 1.3838161810309197,
+          "total_r": 8.433985179832808,
+          "max_drawdown_r": 11.77704038313651,
+          "sharpe_per_trade": 0.47448487010199164
+        },
+        {
+          "threshold": 0.66,
+          "n_trades": 19,
+          "win_rate": 0.42105263157894735,
+          "expectancy_r": -0.06982358324202333,
+          "profit_factor": 0.9605844849451709,
+          "total_r": -1.3266480815984432,
+          "max_drawdown_r": 22.17491822607261,
+          "sharpe_per_trade": -0.060629775435708556
+        },
+        {
+          "threshold": 0.66,
+          "n_trades": 19,
+          "win_rate": 0.5263157894736842,
+          "expectancy_r": 1.0596624386110338,
+          "profit_factor": 2.153271671355381,
+          "total_r": 20.133586333609642,
+          "max_drawdown_r": 7.869365136807504,
+          "sharpe_per_trade": 1.2031397964190564
+        },
+        {
+          "threshold": 0.62,
+          "n_trades": 19,
+          "win_rate": 0.6842105263157895,
+          "expectancy_r": 0.351523904587925,
+          "profit_factor": 1.2676062756306237,
+          "total_r": 6.678954187170575,
+          "max_drawdown_r": 17.164107298240154,
+          "sharpe_per_trade": 0.3182025408264326
+        },
+        {
+          "threshold": 0.52,
+          "n_trades": 19,
+          "win_rate": 0.47368421052631576,
+          "expectancy_r": -0.7644111774295183,
+          "profit_factor": 0.5396823076485384,
+          "total_r": -14.523812371160847,
+          "max_drawdown_r": 15.49083515565264,
+          "sharpe_per_trade": -1.0141541496437945
+        },
+        {
+          "threshold": 0.66,
+          "n_trades": 18,
+          "win_rate": 0.4444444444444444,
+          "expectancy_r": -0.9368197606075989,
+          "profit_factor": 0.4906712116747004,
+          "total_r": -16.86275569093678,
+          "max_drawdown_r": 21.39034511227206,
+          "sharpe_per_trade": -1.043984011562096
+        },
+        {
+          "threshold": 0.52,
+          "n_trades": 20,
+          "win_rate": 0.55,
+          "expectancy_r": -0.29528294866950283,
+          "profit_factor": 0.7724779979494144,
+          "total_r": -5.905658973390056,
+          "max_drawdown_r": 14.301617746706487,
+          "sharpe_per_trade": -0.41730542342732807
+        },
+        {
+          "threshold": 0.66,
+          "n_trades": 16,
+          "win_rate": 0.5,
+          "expectancy_r": 0.15950840769963573,
+          "profit_factor": 1.2819395983931188,
+          "total_r": 2.5521345231941717,
+          "max_drawdown_r": 6.112411160138827,
+          "sharpe_per_trade": 0.40150232603302394
+        },
+        {
+          "threshold": 0.66,
+          "n_trades": 11,
+          "win_rate": 0.18181818181818182,
+          "expectancy_r": -2.523951607620983,
+          "profit_factor": 0.03715438706927953,
+          "total_r": -27.763467683830815,
+          "max_drawdown_r": 27.763467683830815,
+          "sharpe_per_trade": -3.0825251098337265
+        },
+        {
+          "threshold": 0.62,
+          "n_trades": 19,
+          "win_rate": 0.5263157894736842,
+          "expectancy_r": -0.7104706459156782,
+          "profit_factor": 0.52922549772119,
+          "total_r": -13.498942272397887,
+          "max_drawdown_r": 20.80155472784938,
+          "sharpe_per_trade": -0.9852449349718316
+        },
+        {
+          "threshold": 0.58,
+          "n_trades": 20,
+          "win_rate": 0.4,
+          "expectancy_r": 0.2586898843876457,
+          "profit_factor": 1.228766148882265,
+          "total_r": 5.173797687752914,
+          "max_drawdown_r": 14.049252721318592,
+          "sharpe_per_trade": 0.34926040946500125
+        }
+      ]
+    },
+    "error": null
+  },
+  {
+    "market": "ETHEREUM",
+    "source": "yahoo",
+    "bars": 17486,
+    "baseline": {
+      "folds": 14,
+      "n_trades": 271,
+      "expectancy_r": 0.06124059701706288,
+      "total_r": 16.59620179162404,
+      "win_rate": 0.4797047970479705,
+      "profit_factor": null,
+      "max_drawdown_r": 31.146004182047093,
+      "sharpe_per_trade": null,
+      "fold_details": [
+        {
+          "threshold": 0.52,
+          "n_trades": 19,
+          "win_rate": 0.3684210526315789,
+          "expectancy_r": 0.15379891309465174,
+          "profit_factor": 1.1140786004808225,
+          "total_r": 2.922179348798383,
+          "max_drawdown_r": 19.794431338785433,
+          "sharpe_per_trade": 0.15040821201875923
+        },
+        {
+          "threshold": 0.58,
+          "n_trades": 20,
+          "win_rate": 0.5,
+          "expectancy_r": -0.2925973352997062,
+          "profit_factor": 0.8210094375666316,
+          "total_r": -5.851946705994124,
+          "max_drawdown_r": 23.351282553816443,
+          "sharpe_per_trade": -0.29972379171873437
+        },
+        {
+          "threshold": 0.52,
+          "n_trades": 20,
+          "win_rate": 0.55,
+          "expectancy_r": 0.5058652815461573,
+          "profit_factor": 1.362293876758168,
+          "total_r": 10.117305630923145,
+          "max_drawdown_r": 19.295667786130398,
+          "sharpe_per_trade": 0.47781043036209536
+        },
+        {
+          "threshold": 0.55,
+          "n_trades": 20,
+          "win_rate": 0.35,
+          "expectancy_r": -1.1080471412656647,
+          "profit_factor": 0.43342353997411054,
+          "total_r": -22.160942825313295,
+          "max_drawdown_r": 26.270278708906364,
+          "sharpe_per_trade": -1.0433049013871534
+        },
+        {
+          "threshold": 0.52,
+          "n_trades": 19,
+          "win_rate": 0.5263157894736842,
+          "expectancy_r": 0.2577576704430786,
+          "profit_factor": 1.2111262682594115,
+          "total_r": 4.897395738418494,
+          "max_drawdown_r": 17.718866414002804,
+          "sharpe_per_trade": 0.2491722012153507
+        },
+        {
+          "threshold": 0.58,
+          "n_trades": 19,
+          "win_rate": 0.47368421052631576,
+          "expectancy_r": -0.30966810509633313,
+          "profit_factor": 0.8199798193385626,
+          "total_r": -5.8836939968303295,
+          "max_drawdown_r": 18.342964969353673,
+          "sharpe_per_trade": -0.3026022190380548
+        },
+        {
+          "threshold": 0.58,
+          "n_trades": 19,
+          "win_rate": 0.42105263157894735,
+          "expectancy_r": 1.1269410249475698,
+          "profit_factor": 2.123937153370488,
+          "total_r": 21.411879474003825,
+          "max_drawdown_r": 8.489776703254224,
+          "sharpe_per_trade": 0.8578896383827127
+        },
+        {
+          "threshold": 0.55,
+          "n_trades": 19,
+          "win_rate": 0.5263157894736842,
+          "expectancy_r": 0.4979134413625612,
+          "profit_factor": 1.2923864796192428,
+          "total_r": 9.460355385888663,
+          "max_drawdown_r": 19.062028613526465,
+          "sharpe_per_trade": 0.38006633737663875
+        },
+        {
+          "threshold": 0.52,
+          "n_trades": 20,
+          "win_rate": 0.55,
+          "expectancy_r": 0.4416120702277806,
+          "profit_factor": 1.5025681597575034,
+          "total_r": 8.832241404555612,
+          "max_drawdown_r": 10.420232675061648,
+          "sharpe_per_trade": 0.6881826440754815
+        },
+        {
+          "threshold": 0.52,
+          "n_trades": 20,
+          "win_rate": 0.45,
+          "expectancy_r": -0.16822506693578015,
+          "profit_factor": 0.8509256247729574,
+          "total_r": -3.364501338715603,
+          "max_drawdown_r": 9.108807166534348,
+          "sharpe_per_trade": -0.2739775085580503
+        },
+        {
+          "threshold": 0.62,
+          "n_trades": 19,
+          "win_rate": 0.5789473684210527,
+          "expectancy_r": 0.2373127186213052,
+          "profit_factor": 1.2752371830189635,
+          "total_r": 4.508941653804799,
+          "max_drawdown_r": 6.755702968992472,
+          "sharpe_per_trade": 0.40998832147278014
+        },
+        {
+          "threshold": 0.62,
+          "n_trades": 19,
+          "win_rate": 0.42105263157894735,
+          "expectancy_r": -0.7521742620611814,
+          "profit_factor": 0.58729872159668,
+          "total_r": -14.291310979162448,
+          "max_drawdown_r": 31.146004182047093,
+          "sharpe_per_trade": -0.5772037209776629
+        },
+        {
+          "threshold": 0.55,
+          "n_trades": 19,
+          "win_rate": 0.3684210526315789,
+          "expectancy_r": -0.5971056864358676,
+          "profit_factor": 0.5604454145139844,
+          "total_r": -11.345008042281485,
+          "max_drawdown_r": 21.873221740080446,
+          "sharpe_per_trade": -0.8666907356740154
+        },
+        {
+          "threshold": 0.58,
+          "n_trades": 19,
+          "win_rate": 0.631578947368421,
+          "expectancy_r": 0.9128056338699156,
+          "profit_factor": 2.0579305183169394,
+          "total_r": 17.343307043528398,
+          "max_drawdown_r": 6.461038328491813,
+          "sharpe_per_trade": 1.0418797492207255
+        }
+      ]
+    },
+    "adaptive": {
+      "folds": 14,
+      "n_trades": 262,
+      "expectancy_r": -0.5263922071512868,
+      "total_r": -137.91475827363712,
+      "win_rate": 0.46946564885496184,
+      "profit_factor": null,
+      "max_drawdown_r": 60.364819762660574,
+      "sharpe_per_trade": null,
+      "fold_details": [
+        {
+          "threshold": 0.66,
+          "n_trades": 19,
+          "win_rate": 0.5789473684210527,
+          "expectancy_r": -0.2203036295697396,
+          "profit_factor": 0.8459872632360196,
+          "total_r": -4.185768961825052,
+          "max_drawdown_r": 25.75612071525644,
+          "sharpe_per_trade": -0.22238581872965008
+        },
+        {
+          "threshold": 0.52,
+          "n_trades": 20,
+          "win_rate": 0.45,
+          "expectancy_r": 0.10900842895170726,
+          "profit_factor": 1.077046008363422,
+          "total_r": 2.180168579034145,
+          "max_drawdown_r": 10.561216262194648,
+          "sharpe_per_trade": 0.11282755758490126
+        },
+        {
+          "threshold": 0.52,
+          "n_trades": 20,
+          "win_rate": 0.55,
+          "expectancy_r": -0.6475550432496056,
+          "profit_factor": 0.673788425338672,
+          "total_r": -12.951100864992112,
+          "max_drawdown_r": 28.148055627020337,
+          "sharpe_per_trade": -0.6126346547954133
+        },
+        {
+          "threshold": 0.66,
+          "n_trades": 18,
+          "win_rate": 0.3888888888888889,
+          "expectancy_r": -1.2060488783672338,
+          "profit_factor": 0.43740520698631113,
+          "total_r": -21.70887981061021,
+          "max_drawdown_r": 31.106263651347575,
+          "sharpe_per_trade": -1.0002347703480816
+        },
+        {
+          "threshold": 0.62,
+          "n_trades": 18,
+          "win_rate": 0.5555555555555556,
+          "expectancy_r": -0.4820398890318461,
+          "profit_factor": 0.7623436962779468,
+          "total_r": -8.67671800257323,
+          "max_drawdown_r": 33.395821166357855,
+          "sharpe_per_trade": -0.3779332035910789
+        },
+        {
+          "threshold": 0.66,
+          "n_trades": 16,
+          "win_rate": 0.5,
+          "expectancy_r": -0.34964701488945327,
+          "profit_factor": 0.730770577451542,
+          "total_r": -5.594352238231252,
+          "max_drawdown_r": 11.659215182984578,
+          "sharpe_per_trade": -0.447994627031127
+        },
+        {
+          "threshold": 0.62,
+          "n_trades": 19,
+          "win_rate": 0.5263157894736842,
+          "expectancy_r": -0.19738686368935773,
+          "profit_factor": 0.8660882590800091,
+          "total_r": -3.7503504100977967,
+          "max_drawdown_r": 10.186245868507136,
+          "sharpe_per_trade": -0.21092116021249835
+        },
+        {
+          "threshold": 0.66,
+          "n_trades": 18,
+          "win_rate": 0.5555555555555556,
+          "expectancy_r": 1.4941487484792133,
+          "profit_factor": 2.963123145353359,
+          "total_r": 26.89467747262584,
+          "max_drawdown_r": 5.102365487241553,
+          "sharpe_per_trade": 1.2554364060947207
+        },
+        {
+          "threshold": 0.66,
+          "n_trades": 18,
+          "win_rate": 0.5,
+          "expectancy_r": -0.663573761636028,
+          "profit_factor": 0.5929928824332998,
+          "total_r": -11.944327709448505,
+          "max_drawdown_r": 19.72151289130342,
+          "sharpe_per_trade": -0.7659510124402524
+        },
+        {
+          "threshold": 0.52,
+          "n_trades": 20,
+          "win_rate": 0.2,
+          "expectancy_r": -1.1534901560298048,
+          "profit_factor": 0.29292465363698844,
+          "total_r": -23.069803120596095,
+          "max_drawdown_r": 23.069803120596095,
+          "sharpe_per_trade": -2.0514957672564798
+        },
+        {
+          "threshold": 0.62,
+          "n_trades": 19,
+          "win_rate": 0.3157894736842105,
+          "expectancy_r": -0.3861458724823266,
+          "profit_factor": 0.6176987665858062,
+          "total_r": -7.336771577164206,
+          "max_drawdown_r": 14.100373310197241,
+          "sharpe_per_trade": -0.8781661677482954
+        },
+        {
+          "threshold": 0.66,
+          "n_trades": 18,
+          "win_rate": 0.5555555555555556,
+          "expectancy_r": -2.8639021709703854,
+          "profit_factor": 0.22886030229819662,
+          "total_r": -51.550239077466934,
+          "max_drawdown_r": 60.364819762660574,
+          "sharpe_per_trade": -0.9227276144784056
+        },
+        {
+          "threshold": 0.58,
+          "n_trades": 19,
+          "win_rate": 0.47368421052631576,
+          "expectancy_r": -0.3185808517183596,
+          "profit_factor": 0.7659016194952663,
+          "total_r": -6.053036182648833,
+          "max_drawdown_r": 15.68805176498503,
+          "sharpe_per_trade": -0.4337791902908144
+        },
+        {
+          "threshold": 0.52,
+          "n_trades": 20,
+          "win_rate": 0.45,
+          "expectancy_r": -0.508412818482144,
+          "profit_factor": 0.7561614247152311,
+          "total_r": -10.168256369642881,
+          "max_drawdown_r": 32.023613963361186,
+          "sharpe_per_trade": -0.35947397472003567
+        }
+      ]
+    },
+    "error": null
+  }
+]

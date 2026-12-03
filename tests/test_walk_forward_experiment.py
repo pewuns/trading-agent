@@ -1,0 +1,42 @@
+import unittest
+
+from walk_forward_experiment import LogisticModel, build_feature_rows, compare_strategies
+
+
+class WalkForwardExperimentTests(unittest.TestCase):
+    def test_feature_rows_use_only_past_bars_and_label_future_horizon(self):
+        bars = [{'open': 100+i, 'high': 101+i, 'low': 99+i,
+                 'close': 100+i, 'volume': 1000, 'timestamp': i*3600}
+                for i in range(100)]
+        rows = build_feature_rows(bars, lookback=20, horizon=5)
+        self.assertTrue(rows)
+        self.assertEqual(rows[0]['index'], 20)
+        self.assertEqual(rows[-1]['index'], 94)
+        self.assertEqual(rows[0]['label'], 1)
+
+    def test_logistic_model_learns_direction_and_is_independent_of_global_state(self):
+        rows = [{'features': {'trend': 1.0}, 'label': 1} for _ in range(30)]
+        rows += [{'features': {'trend': -1.0}, 'label': 0} for _ in range(30)]
+        model = LogisticModel.fit(rows)
+        self.assertGreater(model.predict({'trend': 1.0}), model.predict({'trend': -1.0}))
+
+    def test_comparison_returns_separate_baseline_and_adaptive_walk_forward_folds(self):
+        bars = []
+        price = 100.0
+        for i in range(700):
+            price += 0.15 if (i // 80) % 2 == 0 else -0.12
+            bars.append({'open': price, 'high': price+0.3, 'low': price-0.3,
+                         'close': price, 'volume': 1000+i, 'timestamp': i*3600})
+        result = compare_strategies(bars, train_size=300, validation_size=100,
+                                    test_size=100, step=100, lookback=30,
+                                    horizon=8, min_validation_trades=2,
+                                    cost_bps=2.0)
+        self.assertIn('baseline', result)
+        self.assertIn('adaptive', result)
+        self.assertGreater(result['folds'], 0)
+        self.assertIn('expectancy_r', result['baseline'])
+        self.assertIn('expectancy_r', result['adaptive'])
+
+
+if __name__ == '__main__':
+    unittest.main()

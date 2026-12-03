@@ -181,3 +181,38 @@ folds = walk_forward_backtest(
 `walk_forward_backtest` dobiera próg wyłącznie na validation, a wynik raportuje na osobnym teście. To walidacja aktualnego heurystycznego scorera, nie trening modelu FeatureWeights. Dla eksperymentów z trenowanym modelem dostępny jest generyczny `walk_forward.run_walk_forward(train_model=..., evaluate=...)`. Wyniki syntetyczne służą wyłącznie do testów mechaniki. Koszty muszą zostać ustawione zgodnie z instrumentem i brokerem; wartości domyślne są zerowe i nie stanowią realistycznego kosztorysu.
 
 Uczenie zapisuje append-only zdarzenia `signal_created`, `outcome_resolved`, `model_update` do `learning_events.jsonl` lub `shadow_learning_events.jsonl`. Aktualizacje wag cech, wag interwałów, progów i statystyk są deduplikowane stabilnym `signal_id`. Near-miss jest oceniany na pełnej sekwencji świec OHLC; w jednej świecy obowiązuje konserwatywne SL-first.
+
+## Porównawczy walk-forward na rzeczywistych danych
+
+Skrypt `walk_forward_experiment.py` porównuje stały scoring bazowy z osobnym,
+trenowanym od zera modelem logistycznym. Nie modyfikuje plików wag `live` ani
+`shadow`. Wersja eksperymentu używa wspólnego interwału 60m dla wszystkich
+rynków, ponieważ retencja danych intraday różni się między dostawcami; nie jest
+to pełny backtest MTF.
+
+Uruchomienie lokalne (po instalacji zależności z `requirements.txt`):
+
+```bash
+python walk_forward_experiment.py
+```
+
+Domyślnie testowane są EUR/USD, S&P 500, DAX, GOLD, BITCOIN i ETHEREUM.
+Raporty `walk_forward_reports/summary.csv` i `summary.json` zawierają wyniki
+bazowe i adaptacyjne osobno dla każdego rynku. Przykład wybranych rynków:
+
+```bash
+python walk_forward_experiment.py --markets EUR/USD S&P500 GOLD BITCOIN --period 2y --interval 60m --cost-bps 4
+```
+
+`--cost-bps` oznacza łączny koszt wejścia i wyjścia w punktach bazowych ceny.
+Domyślne 4 bps jest wyłącznie parametrem startowym do testu technicznego, a nie
+potwierdzonym kosztem brokera. Przed interpretacją wyników należy ustawić go
+zgodnie z rzeczywistym spreadem, prowizją, poślizgiem i finansowaniem każdego
+instrumentu. Jeden wspólny koszt dla wszystkich klas aktywów jest uproszczeniem.
+
+Domyślne okna są liczone w świecach 60m: train 1500, validation 250, test 250,
+przesunięcie 250. Ostatnie obserwacje treningowe są odcinane o horyzont
+prognozy (purge/embargo). Progi są wybierane wyłącznie na validation, a wyniki
+testowe nie uczestniczą w uczeniu ani selekcji progu. Brak danych lub zbyt mało
+transakcji walidacyjnych jest raportowane jako brak oceny, a nie jako zerowy
+wynik strategii.
