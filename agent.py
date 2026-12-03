@@ -624,7 +624,7 @@ def http_get_with_retry(url, params=None, headers=None, timeout=10, retries=3, b
 
 def http_post_with_retry(url, json_payload=None, headers=None, timeout=25, retries=2, backoff=1.5):
     last_exc = None
-    safe_url = re.sub(r'(https://api\\.telegram\\.org/bot)[^/]+', r'\\1[REDACTED]', url)
+    safe_url = re.sub(r'(https://api\.telegram\.org/bot)[^/]+', r'\1[REDACTED]', url)
     for attempt in range(retries):
         try:
             resp = requests.post(url, json=json_payload, headers=headers, timeout=timeout)
