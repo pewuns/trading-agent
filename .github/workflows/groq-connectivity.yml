@@ -17,59 +17,9 @@ jobs:
           python-version: "3.11"
       - name: Install requests
         run: pip install requests==2.31.0
+      - name: Validate diagnostic image and error parsing
+        run: python -m unittest discover -s tests -p "test_groq_connectivity.py" -v
       - name: Test Groq text and vision endpoints
         env:
           GROQ_API_KEY: ${{ secrets.GROQ_API_KEY }}
-        run: |
-          python - <<'PY'
-          import base64, json, os, sys, time
-          import requests
-
-          key = os.environ.get("GROQ_API_KEY")
-          if not key:
-              print("FAIL: missing GROQ_API_KEY repository secret")
-              sys.exit(1)
-
-          url = "https://api.groq.com/openai/v1/chat/completions"
-          headers = {"Authorization": f"Bearer {key}", "Content-Type": "application/json"}
-          # 1x1 PNG; used only to verify the multimodal request path.
-          pixel = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+/l3sAAAAASUVORK5CYII="
-
-          checks = [
-              ("text", "openai/gpt-oss-120b", [
-                  {"role": "user", "content": "Reply with exactly: GROQ_TEXT_OK"}
-              ]),
-              ("vision", "qwen/qwen3.8-27b", [
-                  {"role": "user", "content": [
-                      {"type": "text", "text": "Describe this tiny image in one word."},
-                      {"type": "image_url", "image_url": {"url": "data:image/png;base64," + pixel}}
-                  ]}
-              ])
-          ]
-          failed = False
-          for label, model, messages in checks:
-              payload = {"model": model, "messages": messages, "max_tokens": 40, "temperature": 0}
-              started = time.monotonic()
-              try:
-                  response = requests.post(url, headers=headers, json=payload, timeout=45)
-                  elapsed = round(time.monotonic() - started, 2)
-                  if response.status_code == 200:
-                      body = response.json()
-                      content = body["choices"][0]["message"]["content"]
-                      usage = body.get("usage", {})
-                      print(f"PASS {label}: model={model}, latency={elapsed}s, response_received=yes, tokens={usage.get('total_tokens', 'n/a')}")
-                      if not content:
-                          failed = True
-                  else:
-                      try:
-                          error = response.json().get("error", {})
-                          code = error.get("code", "api_error") if isinstance(error, dict) else "api_error"
-                      except ValueError:
-                          code = "non_json_error"
-                      print(f"FAIL {label}: model={model}, HTTP={response.status_code}, code={str(code)[:80]}, latency={elapsed}s")
-                      failed = True
-              except requests.RequestException as exc:
-                  print(f"FAIL {label}: model={model}, network_error={type(exc).__name__}")
-                  failed = True
-          sys.exit(1 if failed else 0)
-          PY
+        run: python scripts/groq_connectivity_test.py
