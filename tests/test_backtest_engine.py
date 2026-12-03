@@ -58,3 +58,26 @@ class BacktestCompatibilityTests(unittest.TestCase):
         import agent
         self.assertIs(backtest.tb, agent)
         self.assertTrue(hasattr(backtest.tb, 'get_price_data'))
+
+class ResamplingTests(unittest.TestCase):
+    def test_four_hour_resampling_does_not_join_candles_across_session_gap(self):
+        from agent import resample_ohlcv
+        start = datetime(2026, 1, 1, 9, tzinfo=timezone.utc).timestamp()
+        timestamps = [start + day * 86400 + hour * 3600
+                      for day in range(5) for hour in range(4)]
+        data = {
+            'opens': list(range(100, 120)), 'highs': list(range(101, 121)),
+            'lows': list(range(99, 119)), 'prices': list(range(100, 120)),
+            'volumes': [10] * 20, 'timestamps': timestamps,
+        }
+        result = resample_ohlcv(data, 4)
+        self.assertEqual(result['prices'], [103, 107, 111, 115, 119])
+        self.assertEqual(result['timestamps'], [timestamps[index] for index in (3, 7, 11, 15, 19)])
+
+class MtfSafetyTests(unittest.TestCase):
+    def test_mtf_score_refuses_to_fall_back_to_single_timeframe(self):
+        from backtest_mtf import _score_at_bar_mtf
+        start = datetime(2026, 1, 1, tzinfo=timezone.utc).timestamp()
+        frames = {'15m': [{'timestamp': start, 'available_at': start + 900,
+                           'open': 1, 'high': 2, 'low': 0, 'close': 1, 'volume': 10}]}
+        self.assertIsNone(_score_at_bar_mtf(frames, 0, {'15m': 1}))

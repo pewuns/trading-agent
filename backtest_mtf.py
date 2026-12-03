@@ -40,7 +40,7 @@ def fetch_all_timeframes_yahoo(market_name: str, range_period='2y'):
     raw_60m = None
     for tf_name, tf_config in tb.TIMEFRAMES.items():
         interval = tf_config['interval']
-        fetch_range = tf_config['range']
+        fetch_range = '3mo' if interval == '60m' else tf_config['range']
         if interval == '60m':
             if raw_60m is None:
                 raw_60m, _source = tb.get_price_data(market_name, market_info['symbol'], interval, fetch_range)
@@ -105,8 +105,14 @@ def _score_at_bar_mtf(all_tf_data: dict, bar_idx_15m: int, lookback_per_tf: dict
             tf_indicators[tf_name] = ind
     if not tf_indicators.get('15m'):
         return None
+    # Nie przekazuj None do silnika MTF; brak interwału oznacza brak głosu.
+    valid_indicators = {name: value for name, value in tf_indicators.items() if value is not None}
+    # Bez 1h/4h/1d nie nazywamy wyniku pełnym MTF; nie zastępujemy brakujących
+    # interwałów domyślnymi wagami ani samym 15m.
+    if not {'15m', '1h', '4h', '1d'}.issubset(valid_indicators):
+        return None
     # Połącz analizę wielointerwałową
-    combined = tb.combine_timeframe_analysis(tf_indicators)
+    combined = tb.combine_timeframe_analysis(valid_indicators)
     if not combined:
         return None
     
@@ -177,7 +183,7 @@ def _score_at_bar_mtf(all_tf_data: dict, bar_idx_15m: int, lookback_per_tf: dict
         short_score += mtf_bonus
     
     # Dywergencje (kara)
-    divergences = tb.detect_divergences(tf_indicators)
+    divergences = tb.detect_divergences(valid_indicators)
     if divergences:
         long_score = max(0, long_score - 0.5)
         short_score = max(0, short_score - 0.5)

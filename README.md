@@ -158,3 +158,26 @@ W repozytorium nie ma obecnie pliku licencji. Nie zakładaj, że kod może być 
 - Historia ocen trafia do `market_analysis_history.jsonl`, a prognozy Vision do `vision_forecasts.jsonl`; prognozy są rozliczane po co najmniej 30 minutach (przy najbliższym dostępnym cyklu danych). Powiadomienia mają osobny cooldown dla odwrócenia i kontynuacji trendu.
 
 Godziny sesji są regularnymi godzinami giełdowymi, uwzględniają strefy czasowe i weekendy. Nie jest to pełny kalendarz świąt giełdowych; w dni świąteczne agent powinien dodatkowo polegać na dostępności i świeżości danych dostawcy.
+## Backtest i walidacja uczenia
+
+- `backtest.py` korzysta z produkcyjnego adaptera `agent.get_price_data()` (Yahoo/Twelve Data/CryptoCompare) zamiast nieistniejącego `trading_bot.py`.
+- `backtest_engine.py` udostępnia wyrównanie świec po `available_at` (wyłącznie zamknięte świece) oraz konserwatywny model wejścia na następnym `open`, gap-fill, SL-first i koszty `spread_abs`, `commission_abs`, `slippage_abs`, `financing_abs`.
+- `backtest_mtf.py` zachowuje timestampy, nie mapuje interwałów przez proste ilorazy indeksów i pomija niekompletne świece. 4h jest agregowane wyłącznie z kolejnych świec godzinowych bez przekraczania przerw w danych/sesji.
+- Przykład kalibracji progu i testu out-of-sample:
+
+```python
+from backtest import fetch_and_backtest_yahoo, walk_forward_backtest
+
+# Najpierw pobierz dane (np. zakres dostępny dla danego interwału).
+_, bars = fetch_and_backtest_yahoo('APPLE', interval='60m', range_period='2y')
+folds = walk_forward_backtest(
+    bars, thresholds=(0.5, 0.6, 0.7, 0.8),
+    train_size=500, validation_size=150, test_size=100,
+    step=100, embargo_bars=2,
+    spread_abs=0.02, commission_abs=0.0, slippage_abs=0.01,
+)
+```
+
+`walk_forward_backtest` dobiera próg wyłącznie na validation, a wynik raportuje na osobnym teście. To walidacja aktualnego heurystycznego scorera, nie trening modelu FeatureWeights. Dla eksperymentów z trenowanym modelem dostępny jest generyczny `walk_forward.run_walk_forward(train_model=..., evaluate=...)`. Wyniki syntetyczne służą wyłącznie do testów mechaniki. Koszty muszą zostać ustawione zgodnie z instrumentem i brokerem; wartości domyślne są zerowe i nie stanowią realistycznego kosztorysu.
+
+Uczenie zapisuje append-only zdarzenia `signal_created`, `outcome_resolved`, `model_update` do `learning_events.jsonl` lub `shadow_learning_events.jsonl`. Aktualizacje wag cech, wag interwałów, progów i statystyk są deduplikowane stabilnym `signal_id`. Near-miss jest oceniany na pełnej sekwencji świec OHLC; w jednej świecy obowiązuje konserwatywne SL-first.

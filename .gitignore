@@ -13,3 +13,7 @@ venv/
 /shadow_near_miss_log_summary.jsonl
 /data_fetch_errors.jsonl
 /data_fetch_errors_summary.jsonl
+
+# Append-only learning event logs are runtime artifacts, not source data.
+/learning_events.jsonl
+/shadow_learning_events.jsonl

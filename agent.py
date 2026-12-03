@@ -1908,12 +1908,9 @@ class NearMissTracker:
     MAX_NEAR_MISS_PENDING rekordów. Zmiany są zapisywane wsadowo po cyklu.
     NEAR_MISS_LOG_FILE pozostaje append-only audytem.
 
-    UWAGA - ograniczenie: ewaluacja sprawdza TYLKO cenę w momencie
-    uruchomienia (jak evaluate_open_signals), a nie pełną ścieżkę świec
-    pomiędzy - przy rzadkim odpalaniu (np. raz dziennie) może to przeoczyć
-    krótkotrwałe dotknięcie TP/SL w środku okresu. To akceptowalny kompromis
-    dla sygnału treningowego o i tak obniżonej wadze, nie dla realnych
-    transakcji."""
+    Ewaluacja odtwarza kolejność świec OHLC po utworzeniu próbki. Gdy TP i SL
+    zostaną dotknięte w tej samej świecy, przyjmujemy konserwatywnie SL-first.
+    Brak timestampów oznacza brak etykiety, a nie zgadywanie wyniku z bieżącej ceny."""
 
     def __init__(self, file_path=None):
         if file_path is None:
@@ -1980,6 +1977,7 @@ class NearMissTracker:
     def add(self, name, direction, confidence, entry, atr, features):
         key = f"{name}_{datetime.now(pytz.utc).isoformat()}"
         self.data[key] = {
+            'signal_id': key,
             'name': name,
             'direction': direction,
             'confidence': confidence,
@@ -1990,6 +1988,11 @@ class NearMissTracker:
         }
         self.dirty = True
         self.cleanup()
+        ledger_path = SHADOW_LEARNING_EVENTS_FILE if AGENT_MODE == RunMode.SHADOW else LEARNING_EVENTS_FILE
+        LearningLedger(ledger_path).record('signal_created', f'near-miss:{key}', {
+            'signal_id': key, 'source': 'near_miss', 'market': name,
+            'direction': direction, 'confidence': confidence, 'features': features,
+        })
 
     def evaluate(self, feature_weights, now=None):
         """Sprawdza dojrzałe próbki (wiek >= NEAR_MISS_MIN_AGE_HOURS), ustala
@@ -2025,31 +2028,52 @@ class NearMissTracker:
                 if age_hours >= NEAR_MISS_MAX_AGE_HOURS:
                     resolved_keys.append(key)
                 continue
-            current_price = data['prices'][-1]
-
             direction = item['direction']
             entry = item['entry']
             atr = item['atr']
             stop_loss = entry - NEAR_MISS_ATR_SL_MULT * atr if direction == 'LONG' else entry + NEAR_MISS_ATR_SL_MULT * atr
             take_profit = entry + NEAR_MISS_ATR_TP_MULT * atr if direction == 'LONG' else entry - NEAR_MISS_ATR_TP_MULT * atr
 
-            hit_tp = (direction == 'LONG' and current_price >= take_profit) or \
-                     (direction == 'SHORT' and current_price <= take_profit)
-            hit_sl = (direction == 'LONG' and current_price <= stop_loss) or \
-                     (direction == 'SHORT' and current_price >= stop_loss)
-
             outcome = None
-            if hit_tp:
-                outcome = 'win'
-            elif hit_sl:
-                outcome = 'loss'
-            elif age_hours >= NEAR_MISS_MAX_AGE_HOURS:
+            exit_price = None
+            for bar in _ohlcv_bars(data):
+                bar_close_time = bar['timestamp'] + timedelta(minutes=15)
+                if bar['timestamp'] < created_at or bar_close_time > now:
+                    continue
+                if direction == 'LONG':
+                    hit_sl = bar['low'] <= stop_loss
+                    hit_tp = bar['high'] >= take_profit
+                else:
+                    hit_sl = bar['high'] >= stop_loss
+                    hit_tp = bar['low'] <= take_profit
+                if hit_sl or hit_tp:
+                    outcome = 'loss' if hit_sl else 'win'
+                    exit_price = stop_loss if hit_sl else take_profit
+                    break
+
+            if outcome is None and age_hours >= NEAR_MISS_MAX_AGE_HOURS:
                 outcome = 'timeout'
+                exit_price = data['prices'][-1]
 
             if outcome in ('win', 'loss'):
                 went_up = (direction == 'LONG' and outcome == 'win') or \
                           (direction == 'SHORT' and outcome == 'loss')
-                feature_weights.update(item['features'], went_up, weight=NEAR_MISS_SAMPLE_WEIGHT)
+                near_miss_id = item.get('signal_id', key)
+                ledger_path = SHADOW_LEARNING_EVENTS_FILE if AGENT_MODE == RunMode.SHADOW else LEARNING_EVENTS_FILE
+                ledger = LearningLedger(ledger_path)
+                ledger.record('outcome_resolved', f'near-miss:{near_miss_id}', {
+                    'signal_id': near_miss_id, 'source': 'near_miss', 'market': item['name'],
+                    'direction': direction, 'outcome': outcome, 'exit_price': exit_price,
+                })
+                updated = feature_weights.update(
+                    item['features'], went_up, weight=NEAR_MISS_SAMPLE_WEIGHT,
+                    update_id=f'near-miss:{near_miss_id}:feature',
+                )
+                if updated:
+                    ledger.record('model_update', f'near-miss:{near_miss_id}:feature', {
+                        'signal_id': near_miss_id, 'model': 'FeatureWeights',
+                        'source': 'near_miss', 'model_samples': feature_weights.n_samples,
+                    })
                 n_evaluated += 1
                 near_miss_log_file, _, _ = _near_miss_files_for_mode()
                 try:
@@ -2851,38 +2875,48 @@ def fetch_yahoo_data(symbol, interval='15m', range_period='5d'):
 
 
 def resample_ohlcv(data, group_size=4):
-    """Agreguje mniejsze świece (np. 60m) w większe (np. 4h), tworząc
-    PRAWDZIWE świece 4h zamiast kopiować dane z '1h' pod inną etykietą."""
-    if not data or len(data['prices']) < group_size:
+    """Aggregate contiguous lower-timeframe candles without crossing market gaps.
+
+    When source timestamps are present, an incomplete group is discarded and a
+    session/data gap starts a fresh group. This avoids synthetic 4h candles that
+    combine the end of one session with the beginning of the next.
+    """
+    if not data or len(data.get('prices', [])) < group_size:
         return None
-    opens, highs, lows, closes, volumes = (
-        data['opens'], data['highs'], data['lows'], data['prices'], data['volumes']
-    )
-    n = len(closes)
-    r_opens, r_highs, r_lows, r_closes, r_volumes = [], [], [], [], []
+    fields = ('opens', 'highs', 'lows', 'prices', 'volumes')
+    count = min(len(data.get(field, [])) for field in fields)
     timestamps = data.get('timestamps', [])
-    r_timestamps = []
-    for i in range(0, n, group_size):
-        c_o = opens[i:i + group_size]
-        c_h = highs[i:i + group_size]
-        c_l = lows[i:i + group_size]
-        c_c = closes[i:i + group_size]
-        c_v = volumes[i:i + group_size]
-        if not c_c:
-            continue
-        r_opens.append(c_o[0])
-        r_highs.append(max(c_h))
-        r_lows.append(min(c_l))
-        r_closes.append(c_c[-1])
-        r_volumes.append(sum(c_v))
-        if timestamps and i + len(c_c) - 1 < len(timestamps):
-            r_timestamps.append(timestamps[i + len(c_c) - 1])
-    if len(r_closes) < 5:
+    groups = []
+    if len(timestamps) >= count:
+        current = []
+        for index in range(count):
+            if current and float(timestamps[index]) - float(timestamps[current[-1]]) > 5400:
+                if len(current) >= group_size:
+                    groups.extend(current[offset:offset + group_size]
+                                  for offset in range(0, len(current) - group_size + 1, group_size))
+                current = []
+            current.append(index)
+        if len(current) >= group_size:
+            groups.extend(current[offset:offset + group_size]
+                          for offset in range(0, len(current) - group_size + 1, group_size))
+    else:
+        groups = [list(range(offset, min(offset + group_size, count)))
+                  for offset in range(0, count, group_size) if len(range(offset, min(offset + group_size, count))) == group_size]
+
+    result = {'opens': [], 'highs': [], 'lows': [], 'prices': [], 'volumes': []}
+    result_timestamps = []
+    for indices in groups:
+        result['opens'].append(data['opens'][indices[0]])
+        result['highs'].append(max(data['highs'][index] for index in indices))
+        result['lows'].append(min(data['lows'][index] for index in indices))
+        result['prices'].append(data['prices'][indices[-1]])
+        result['volumes'].append(sum(data['volumes'][index] for index in indices))
+        if len(timestamps) >= count:
+            result_timestamps.append(timestamps[indices[-1]])
+    if len(result['prices']) < 5:
         return None
-    result = {'prices': r_closes, 'highs': r_highs, 'lows': r_lows,
-              'volumes': r_volumes, 'opens': r_opens}
-    if len(r_timestamps) == len(r_closes):
-        result['timestamps'] = r_timestamps
+    if result_timestamps:
+        result['timestamps'] = result_timestamps
     return result
 
 
