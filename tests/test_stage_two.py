@@ -13,6 +13,36 @@ import config
 
 
 class StageTwoTests(unittest.TestCase):
+    def test_hourly_indicators_include_ema200_and_macd_histogram(self):
+        prices = [100 + index * 0.1 for index in range(250)]
+        data = {
+            'prices': prices,
+            'highs': [price + 0.5 for price in prices],
+            'lows': [price - 0.5 for price in prices],
+            'opens': [price - 0.1 for price in prices],
+            'volumes': [1000] * len(prices),
+        }
+        indicators = agent.calculate_base_indicators(data)
+        self.assertIsNotNone(indicators['ema200'])
+        self.assertGreater(indicators['ema20'], indicators['ema50'])
+        self.assertGreater(indicators['ema50'], indicators['ema200'])
+        self.assertIsNotNone(indicators['macd_histogram'])
+
+    def test_forex_refresh_is_hourly_during_the_new_york_session(self):
+        ny = pytz.timezone('America/New_York')
+        self.assertEqual(
+            agent.forex_intervals_for_now(ny.localize(datetime(2026, 12, 3, 10, 5))),
+            ['60m', '15m'],
+        )
+        self.assertEqual(
+            agent.forex_intervals_for_now(ny.localize(datetime(2026, 12, 3, 10, 20))),
+            [],
+        )
+        self.assertEqual(
+            agent.forex_intervals_for_now(ny.localize(datetime(2026, 12, 6, 16, 0))),
+            [],
+        )
+
     def test_shadow_mode_learns_with_separate_feature_flags(self):
         shadow = config.FEATURES[config.RunMode.SHADOW]
         self.assertTrue(shadow['update_learned_weights'])
@@ -137,7 +167,7 @@ class StageTwoTests(unittest.TestCase):
                     patch.object(agent, 'rotate_jsonl_log', return_value=True) as rotate:
                 agent.maintain_runtime_logs()
                 agent.maintain_runtime_logs()
-            self.assertEqual(rotate.call_count, 4)
+            self.assertEqual(rotate.call_count, 6)
             self.assertIn('last_maintenance_date', json.loads(state_path.read_text()))
 
     def test_near_miss_evaluation_fetches_once_per_market(self):
