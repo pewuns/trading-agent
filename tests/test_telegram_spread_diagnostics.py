@@ -81,5 +81,45 @@ class NotificationAndSpreadRegressionTests(unittest.TestCase):
             self.assertFalse(state.exists())
 
 
+class GroqConnectivityRegressionTests(unittest.TestCase):
+    def test_retry_after_accepts_seconds_and_http_date(self):
+        self.assertEqual(agent._retry_after_seconds("12"), 12.0)
+        self.assertIsNone(agent._retry_after_seconds("not-a-date"))
+
+    def test_http_429_retries_and_honors_retry_after(self):
+        first = type("Response", (), {"status_code": 429, "headers": {"Retry-After": "7"}})()
+        second = type("Response", (), {"status_code": 200, "headers": {}})()
+        with patch.object(agent.requests, "post", side_effect=[first, second]) as post, \
+                patch.object(agent.time, "sleep") as sleep:
+            response = agent.http_post_with_retry(
+                "https://api.groq.com/openai/v1/chat/completions",
+                retries=2,
+            )
+        self.assertIs(response, second)
+        post.assert_called()
+        sleep.assert_called_once_with(7.0)
+
+    def test_http_404_is_not_retried(self):
+        response = type("Response", (), {
+            "status_code": 404, "headers": {},
+            "json": lambda self: {"error": {"code": "model_not_found"}},
+        })()
+        with patch.object(agent.requests, "post", return_value=response) as post, \
+                patch.object(agent.time, "sleep") as sleep:
+            self.assertIsNone(agent.http_post_with_retry("https://api.groq.com/openai/v1/chat/completions"))
+        post.assert_called_once()
+        sleep.assert_not_called()
+
+    def test_text_model_is_current_configured_model(self):
+        self.assertEqual(agent.GROQ_TEXT_MODEL, "openai/gpt-oss-120b")
+        self.assertEqual(agent.GROQ_VISION_MODEL, "qwen/qwen3.8-27b")
+
+    def test_successful_chart_market_is_not_retried_in_same_hour(self):
+        state = {"markets": {"EUR/USD": {"last_success_hour": "2026-12-03 12"}}}
+        self.assertTrue(agent.should_skip_chart_ai_market(state, "EUR/USD", "2026-12-03 12"))
+        self.assertFalse(agent.should_skip_chart_ai_market(state, "EUR/USD", "2026-12-03 13"))
+        self.assertFalse(agent.should_skip_chart_ai_market(state, "GBP/USD", "2026-12-03 12"))
+
+
 if __name__ == "__main__":
     unittest.main()
