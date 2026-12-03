@@ -27,6 +27,7 @@ from config import (
     TRADING_WINDOW_START, TRADING_WINDOW_END, CYCLE_MINUTES,
     FOREX_1H_EVERY_N_CYCLES, FOREX_15M_EVERY_N_CYCLES,
     CHART_AI_CACHE_MAX_AGE_HOURS, CHART_AI_MIN_SCORING_CONFIDENCE, CHART_AI_ALERT_MIN_CONFIDENCE,
+    CHART_AI_CANDIDATE_SCORE_THRESHOLD,
 )
 from modes import (
     log_signal_per_mode, log_trade_outcome, get_notification_message,
@@ -128,6 +129,7 @@ CHART_AI_STATE_FILE = 'chart_ai_state.json'              # cache analiz wykresó
 MARKET_ANALYSIS_HISTORY_FILE = 'market_analysis_history.jsonl'
 VISION_FORECASTS_FILE = 'vision_forecasts.jsonl'
 MORNING_REPORT_STATE_FILE = 'morning_report_state.json'
+MARKET_SCHEDULE_STATE_FILE = 'market_schedule_state.json'
 MAX_VISION_MARKETS_PER_CYCLE = 8
 VISION_ALERT_COOLDOWN_HOURS = 4
 
@@ -494,8 +496,8 @@ MARKETS = {
     'USD/CHF': {'symbol': 'USDCHF=X', 'type': 'forex', 'session': 'EU_US'},
     'AUD/USD': {'symbol': 'AUDUSD=X', 'type': 'forex', 'session': 'EU_US'},
     'USD/CAD': {'symbol': 'USDCAD=X', 'type': 'forex', 'session': 'EU_US'},
-    'GOLD': {'symbol': 'GC=F', 'type': 'commodity', 'session': '24_7'},
-    'OIL WTI': {'symbol': 'CL=F', 'type': 'commodity', 'session': '24_7'},
+    'GOLD': {'symbol': 'GC=F', 'type': 'commodity', 'session': 'FUTURES'},
+    'OIL WTI': {'symbol': 'CL=F', 'type': 'commodity', 'session': 'FUTURES'},
     'BITCOIN': {'symbol': 'BTC-USD', 'type': 'crypto', 'session': '24_7'},
     'ETHEREUM': {'symbol': 'ETH-USD', 'type': 'crypto', 'session': '24_7'},
     'SOLANA': {'symbol': 'SOL-USD', 'type': 'crypto', 'session': '24_7'},
@@ -2205,6 +2207,8 @@ def maintain_runtime_logs():
         SHADOW_NEAR_MISS_LOG_FILE,
         DATA_FETCH_ERRORS_FILE,
         SHADOW_LOG_FILE,
+        MARKET_ANALYSIS_HISTORY_FILE,
+        VISION_FORECASTS_FILE,
     )
     if not all(rotate_jsonl_log(path, days_to_keep=30, max_summary_days=365)
                for path in log_files):
@@ -2568,26 +2572,21 @@ def _cycle_index_for_now(now=None):
 
 
 def forex_intervals_for_now(now=None):
-    """Zwraca listę interwałów ('5m'/'15m'/'60m'/'1d'), które NALEŻY pobrać
-    z Twelve Data w tym cyklu, zgodnie z ustalonym harmonogramem (opcja B):
-    - cykl 0 (6:00): tylko 1d
-    - cykl 1 (6:15): tylko 1h (60m)
-    - cykl >=2: zawsze 5m; +60m co FOREX_1H_EVERY_N_CYCLES cykli (godzinowo,
-      wyrównane do cyklu 1); +15m co FOREX_15M_EVERY_N_CYCLES cykli (co 30 min).
-    Poza oknem 6-22 zwraca [] - forex wtedy nie jest odświeżany wcale
-    (poza sesją EU_US i tak nikt by tego nie użył do sygnału)."""
-    idx = _cycle_index_for_now(now)
-    if idx is None:
+    """Odświeżaj dane forex w pierwszych 15 minutach każdej godziny sesji FX.
+
+    Harmonogram jest oparty o czas Nowego Jorku (DST obsługuje pytz), a nie
+    sztywne okno 06:00-22:00 w Warszawie. To pozwala analizować forex przez
+    całą rzeczywistą sesję od niedzielnego otwarcia do piątkowego zamknięcia.
+    """
+    now = now or datetime.now(TIMEZONE)
+    ny_now = now.astimezone(pytz.timezone('America/New_York'))
+    if not is_market_open({'type': 'forex', 'session': 'EU_US'}, ny_now):
         return []
-    if idx == 0:
-        return ['1d']
-    if idx == 1:
-        return ['60m']
-    intervals = ['5m']
-    if idx % FOREX_1H_EVERY_N_CYCLES == 1:
-        intervals.append('60m')
-    if idx % FOREX_15M_EVERY_N_CYCLES == 0:
-        intervals.append('15m')
+    if ny_now.minute >= 15:
+        return []
+    intervals = ['60m', '15m']
+    if ny_now.hour == 0:
+        intervals.append('1d')
     return intervals
 
 
@@ -3201,7 +3200,8 @@ def analyze_charts_with_ai(name, data_15m, data_1h, data_1d):
 Szukaj:
 1. Zmiany kierunku trendu (odwrócenia) - czy obecny trend wygląda na wyczerpany/odwracający się?
 2. Rozpoznawalnych formacji świecowych (np. młot, spadająca gwiazda, objęcie bessy/hossy, doji) - głównie na wykresie 15-minutowym.
-3. Przewidywanego kierunku ceny w najbliższe 30 minut.
+3. Kontynuacji obecnego trendu i przewidywanego kierunku ceny w najbliższe 30 minut.
+4. Oceń niezależnie score odwrócenia i kontynuacji trendu (0-100, nie są to skalibrowane prawdopodobieństwa).
 
 Odpowiedz WYŁĄCZNIE w JSON, bez żadnego dodatkowego tekstu:
 {{
@@ -3210,6 +3210,7 @@ Odpowiedz WYŁĄCZNIE w JSON, bez żadnego dodatkowego tekstu:
   "trend_1d": "up"/"down"/"neutral",
   "patterns_detected": [<lista nazw formacji po polsku, pusta lista jeśli brak>],
   "reversal_expected": <true/false>,
+  "continuation_expected": <true/false>,
   "prediction_30min": "up"/"down"/"neutral",
   "reversal_score": <liczba 0-100>,
   "continuation_score": <liczba 0-100>,
@@ -3219,7 +3220,7 @@ Odpowiedz WYŁĄCZNIE w JSON, bez żadnego dodatkowego tekstu:
     result = call_groq_vision(
         "Jesteś analitykiem technicznym rynków finansowych. Analizujesz wyłącznie to, co widać na "
         "załączonych wykresach świecowych. Odpowiadaj tylko w formacie JSON.",
-        prompt, images, max_tokens=500,
+        prompt, images, max_tokens=1000,
     )
     if not result:
         return None
@@ -3294,7 +3295,7 @@ def _append_jsonl(path, record):
 
 
 def _evaluate_vision_forecasts(current_prices, now=None):
-    """Rozlicza prognozy po co najmniej godzinie; nie miesza ich z wynikami transakcji."""
+    """Rozlicza prognozy po co najmniej 30 minutach; nie miesza ich z wynikami transakcji."""
     now = now or datetime.now(pytz.utc)
     if not os.path.exists(VISION_FORECASTS_FILE):
         return
@@ -3310,7 +3311,7 @@ def _evaluate_vision_forecasts(current_prices, now=None):
                 created = datetime.fromisoformat(item['created_at'])
                 if created.tzinfo is None:
                     created = created.replace(tzinfo=pytz.utc)
-                if (now - created).total_seconds() < 3600 or item['market'] not in current_prices:
+                if (now - created).total_seconds() < 1800 or item['market'] not in current_prices:
                     pending.append(item)
                     continue
                 delta = current_prices[item['market']] - float(item['entry_price'])
@@ -3340,6 +3341,7 @@ def run_chart_ai_analysis_cycle():
     logger.info("Godzinowa analiza rynków: selekcja liczbowa, następnie Groq Vision dla kandydatów >=40/100.")
     state = load_chart_ai_state()
     alerts = []
+    pending_alert_keys = []
     hour_key = datetime.now(TIMEZONE).strftime('%Y-%m-%d %H')
     failed_markets = []
     vision_count = 0
@@ -3351,7 +3353,8 @@ def run_chart_ai_analysis_cycle():
         if not is_session_active(info.get('session', '24_7'), info):
             continue
         previous = state.get('candidate_scores', {}).get(name, {})
-        if previous.get('scored_hour') == hour_key:
+        new_score = previous.get('scored_hour') != hour_key
+        if not new_score:
             scores = {'reversal_score': previous.get('reversal_score', 0),
                       'continuation_score': previous.get('continuation_score', 0)}
             current_prices[name] = previous.get('price')
@@ -3361,24 +3364,26 @@ def run_chart_ai_analysis_cycle():
             data_1h, _ = get_price_data(name, info['symbol'], '60m', '1mo')
             indicators = calculate_base_indicators(data_1h) if data_1h else None
             if not indicators:
+                failed_markets.append(name)
                 continue
             current_prices[name] = indicators['price']
             scores = score_trend_candidates(indicators)
         reversal_delta = scores['reversal_score'] - previous.get('reversal_score', scores['reversal_score'])
         continuation_delta = scores['continuation_score'] - previous.get('continuation_score', scores['continuation_score'])
-        _append_jsonl(MARKET_ANALYSIS_HISTORY_FILE, {
-            'timestamp': history_at, 'market': name, 'price': indicators['price'],
-            'rsi': indicators.get('rsi'), 'sma20': indicators.get('sma20'), 'sma50': indicators.get('sma50'),
-            **scores, 'reversal_score_delta': reversal_delta,
-            'continuation_score_delta': continuation_delta,
-        })
+        if new_score:
+            _append_jsonl(MARKET_ANALYSIS_HISTORY_FILE, {
+                'timestamp': history_at, 'market': name, 'price': indicators['price'],
+                'rsi': indicators.get('rsi'), 'sma20': indicators.get('sma20'), 'sma50': indicators.get('sma50'),
+                **scores, 'reversal_score_delta': reversal_delta,
+                'continuation_score_delta': continuation_delta,
+            })
         state.setdefault('candidate_scores', {})[name] = {
             **scores, 'updated_at': history_at, 'scored_hour': hour_key, 'price': indicators['price'],
         }
         if should_skip_chart_ai_market(state, name, hour_key):
             continue
-        reversal_candidate = scores['reversal_score'] >= 40 or reversal_delta >= 15 and scores['reversal_score'] >= 30
-        continuation_candidate = scores['continuation_score'] >= 40 or continuation_delta >= 15 and scores['continuation_score'] >= 30
+        reversal_candidate = scores['reversal_score'] >= CHART_AI_CANDIDATE_SCORE_THRESHOLD or reversal_delta >= 15 and scores['reversal_score'] >= CHART_AI_CANDIDATE_SCORE_THRESHOLD - 10
+        continuation_candidate = scores['continuation_score'] >= CHART_AI_CANDIDATE_SCORE_THRESHOLD or continuation_delta >= 15 and scores['continuation_score'] >= CHART_AI_CANDIDATE_SCORE_THRESHOLD - 10
         if not (reversal_candidate or continuation_candidate):
             logger.info(f"{name}: pomijam Vision (reversal={scores['reversal_score']:.0f}, continuation={scores['continuation_score']:.0f}).")
             continue
@@ -3418,7 +3423,7 @@ def run_chart_ai_analysis_cycle():
                 alert_state = state.setdefault('alert_sent_at', {})
                 if should_send_alert(alert_state, name, alert_type, datetime.now(pytz.utc), VISION_ALERT_COOLDOWN_HOURS):
                     alerts.append((name, result, alert_type))
-                    alert_state[f'{name}:{alert_type}'] = datetime.now(pytz.utc).isoformat()
+                    pending_alert_keys.append(f'{name}:{alert_type}')
 
     _evaluate_vision_forecasts(current_prices)
     if failed_markets or deferred_markets:
@@ -3439,7 +3444,11 @@ def run_chart_ai_analysis_cycle():
                 msg += f"   Formacje: {', '.join(patterns[:3])}\n"
             msg += f"   {result.get('reasoning', '')}\n\n"
         msg += "_Score jest heurystycznym priorytetem analizy, nie prawdopodobieństwem ani samodzielnym sygnałem transakcyjnym._"
-        send_telegram(get_notification_message(msg), add_disclaimer=False)
+        if send_telegram(get_notification_message(msg), add_disclaimer=False):
+            sent_at = datetime.now(pytz.utc).isoformat()
+            for key in pending_alert_keys:
+                state.setdefault('alert_sent_at', {})[key] = sent_at
+            save_chart_ai_state(state)
 
 
 def analyze_news_with_ai(articles, market_name, memory_context):
@@ -4068,7 +4077,7 @@ def analyze_market_sentiment():
         if title:
             facts.append(f"[MAKRO/{item.get('source', 'RSS')}] {title} — {(item.get('description') or '')[:180]}")
     prompt = """Przygotuj po polsku zwięzły poranny brief rynkowy. Oceniaj indeksy USA i Europy, główne waluty, złoto, ropę i krypto tylko w zakresie, w jakim dostarczone nagłówki zawierają informacje. Oddziel sekcję FAKTY (wyłącznie informacje z wejścia) od sekcji INTERPRETACJA (wnioski, z zaznaczeniem niepewności). Wskaż potencjalne wydarzenia ryzyka i co warto obserwować. Nie dopisuj cen, dat, wyników ani wydarzeń, których nie ma w danych. Gdy brak informacji o rynku, napisz to wprost.\n\n""" + "\n".join(facts)
-    result = call_groq("Analityk rynkowy. Nie halucynuj faktów; oddziel dane źródłowe od interpretacji.", prompt, max_tokens=1100)
+    result = call_groq("Analityk rynkowy. Nie halucynuj faktów; oddziel dane źródłowe od interpretacji.", prompt, max_tokens=700)
     if not result:
         logger.warning("Groq nie zwrócił raportu porannego; ponowię próbę w kolejnym cyklu.")
         return
@@ -4262,12 +4271,18 @@ def main():
     if is_chart_ai_fetch_time(chart_ai_state):
         run_chart_ai_analysis_cycle()
 
-    if not should_run_hourly(datetime.now(TIMEZONE)):
-        logger.info("Analiza liczbowa rynku jest uruchamiana raz na godzinę; monitorowanie otwartych pozycji działa w każdym cyklu.")
+    now_local = datetime.now(TIMEZONE)
+    try:
+        with open(MARKET_SCHEDULE_STATE_FILE, 'r', encoding='utf-8') as f:
+            schedule_state = json.load(f)
+    except (OSError, json.JSONDecodeError):
+        schedule_state = {}
+    if not should_run_hourly(now_local, schedule_state.get('last_analysis_hour')):
+        logger.info("Analiza liczbowa rynku została już wykonana w tej godzinie lub okno godzinowe jest zamknięte; monitoring pozycji działa w każdym cyklu.")
         near_miss_tracker.save()
         return
 
-    logger.info(f"Godzinowa analiza rynków (według godzin sesji instrumentów): {datetime.now(TIMEZONE)}")
+    logger.info(f"Godzinowa analiza rynków (według godzin sesji instrumentów): {now_local}")
     ai_memory = AIMemory(SHADOW_AI_MEMORY_FILE if is_shadow else AI_MEMORY_FILE)
 
     # --- Circuit breaker (punkt B): jeśli dzienny/tygodniowy limit strat
@@ -4280,6 +4295,15 @@ def main():
             send_telegram(get_notification_message(f"⛔ *CIRCUIT BREAKER*\n\n{reason}\n\nNowe sygnały wstrzymane do końca okresu."))
         near_miss_tracker.save()
         return
+
+    # Zapisz slot przed analizą, aby opóźnione/ponowione joby GitHub Actions
+    # nie uruchomiły drugiej pełnej analizy w tej samej godzinie.
+    schedule_state['last_analysis_hour'] = now_local.strftime('%Y-%m-%d %H')
+    try:
+        with open(MARKET_SCHEDULE_STATE_FILE, 'w', encoding='utf-8') as f:
+            json.dump(schedule_state, f, separators=(',', ':'))
+    except OSError as exc:
+        logger.error(f"Nie udało się zapisać harmonogramu rynku: {exc}")
 
     # Jedno logowanie do XTB na cały cykl (nie per rynek) - taniej i szybciej.
     # Jeśli XTB_LOGIN/XTB_PASSWORD nie są ustawione albo logowanie się nie

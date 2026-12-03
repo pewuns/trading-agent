@@ -147,3 +147,14 @@ Pliki JSON i JSONL w katalogu głównym przechowują m.in. aktywną historię sy
 ## Licencja
 
 W repozytorium nie ma obecnie pliku licencji. Nie zakładaj, że kod może być używany, rozpowszechniany lub modyfikowany na dowolnych warunkach.
+
+## Harmonogram analizy i selekcja wykresów
+
+- Codziennie o **07:00 czasu Europe/Warsaw** agent zbiera nagłówki newsów i RSS makro, a Groq przygotowuje raport na Telegram. Fakty ze źródeł są oddzielone od interpretacji AI; raport jest oznaczany jako wysłany dopiero po potwierdzeniu Telegram API.
+- Monitoring otwartych sygnałów pozostaje w cyklu GitHub Actions co 15 minut.
+- Nowa analiza liczbowa instrumentów działa **raz na godzinę** i tylko podczas sesji danego rynku: akcje/indeksy USA według czasu Nowego Jorku, Europa według czasu Warszawy, forex od niedzielnego otwarcia do piątkowego zamknięcia w Nowym Jorku, kontrakty na złoto/ropę z przerwą dzienną, a krypto 24/7.
+- Dla każdego otwartego instrumentu zapisywane są `reversal_score` i `continuation_score` (0–100). Są to heurystyczne wyniki priorytetu, nie skalibrowane prawdopodobieństwa.
+- Groq Vision analizuje tylko kandydatów z wynikiem co najmniej 40/100 (lub istotnym wzrostem wyniku), z limitem 8 rynków na cykl. Nieudane i odroczone analizy są ponawiane.
+- Historia ocen trafia do `market_analysis_history.jsonl`, a prognozy Vision do `vision_forecasts.jsonl`; prognozy są rozliczane po co najmniej 30 minutach (przy najbliższym dostępnym cyklu danych). Powiadomienia mają osobny cooldown dla odwrócenia i kontynuacji trendu.
+
+Godziny sesji są regularnymi godzinami giełdowymi, uwzględniają strefy czasowe i weekendy. Nie jest to pełny kalendarz świąt giełdowych; w dni świąteczne agent powinien dodatkowo polegać na dostępności i świeżości danych dostawcy.

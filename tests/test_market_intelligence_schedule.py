@@ -25,13 +25,23 @@ class MarketIntelligenceScheduleTests(unittest.TestCase):
         self.assertFalse(is_market_open({'type': 'forex', 'session': 'EU_US'}, friday_after_close))
         self.assertFalse(is_market_open({'type': 'forex', 'session': 'EU_US'}, sunday_before_open))
 
+    def test_gold_and_oil_futures_have_daily_break_and_weekend_close(self):
+        ny = pytz.timezone('America/New_York')
+        self.assertFalse(is_market_open({'type': 'commodity', 'session': 'FUTURES'}, ny.localize(datetime(2026, 12, 3, 17, 30))))
+        self.assertTrue(is_market_open({'type': 'commodity', 'session': 'FUTURES'}, ny.localize(datetime(2026, 12, 3, 18, 30))))
+        self.assertFalse(is_market_open({'type': 'commodity', 'session': 'FUTURES'}, ny.localize(datetime(2026, 12, 5, 12, 0))))
+
     def test_hourly_analysis_runs_once_in_first_quarter_hour(self):
         self.assertTrue(should_run_hourly(datetime(2026, 12, 3, 12, 7, tzinfo=pytz.UTC)))
-        self.assertFalse(should_run_hourly(datetime(2026, 12, 3, 12, 22, tzinfo=pytz.UTC)))
+        self.assertTrue(should_run_hourly(datetime(2026, 12, 3, 12, 22, tzinfo=pytz.UTC)))
+        self.assertFalse(should_run_hourly(datetime(2026, 12, 3, 12, 22, tzinfo=pytz.UTC), '2026-12-03 13'))
+        self.assertFalse(should_run_hourly(datetime(2026, 12, 3, 12, 31, tzinfo=pytz.UTC)))
 
     def test_morning_report_window_is_around_seven_warsaw(self):
         local = pytz.timezone('Europe/Warsaw').localize(datetime(2026, 12, 3, 7, 8))
         self.assertTrue(should_run_morning_report(local))
+        self.assertTrue(should_run_morning_report(local.replace(minute=25)))
+        self.assertFalse(should_run_morning_report(local.replace(minute=31)))
         self.assertFalse(should_run_morning_report(local.replace(hour=8)))
 
     def test_reversal_and_continuation_scores_are_independent_and_gated_at_40(self):
