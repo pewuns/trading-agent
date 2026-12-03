@@ -54,6 +54,14 @@ class NotificationAndSpreadRegressionTests(unittest.TestCase):
             self.assertFalse(agent.send_telegram("test", add_disclaimer=False))
             post.assert_not_called()
 
+    def test_xtb_empty_login_response_is_reported_as_no_response(self):
+        client = agent.XTBClient("demo-user", "demo-password")
+        with patch.object(client, "connect"), patch.object(client, "_send"), \
+                patch.object(client, "_receive", return_value=None), \
+                self.assertLogs("trading_bot", level="ERROR") as captured:
+            self.assertFalse(client.login_session())
+        self.assertIn("serwer nie zwrócił odpowiedzi", " ".join(captured.output))
+
     def test_daily_heartbeat_is_sent_only_once_after_success(self):
         with tempfile.TemporaryDirectory() as directory:
             state = Path(directory) / "heartbeat.json"

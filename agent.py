@@ -633,11 +633,12 @@ def http_post_with_retry(url, json_payload=None, headers=None, timeout=25, retri
             logger.warning(f"HTTP {resp.status_code} dla {safe_url} (próba {attempt + 1}/{retries})")
         except requests.RequestException as e:
             last_exc = e
-            logger.warning(f"Błąd sieci dla {safe_url}: {type(e).__name__}: {e} (próba {attempt + 1}/{retries})")
+            detail = str(e).replace(url, safe_url)
+            logger.warning(f"Błąd sieci dla {safe_url}: {type(e).__name__}: {detail} (próba {attempt + 1}/{retries})")
         if attempt + 1 < retries:
             time.sleep(backoff ** attempt)
     if last_exc:
-        logger.error(f"Nie udało się wysłać do {safe_url} po {retries} próbach: {type(last_exc).__name__}: {last_exc}")
+        logger.error(f"Nie udało się wysłać do {safe_url} po {retries} próbach: {type(last_exc).__name__}: {str(last_exc).replace(url, safe_url)}")
     return None
 
 
