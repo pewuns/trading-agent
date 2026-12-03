@@ -216,7 +216,11 @@ class SignalLifecycleTests(unittest.TestCase):
                 patch.object(agent, 'initialize_shadow_learning_state'), \
                 patch.object(agent, 'maintain_runtime_logs'), \
                 patch.object(agent, 'evaluate_near_misses'), \
-                patch.object(agent, 'is_weekend', return_value=True):
+                patch.object(agent, 'is_weekend', return_value=True), \
+                patch.object(agent, 'is_chart_ai_fetch_time', return_value=False), \
+                patch.object(agent, 'is_macro_fetch_time', return_value=False), \
+                patch.object(agent, 'should_run_hourly', return_value=False):
+            breaker_cls.return_value.is_tripped.return_value = (False, None)
             manager_cls.return_value.signals = {'open': {'status': 'open'}}
             near_miss_cls.return_value.dirty = False
             agent.main()
