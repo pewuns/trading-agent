@@ -98,6 +98,7 @@ SHADOW_AI_MEMORY_FILE = 'shadow_ai_memory.json'
 SHADOW_FEATURE_STORE_FILE = 'shadow_feature_store.jsonl'
 SHADOW_LOG_FILE = 'shadow_scoring_log.jsonl'
 LOG_MAINTENANCE_STATE_FILE = 'log_maintenance_state.json'
+HEARTBEAT_STATE_FILE = 'telegram_heartbeat_state.json'
 
 
 def _near_miss_files_for_mode():
@@ -289,8 +290,16 @@ class XTBClient:
                 "arguments": {"userId": self.login, "password": self.password}
             })
             resp = self._receive()
-            if not resp or not resp.get('status'):
-                logger.error(f"Logowanie do XTB nie powiodło się: {resp}")
+            if resp is None:
+                logger.error("Logowanie do XTB nie powiodło się: serwer nie zwrócił odpowiedzi.")
+                return False
+            if not resp.get('status'):
+                error_code = resp.get('errorCode', 'brak kodu')
+                error_message = resp.get('errorDescr') or resp.get('message') or 'brak opisu'
+                logger.error(
+                    "Logowanie do XTB odrzucone przez serwer "
+                    f"(kod: {error_code}; opis: {error_message})."
+                )
                 return False
             return True
         except (socket.error, ssl.SSLError, json.JSONDecodeError, OSError) as e:
@@ -451,16 +460,21 @@ def fetch_xtb_spreads():
 
 
 def check_spread_real_or_proxy(market_type, xtb_spread_info, fallback_proxy):
-    """Preferuje realny spread z XTB (bid/ask). Jeśli niedostępny (brak
-    danych logowania, błąd połączenia, brak symbolu), spada na proxy
-    zmienności i JAWNIE to zwraca jako źródło - żeby w sygnale było widać,
-    czy to jest prawdziwy spread czy przybliżenie."""
+    """Sprawdza wyłącznie rzeczywisty spread bid/ask.
+
+    High-low/close jest proxy zmienności świecy, a nie kosztem bid/ask.
+    Nie porównujemy go z limitami spreadu. Przy braku danych XTB przepuszczamy
+    ten etap, zachowując proxy osobno do ostrożnego filtra kosztu SL/TP oraz
+    istniejący filtr ekstremalnego ATR.
+    """
     if xtb_spread_info and xtb_spread_info.get('spread_percent') is not None:
         sp = xtb_spread_info['spread_percent']
+        if not isinstance(sp, (int, float)) or sp < 0:
+            logger.warning("XTB zwrócił nieprawidłowy spread; stosuję proxy zmienności.")
+            return True, 'volatility_proxy', fallback_proxy
         ok = sp <= MAX_REAL_SPREAD_PERCENT.get(market_type, 0.002)
         return ok, 'xtb_real', sp
-    ok = check_spread_proxy(market_type, fallback_proxy)
-    return ok, 'proxy_zmiennosci', fallback_proxy
+    return True, 'volatility_proxy', fallback_proxy
 
 # Rynki
 MARKETS = {
@@ -610,18 +624,20 @@ def http_get_with_retry(url, params=None, headers=None, timeout=10, retries=3, b
 
 def http_post_with_retry(url, json_payload=None, headers=None, timeout=25, retries=2, backoff=1.5):
     last_exc = None
+    safe_url = re.sub(r'(https://api\\.telegram\\.org/bot)[^/]+', r'\\1[REDACTED]', url)
     for attempt in range(retries):
         try:
             resp = requests.post(url, json=json_payload, headers=headers, timeout=timeout)
             if resp.status_code == 200:
                 return resp
-            logger.warning(f"HTTP {resp.status_code} dla {url} (próba {attempt + 1}/{retries})")
+            logger.warning(f"HTTP {resp.status_code} dla {safe_url} (próba {attempt + 1}/{retries})")
         except requests.RequestException as e:
             last_exc = e
-            logger.warning(f"Błąd sieci dla {url}: {e} (próba {attempt + 1}/{retries})")
-        time.sleep(backoff ** attempt)
+            logger.warning(f"Błąd sieci dla {safe_url}: {type(e).__name__}: {e} (próba {attempt + 1}/{retries})")
+        if attempt + 1 < retries:
+            time.sleep(backoff ** attempt)
     if last_exc:
-        logger.error(f"Nie udało się wysłać do {url} po {retries} próbach: {last_exc}")
+        logger.error(f"Nie udało się wysłać do {safe_url} po {retries} próbach: {type(last_exc).__name__}: {last_exc}")
     return None
 
 
@@ -2274,16 +2290,76 @@ def is_session_active(session):
 
 
 def send_telegram(message, add_disclaimer=True):
+    if not TELEGRAM_TOKEN or not TELEGRAM_CHAT_ID:
+        logger.error("Telegram: brak TELEGRAM_TOKEN lub TELEGRAM_CHAT_ID; wiadomość nie została wysłana.")
+        return False
     if add_disclaimer:
         message = message + DISCLAIMER
     try:
         url = f"https://api.telegram.org/bot{TELEGRAM_TOKEN}/sendMessage"
         payload = {'chat_id': TELEGRAM_CHAT_ID, 'text': message, 'parse_mode': 'Markdown'}
         resp = http_post_with_retry(url, json_payload=payload, timeout=10, retries=3)
-        return resp is not None
+        if resp is None:
+            logger.error("Telegram: brak poprawnej odpowiedzi HTTP.")
+            return False
+        try:
+            result = resp.json()
+        except (ValueError, requests.RequestException) as e:
+            logger.error(f"Telegram: nie można odczytać JSON ({type(e).__name__}).")
+            return False
+        if not isinstance(result, dict) or result.get('ok') is not True:
+            description = result.get('description', 'brak opisu') if isinstance(result, dict) else 'nieprawidłowa odpowiedź API'
+            logger.error(f"Telegram API odrzuciło wiadomość: {description}")
+            return False
+        logger.info("Telegram: wiadomość została zaakceptowana przez API.")
+        return True
     except Exception as e:
-        logger.error(f"Błąd Telegram: {e}")
+        logger.error(f"Błąd Telegram: {type(e).__name__}: {e}")
         return False
+
+
+def send_daily_heartbeat(state_file=None, now=None):
+    """Wysyła maksymalnie jedno potwierdzenie działania dziennie (Europe/Warsaw).
+
+    Datę zapisujemy dopiero po potwierdzeniu Telegram API, dzięki czemu błąd
+    wysyłki nie blokuje kolejnej próby w następnym cyklu.
+    """
+    state_file = state_file or HEARTBEAT_STATE_FILE
+    now = now or datetime.now(TIMEZONE)
+    if now.tzinfo is None:
+        now = TIMEZONE.localize(now)
+    local_now = now.astimezone(TIMEZONE)
+    today = local_now.date().isoformat()
+    try:
+        with open(state_file, 'r', encoding='utf-8') as f:
+            state = json.load(f)
+        if state.get('sent_date') == today:
+            return False
+    except FileNotFoundError:
+        pass
+    except (OSError, ValueError, AttributeError) as e:
+        logger.warning(f"Nie można odczytać stanu heartbeat ({type(e).__name__}); ponawiam wysyłkę.")
+
+    xtb_status = 'skonfigurowane' if XTB_LOGIN and XTB_PASSWORD else 'brak konfiguracji (proxy zmienności)'
+    message = (
+        "💓 *Trading Agent — heartbeat*\\n\\n"
+        f"Status: aktywny\\nTryb: {AGENT_MODE.value}\\n"
+        f"Instrumenty skonfigurowane: {len(MARKETS)}\\n"
+        f"XTB: {xtb_status}\\n"
+        f"Czas: {local_now.strftime('%Y-%m-%d %H:%M %Z')}"
+    )
+    if not should_send_notifications() or not send_telegram(get_notification_message(message), add_disclaimer=False):
+        logger.warning("Heartbeat nie został potwierdzony przez Telegram; kolejna próba nastąpi w następnym cyklu.")
+        return False
+    try:
+        temp_file = state_file + '.tmp'
+        with open(temp_file, 'w', encoding='utf-8') as f:
+            json.dump({'sent_date': today}, f)
+        os.replace(temp_file, state_file)
+    except OSError as e:
+        logger.error(f"Nie udało się zapisać stanu heartbeat: {e}")
+        return False
+    return True
 
 
 # ============================================
@@ -3937,6 +4013,8 @@ def main():
         f"{' (uczenie na odizolowanych danych shadow)' if is_shadow else ''}"
     )
     maintain_runtime_logs()
+    if should_send_notifications():
+        send_daily_heartbeat()
     if is_shadow:
         initialize_shadow_learning_state()
     near_miss_tracker = NearMissTracker()
@@ -4063,7 +4141,7 @@ def main():
             if s['model_used']:
                 msg += f"   ℹ️ Uwzględniono nauczony model cech\n"
             msg += f"   Wejście: {s['entry']:.4f} | SL: {s['stop_loss']:.4f} | TP: {s['take_profit']:.4f}\n"
-            spread_label = "spread XTB (realny)" if s['spread_source'] == 'xtb_real' else "proxy zmienności (przybliżenie)"
+            spread_label = "spread XTB (realny)" if s['spread_source'] == 'xtb_real' else "proxy zmienności (nie jest spreadem)"
             msg += f"   Spread: {s['spread_value']*100:.3f}% [{spread_label}]\n"
             msg += f"   Pozycja: {s['position_size']:.4f} jedn. (ryzyko ~{s['risk_amount']:.2f}, metoda: {s['sizing_method']})\n"
             msg += f"   RSI: {s['rsi']:.1f}\n"
