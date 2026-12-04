@@ -3082,10 +3082,15 @@ def calculate_base_indicators(data):
     }
 
 
+def closed_hourly_ohlcv(data, decision_at=None):
+    """Return only fully closed 60-minute bars for hourly intelligence and charts."""
+    decision_at = decision_at or datetime.now(pytz.utc)
+    return filter_closed_ohlcv(data, 60 * 60, decision_at)
+
+
 def calculate_closed_hourly_indicators(data, decision_at=None):
     """Calculate hourly intelligence only from fully closed 60-minute bars."""
-    decision_at = decision_at or datetime.now(pytz.utc)
-    closed = filter_closed_ohlcv(data, 60 * 60, decision_at)
+    closed = closed_hourly_ohlcv(data, decision_at)
     return calculate_base_indicators(closed) if closed else None
 
 
@@ -3632,7 +3637,8 @@ def run_chart_ai_analysis_cycle():
             indicators = {'price': previous.get('price')}
         else:
             data_1h, _ = get_price_data(name, info['symbol'], '60m', '3mo')
-            indicators = calculate_closed_hourly_indicators(data_1h, decision_at)
+            data_1h = closed_hourly_ohlcv(data_1h, decision_at)
+            indicators = calculate_base_indicators(data_1h) if data_1h else None
             if not indicators:
                 failed_markets.append(name)
                 continue
@@ -3665,7 +3671,7 @@ def run_chart_ai_analysis_cycle():
             continue
         if data_1h is None:
             data_1h, _ = get_price_data(name, info['symbol'], '60m', '3mo')
-            data_1h = filter_closed_ohlcv(data_1h, 60 * 60, decision_at) if data_1h else None
+            data_1h = closed_hourly_ohlcv(data_1h, decision_at)
         data_15m, _ = get_price_data(name, info['symbol'], '15m', '1d')
         data_1d, _ = get_price_data(name, info['symbol'], '1d', '3mo')
         data_15m = filter_closed_ohlcv(data_15m, 15 * 60, decision_at) if data_15m else None
