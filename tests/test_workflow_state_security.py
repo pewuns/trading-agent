@@ -17,6 +17,7 @@ class WorkflowStateSecurityTests(unittest.TestCase):
         self.assertIn("set -euo pipefail", workflow)
         self.assertNotIn("openssl dgst -sha256 -mac HMAC", workflow)
         self.assertIn("secrets.STATE_ENCRYPTION_KEY", workflow)
+        self.assertIn("trading-agent-state-v2-", workflow)
 
 
 if __name__ == "__main__":
