@@ -409,3 +409,5 @@ python3 walk_forward_experiment.py --markets 'EUR/USD' 'S&P500' DAX GOLD BITCOIN
 ```
 
 In this hybrid research mode, long trades enter at ASK and exit at BID; short trades enter at BID and exit at ASK. XTB financing and commission are applied separately. **Slippage and currency conversion are excluded**, so reports explicitly mark transaction costs as incomplete. This is a Dukascopy execution-price proxy with XTB financing assumptions, not an XTB historical execution backtest. The raw `/data/dukascopy/` download directory is ignored by Git and should be retained as a local data artifact rather than committed to source control.
+
+Latest 3-year Dukascopy BID/ASK experiment (2024-01-01 to 2026-12-03): see [`walk_forward_reports_dukascopy_20261204/RESULTS.md`](walk_forward_reports_dukascopy_20261204/RESULTS.md), with `summary.csv`, full `summary.json`, and a data-quality manifest. The raw quote CSVs remain local and Git-ignored.
