@@ -20,3 +20,44 @@ venv/
 
 # Downloaded external market-data history (reproducible, not committed).
 /data/dukascopy/
+
+# Mutable trading runtime state: persisted only in an encrypted Actions cache.
+/.runtime-state.enc
+/.runtime-state.tar.gz
+/signals_history.json
+/signal_archive.jsonl
+/ai_memory.json
+/timeframe_weights.json
+/feature_weights.json
+/feature_store.jsonl
+/adaptive_thresholds.json
+/performance_stats.json
+/circuit_breaker_state.json
+/shadow_timeframe_weights.json
+/shadow_feature_weights.json
+/shadow_adaptive_thresholds.json
+/shadow_performance_stats.json
+/shadow_circuit_breaker_state.json
+/shadow_signals_history.json
+/shadow_signal_archive.jsonl
+/shadow_ai_memory.json
+/shadow_feature_store.jsonl
+/shadow_scoring_log.jsonl
+/shadow_scoring_log_summary.jsonl
+/learning_events.jsonl
+/shadow_learning_events.jsonl
+/log_maintenance_state.json
+/telegram_heartbeat_state.json
+/near_miss_pending.json
+/shadow_near_miss_pending.json
+/macro_data_history.jsonl
+/macro_state.json
+/daily_scores_cache.json
+/shadow_daily_scores_cache.json
+/chart_ai_state.json
+/market_analysis_history.jsonl
+/vision_forecasts.jsonl
+/morning_report_state.json
+/market_schedule_state.json
+/cryptocompare_cache.json
+/twelvedata_cache.json
