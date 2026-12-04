@@ -402,6 +402,70 @@ def compare_strategies(bars, *, train_size=1500, validation_size=250, test_size=
     return result
 
 
+
+def _parse_quote_timestamp(value):
+    text_value = str(value).strip()
+    try:
+        numeric = float(text_value)
+        # Epoch milliseconds are 13 digits; seconds are normally 10 digits.
+        return numeric / 1000.0 if abs(numeric) >= 1e11 else numeric
+    except ValueError:
+        pass
+    try:
+        parsed = datetime.fromisoformat(text_value.replace('Z', '+00:00'))
+    except ValueError as exc:
+        raise ValueError(f'Invalid quote timestamp: {value}') from exc
+    if parsed.tzinfo is None:
+        raise ValueError('Quote timestamps must include an explicit timezone (for example Z or +01:00)')
+    return parsed.astimezone(timezone.utc).timestamp()
+
+
+def load_bid_ask_csv(path):
+    """Load timezone-aware bid/ask OHLC CSV and create midpoint OHLC bars.
+
+    Required columns: timestamp, bid_{open,high,low,close},
+    ask_{open,high,low,close}. Volume is optional. No quote side is inferred.
+    """
+    required = {'timestamp'} | {f'{side}_{field}' for side in ('bid', 'ask')
+                                for field in ('open', 'high', 'low', 'close')}
+    result, previous_ts = [], None
+    with Path(path).open('r', newline='', encoding='utf-8-sig') as stream:
+        reader = csv.DictReader(stream)
+        missing = required - set(reader.fieldnames or [])
+        if missing:
+            raise ValueError(f'Bid/ask CSV missing columns: {", ".join(sorted(missing))}')
+        for line_number, row in enumerate(reader, start=2):
+            ts = _parse_quote_timestamp(row['timestamp'])
+            if previous_ts is not None and ts == previous_ts:
+                raise ValueError(f'duplicate quote timestamp at CSV line {line_number}')
+            if previous_ts is not None and ts < previous_ts:
+                raise ValueError(f'Quote timestamps must be strictly increasing (line {line_number})')
+            previous_ts = ts
+            quote = {}
+            for field in ('open', 'high', 'low', 'close'):
+                bid, ask = float(row[f'bid_{field}']), float(row[f'ask_{field}'])
+                if not (math.isfinite(bid) and math.isfinite(ask) and 0 < bid <= ask):
+                    raise ValueError(f'Invalid quote: ask must be >= bid and prices positive (line {line_number}, {field})')
+                quote[f'bid_{field}'], quote[f'ask_{field}'] = bid, ask
+                quote[field] = (bid + ask) / 2.0
+            # OHLC shape checks independently on both quote sides.
+            for side in ('bid', 'ask'):
+                if (quote[f'{side}_high'] < max(quote[f'{side}_open'], quote[f'{side}_close'], quote[f'{side}_low'])
+                    or quote[f'{side}_low'] > min(quote[f'{side}_open'], quote[f'{side}_close'], quote[f'{side}_high'])):
+                    raise ValueError(f'Invalid {side.upper()} OHLC range at CSV line {line_number}')
+            quote['timestamp'] = ts
+            quote['volume'] = float(row.get('volume') or 0.0)
+            if not math.isfinite(quote['volume']) or quote['volume'] < 0:
+                raise ValueError(f'Invalid volume at CSV line {line_number}')
+            result.append(quote)
+    if not result:
+        raise ValueError(f'Bid/ask CSV contains no data rows: {path}')
+    return result
+
+
+def _market_quote_filename(market):
+    return ''.join(char if char.isalnum() else '_' for char in market).strip('_') + '.csv'
+
 def fetch_market_bars(market, interval='60m', period='2y'):
     info = tb.MARKETS.get(market)
     if not info:
@@ -429,13 +493,18 @@ def fetch_market_bars(market, interval='60m', period='2y'):
 def run_universe(markets=DEFAULT_MARKETS, *, interval='60m', period='2y',
                  train_size=1500, validation_size=250, test_size=250,
                  step=1000, lookback=50, horizon=24, cost_bps=4.0,
-                 min_validation_trades=5, output_dir='walk_forward_reports', cost_profiles=None, xtb_cost_profiles=None):
+                 min_validation_trades=5, output_dir='walk_forward_reports', cost_profiles=None, xtb_cost_profiles=None, bid_ask_dir=None, bid_ask_source=None):
     output = Path(output_dir)
     output.mkdir(parents=True, exist_ok=True)
     rows_out = []
     for market in markets:
         try:
-            bars, source = fetch_market_bars(market, interval, period)
+            if bid_ask_dir:
+                quote_path = Path(bid_ask_dir) / _market_quote_filename(market)
+                bars = load_bid_ask_csv(quote_path)
+                source = f'external_bid_ask_proxy:{bid_ask_source or quote_path.name}'
+            else:
+                bars, source = fetch_market_bars(market, interval, period)
             cost_profile = resolve_cost_profile(market, cost_profiles, cost_bps, xtb_cost_profiles)
             if cost_profile.get('broker') == 'XTB':
                 if cost_profile.get('slippage_bps_per_side') is None:
@@ -494,6 +563,8 @@ def main():
     parser.add_argument('--horizon', type=int, default=24)
     parser.add_argument('--cost-bps', type=float, default=4.0, help='fallback round-trip transaction cost in bps')
     parser.add_argument('--cost-profiles', help='Legacy JSON map: market -> flat cost components')
+    parser.add_argument('--bid-ask-dir', help='Directory with one timezone-aware bid/ask OHLC CSV per market (for example EUR_USD.csv)')
+    parser.add_argument('--bid-ask-source', help='Name of the external quote provider; recorded in reports to distinguish proxy quotes from XTB quotes')
     parser.add_argument('--xtb-cost-config', help='XTB cost snapshot JSON; requires historical bid/ask bars and explicit slippage values')
     parser.add_argument('--xtb-slippage-bps-per-side', type=float, help='Explicit slippage assumption for every XTB instrument; never inferred from volatility')
     parser.add_argument('--min-validation-trades', type=int, default=5)
@@ -501,6 +572,8 @@ def main():
     args = parser.parse_args()
     if args.cost_bps < 0:
         parser.error('--cost-bps must be >= 0')
+    if args.bid_ask_source and not args.bid_ask_dir:
+        parser.error('--bid-ask-source requires --bid-ask-dir')
     profiles = json.loads(Path(args.cost_profiles).read_text(encoding='utf-8')) if args.cost_profiles else None
     xtb_profiles = None
     if args.xtb_cost_config:
@@ -512,7 +585,8 @@ def main():
         test_size=args.test_size, step=args.step, lookback=args.lookback,
         horizon=args.horizon, cost_bps=args.cost_bps,
         min_validation_trades=args.min_validation_trades, output_dir=args.output_dir, cost_profiles=profiles,
-        xtb_cost_profiles=xtb_profiles)
+        xtb_cost_profiles=xtb_profiles, bid_ask_dir=args.bid_ask_dir,
+        bid_ask_source=args.bid_ask_source)
     for row in results:
         print(f"{row['market']}: source={row['source']} bars={row['bars']} error={row['error']}")
         if not row['error']:

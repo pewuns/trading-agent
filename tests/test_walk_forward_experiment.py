@@ -158,3 +158,49 @@ class XtbCostModelTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, 'bid/ask'):
             calculate_xtb_trade_cost(profile, [{'timestamp': 1, 'open': 100},
                 {'timestamp': 86401, 'close': 101}], 0, 1, 1.0, 1.0)
+
+class BidAskCsvIngestionTests(unittest.TestCase):
+    def test_loads_bid_ask_quotes_as_midpoint_bars_for_features(self):
+        import csv, tempfile
+        from pathlib import Path
+        from walk_forward_experiment import load_bid_ask_csv
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / 'EUR_USD.csv'
+            fields = ['timestamp','bid_open','bid_high','bid_low','bid_close',
+                      'ask_open','ask_high','ask_low','ask_close','volume']
+            with path.open('w', newline='') as stream:
+                writer = csv.DictWriter(stream, fieldnames=fields); writer.writeheader()
+                writer.writerow(dict(timestamp='2026-01-01T10:00:00Z', bid_open=1.1,
+                    bid_high=1.12,bid_low=1.09,bid_close=1.11,ask_open=1.1002,
+                    ask_high=1.1202,ask_low=1.0902,ask_close=1.1102,volume=100))
+            bars = load_bid_ask_csv(path)
+            self.assertEqual(len(bars), 1)
+            self.assertAlmostEqual(bars[0]['open'], 1.1001)
+            self.assertAlmostEqual(bars[0]['close'], 1.1101)
+            self.assertAlmostEqual(bars[0]['bid_open'], 1.1)
+            self.assertAlmostEqual(bars[0]['ask_close'], 1.1102)
+
+    def test_rejects_crossed_quotes_duplicate_timestamps_and_missing_columns(self):
+        import csv, tempfile
+        from pathlib import Path
+        from walk_forward_experiment import load_bid_ask_csv
+        fields = ['timestamp','bid_open','bid_high','bid_low','bid_close',
+                  'ask_open','ask_high','ask_low','ask_close']
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / 'bad.csv'
+            def write(rows, columns=fields):
+                with path.open('w', newline='') as stream:
+                    writer = csv.DictWriter(stream, fieldnames=columns, extrasaction='ignore'); writer.writeheader(); writer.writerows(rows)
+            crossed = dict(timestamp='2026-01-01T10:00:00Z',bid_open=2,bid_high=2,bid_low=2,bid_close=2,
+                ask_open=1,ask_high=1,ask_low=1,ask_close=1)
+            write([crossed])
+            with self.assertRaisesRegex(ValueError, 'ask.*bid'):
+                load_bid_ask_csv(path)
+            valid = dict(timestamp='2026-01-01T10:00:00Z',bid_open=1,bid_high=1,bid_low=1,bid_close=1,
+                ask_open=1.1,ask_high=1.1,ask_low=1.1,ask_close=1.1)
+            write([valid, valid])
+            with self.assertRaisesRegex(ValueError, 'duplicate'):
+                load_bid_ask_csv(path)
+            write([valid], columns=['timestamp','bid_open'])
+            with self.assertRaisesRegex(ValueError, 'missing columns'):
+                load_bid_ask_csv(path)

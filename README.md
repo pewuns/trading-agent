@@ -352,3 +352,13 @@ doliczana do każdej transakcji.
 Tryb XTB nie zamienia zmiennego spreadu na stałą wartość ani nie utożsamia ATR/zmienności ze spreadem. Wymaga historycznych kwotowań bid/ask (`bid_open`, `ask_open`, `bid_close`, `ask_close`) i jawnego założenia poślizgu przez `--xtb-slippage-bps-per-side`. Ceny wykonania są liczone po ask przy kupnie i bid przy sprzedaży; prowizja Standard CFD jest osobnym składnikiem. Finansowanie jest liczone od nominału, zależnie od strony pozycji i liczby przekroczonych granic dat UTC. To na razie proxy, nie dokładny kalendarz rollover XTB: nie uwzględnia jeszcze strefy czasu serwera brokera ani potrójnych swapów.
 
 Przykład: `python walk_forward_experiment.py --xtb-cost-config xtb_costs.json --xtb-slippage-bps-per-side 0.5`. Wartość 0.5 bps jest wyłącznie przykładowym założeniem użytkownika, nie daną XTB. Aktualny downloader Yahoo dostarcza OHLC bez historycznego bid/ask, więc uruchomienie trybu XTB na tych danych zakończy się czytelnym błędem zamiast podstawić fikcyjny spread. Koszty przewalutowania są celowo pominięte.
+
+### Import historycznych kwotowań BID/ASK do walk-forward
+
+XTB potwierdza, że dostęp do API został wyłączony 14.03.2025; bot nie może więc pobierać historycznych kwotowań bezpośrednio z API XTB. Zamiast nieoficjalnie odtwarzać zamknięte API, eksperyment obsługuje jawny import CSV z zewnętrznego źródła danych.
+
+Dla każdego rynku należy umieścić plik w katalogu pod nazwą wynikającą z symbolu, np. `EUR_USD.csv`, `S_P500.csv`, `DAX.csv`, `GOLD.csv`, `BITCOIN.csv`, `ETHEREUM.csv`. Wymagane kolumny: `timestamp`, `bid_open`, `bid_high`, `bid_low`, `bid_close`, `ask_open`, `ask_high`, `ask_low`, `ask_close`; `volume` jest opcjonalny. Znacznik czasu musi być epoką w sekundach/milisekundach albo datą ISO-8601 z jawną strefą czasu. Rekordy muszą być rosnące, bez duplikatów, a ASK nie może być niższy od BID.
+
+Przykład: `python walk_forward_experiment.py --markets 'EUR/USD' --bid-ask-dir ./market_quotes --bid-ask-source 'NAZWA_DOSTAWCY' --xtb-cost-config xtb_costs.json --xtb-slippage-bps-per-side 0.5`. Świece wskaźnikowe powstają ze środka BID/ASK, natomiast symulacja wykonania korzysta z właściwej strony kwotowania. Nazwa zewnętrznego dostawcy trafia do raportu.
+
+**Istotne:** zewnętrzne BID/ASK nie są historycznymi kwotowaniami XTB. To proxy rynkowe, które może różnić się od spreadu XTB, szczególnie na CFD indeksowych i kryptowalutowych. Wynik należy opisywać jako backtest z zewnętrznym proxy BID/ASK i kosztami finansowania XTB, a nie jako wierną rekonstrukcję wykonania w XTB. Koszty przewalutowania pozostają wyłączone.
