@@ -41,7 +41,9 @@ jobs:
       id: restore-runtime-state
       uses: actions/cache/restore@v4
       with:
-        path: .runtime-state.enc
+        path: |
+          .runtime-state.enc
+          .runtime-state.mac
         key: ${{ runner.os }}-trading-agent-state-${{ github.ref_name }}-${{ github.run_id }}
         restore-keys: |
           ${{ runner.os }}-trading-agent-state-${{ github.ref_name }}-
