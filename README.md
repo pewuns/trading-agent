@@ -362,3 +362,31 @@ Dla każdego rynku należy umieścić plik w katalogu pod nazwą wynikającą z 
 Przykład: `python walk_forward_experiment.py --markets 'EUR/USD' --bid-ask-dir ./market_quotes --bid-ask-source 'NAZWA_DOSTAWCY' --xtb-cost-config xtb_costs.json --xtb-slippage-bps-per-side 0.5`. Świece wskaźnikowe powstają ze środka BID/ASK, natomiast symulacja wykonania korzysta z właściwej strony kwotowania. Nazwa zewnętrznego dostawcy trafia do raportu.
 
 **Istotne:** zewnętrzne BID/ASK nie są historycznymi kwotowaniami XTB. To proxy rynkowe, które może różnić się od spreadu XTB, szczególnie na CFD indeksowych i kryptowalutowych. Wynik należy opisywać jako backtest z zewnętrznym proxy BID/ASK i kosztami finansowania XTB, a nie jako wierną rekonstrukcję wykonania w XTB. Koszty przewalutowania pozostają wyłączone.
+
+## Dukascopy historical BID/ASK data
+
+The optional Dukascopy downloader creates the same timestamped BID/ASK OHLC CSV schema consumed by `walk_forward_experiment.py`. It downloads the hourly BID and ASK candle streams separately and joins them only on identical UTC timestamps; it never infers one side from the other.
+
+Requirements: Python 3.9+ and Node.js 20+. The downloader invokes the pinned `dukascopy-node@1.52.0` CLI through `npx` (no API key required).
+
+Example — one-day smoke download for all six configured markets:
+
+```bash
+python3 scripts/dukascopy_data.py --from 2026-12-01 --to 2026-12-02 --output-dir data/dukascopy
+```
+
+Download a selected subset or a longer period:
+
+```bash
+python3 scripts/dukascopy_data.py --markets 'EUR/USD' GOLD BITCOIN --from 2024-01-01 --to 2025-01-01 --output-dir data/dukascopy
+```
+
+Then use the files in the existing walk-forward experiment:
+
+```bash
+python3 walk_forward_experiment.py --markets 'EUR/USD' 'S&P500' DAX GOLD BITCOIN ETHEREUM --bid-ask-dir data/dukascopy --bid-ask-source dukascopy --output-dir walk_forward_reports_dukascopy
+```
+
+Configured Dukascopy IDs: EUR/USD `eurusd`, S&P500 `usa500idxusd`, DAX `deuidxeur`, GOLD `xauusd`, BITCOIN `btcusd`, ETHEREUM `ethusd`. Instrument IDs and earliest-data dates are listed in the [dukascopy-node instrument catalogue](https://www.dukascopy-node.app/instruments).
+
+**Data provenance limitation:** these are Dukascopy's own hourly CFD/market quote candles, not XTB historical quotes. They are useful as a consistent external BID/ASK proxy, but they must not be represented as XTB execution prices or used to claim exact historical XTB spreads. The downloader does not modify the XTB cost profile, infer XTB slippage, or include FX conversion. Hourly BID/ASK candle highs/lows are independently aggregated per side; they do not prove that the BID and ASK extrema occurred at the same instant.

@@ -1,0 +1,43 @@
+import csv
+import tempfile
+import unittest
+from pathlib import Path
+from unittest.mock import patch
+
+from scripts.dukascopy_data import merge_bid_ask_candles, instrument_for_market
+
+
+class DukascopyDataTests(unittest.TestCase):
+    def test_maps_all_supported_markets_to_documented_dukascopy_ids(self):
+        self.assertEqual(instrument_for_market('EUR/USD'), 'eurusd')
+        self.assertEqual(instrument_for_market('S&P500'), 'usa500idxusd')
+        self.assertEqual(instrument_for_market('DAX'), 'deuidxeur')
+        self.assertEqual(instrument_for_market('GOLD'), 'xauusd')
+        self.assertEqual(instrument_for_market('BITCOIN'), 'btcusd')
+        self.assertEqual(instrument_for_market('ETHEREUM'), 'ethusd')
+
+    def test_merges_bid_and_ask_candles_by_utc_timestamp(self):
+        bid = [dict(timestamp='1760000000000', open='100', high='103', low='99', close='102')]
+        ask = [dict(timestamp='1760000000000', open='100.2', high='103.2', low='99.2', close='102.2')]
+        bars = merge_bid_ask_candles(bid, ask)
+        self.assertEqual(len(bars), 1)
+        self.assertEqual(bars[0]['timestamp'], 1760000000.0)
+        self.assertAlmostEqual(bars[0]['bid_open'], 100.0)
+        self.assertAlmostEqual(bars[0]['bid_low'], 99.0)
+        self.assertAlmostEqual(bars[0]['ask_high'], 103.2)
+
+    def test_rejects_misaligned_bid_ask_candle_timestamps(self):
+        bid = [dict(timestamp='1760000000000', open='100', high='103', low='99', close='102')]
+        ask = [dict(timestamp='1760003600000', open='100.2', high='103.2', low='99.2', close='102.2')]
+        with self.assertRaisesRegex(ValueError, 'matching timestamps'):
+            merge_bid_ask_candles(bid, ask)
+
+    def test_rejects_crossed_candles(self):
+        bid = [dict(timestamp='1760000000000', open='101', high='103', low='99', close='102')]
+        ask = [dict(timestamp='1760000000000', open='100', high='103.2', low='99.2', close='102.2')]
+        with self.assertRaisesRegex(ValueError, 'ask.*bid'):
+            merge_bid_ask_candles(bid, ask)
+
+
+if __name__ == '__main__':
+    unittest.main()
