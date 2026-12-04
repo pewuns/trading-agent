@@ -57,7 +57,13 @@ jobs:
           exit 1
         fi
         if [ -f .runtime-state.enc ]; then
-          openssl enc -d -aes-256-cbc -pbkdf2 -pass env:STATE_ENCRYPTION_KEY \\
+          expected_mac="$(openssl dgst -sha256 -mac HMAC -macopt env:STATE_ENCRYPTION_KEY .runtime-state.enc | awk '{print $NF}')"
+          actual_mac="$(cat .runtime-state.mac)"
+          if [ "$expected_mac" != "$actual_mac" ]; then
+            echo "Encrypted runtime state integrity check failed."
+            exit 1
+          fi
+          openssl enc -d -aes-256-cbc -pbkdf2 -iter 200000 -md sha256 -pass env:STATE_ENCRYPTION_KEY \\
             -in .runtime-state.enc | tar -xz --overwrite
         else
           echo "No encrypted runtime snapshot found; using repository bootstrap state."
@@ -107,15 +113,19 @@ jobs:
           data_fetch_errors.jsonl near_miss_log.jsonl near_miss_log_summary.jsonl \\
           shadow_near_miss_log.jsonl shadow_near_miss_log_summary.jsonl \\
           shadow_scoring_log_summary.jsonl
-        openssl enc -aes-256-cbc -pbkdf2 -salt -pass env:STATE_ENCRYPTION_KEY \\
+        rm -f .runtime-state.enc .runtime-state.mac
+        openssl enc -aes-256-cbc -pbkdf2 -iter 200000 -md sha256 -salt -pass env:STATE_ENCRYPTION_KEY \\
           -in .runtime-state.tar.gz -out .runtime-state.enc
+        openssl dgst -sha256 -mac HMAC -macopt env:STATE_ENCRYPTION_KEY .runtime-state.enc | awk '{print $NF}' > .runtime-state.mac
         rm -f .runtime-state.tar.gz
 
     - name: Save encrypted runtime state
       if: always()
       uses: actions/cache/save@v4
       with:
-        path: .runtime-state.enc
+        path: |
+          .runtime-state.enc
+          .runtime-state.mac
         key: ${{ runner.os }}-trading-agent-state-${{ github.ref_name }}-${{ github.run_id }}
 
     # Runtime state is intentionally not committed to Git or uploaded as plaintext artifacts.
