@@ -12,6 +12,7 @@ class WorkflowStateSecurityTests(unittest.TestCase):
         self.assertIn("actions/cache/save@v4", workflow)
         self.assertIn("openssl enc -d -aes-256-cbc -pbkdf2", workflow)
         self.assertIn("openssl enc -aes-256-cbc -pbkdf2", workflow)
+        self.assertIn("openssl dgst -sha256 -mac HMAC", workflow)
         self.assertIn("secrets.STATE_ENCRYPTION_KEY", workflow)
 
 
