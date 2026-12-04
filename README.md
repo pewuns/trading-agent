@@ -390,3 +390,22 @@ python3 walk_forward_experiment.py --markets 'EUR/USD' 'S&P500' DAX GOLD BITCOIN
 Configured Dukascopy IDs: EUR/USD `eurusd`, S&P500 `usa500idxusd`, DAX `deuidxeur`, GOLD `xauusd`, BITCOIN `btcusd`, ETHEREUM `ethusd`. Instrument IDs and earliest-data dates are listed in the [dukascopy-node instrument catalogue](https://www.dukascopy-node.app/instruments).
 
 **Data provenance limitation:** these are Dukascopy's own hourly CFD/market quote candles, not XTB historical quotes. They are useful as a consistent external BID/ASK proxy, but they must not be represented as XTB execution prices or used to claim exact historical XTB spreads. The downloader does not modify the XTB cost profile, infer XTB slippage, or include FX conversion. Hourly BID/ASK candle highs/lows are independently aggregated per side; they do not prove that the BID and ASK extrema occurred at the same instant.
+
+
+### Dukascopy BID/ASK execution in walk-forward experiments
+
+For longer histories, download the desired UTC date range. BID and ASK candle streams can occasionally differ by a few timestamps; the downloader warns with the unmatched counts and retains only exact timestamp intersections. It never fills or interpolates missing quote sides. Any remaining time gaps are preserved and higher-timeframe resampling excludes incomplete buckets.
+
+Example three-year download:
+
+```bash
+python3 scripts/dukascopy_data.py --from 2024-01-01 --to 2026-12-04 --output-dir data/dukascopy
+```
+
+To use Dukascopy executable quote sides together with the XTB snapshot's financing and commission values:
+
+```bash
+python3 walk_forward_experiment.py --markets 'EUR/USD' 'S&P500' DAX GOLD BITCOIN ETHEREUM --bid-ask-dir data/dukascopy --bid-ask-source dukascopy --xtb-cost-config xtb_costs.json --output-dir walk_forward_reports_dukascopy
+```
+
+In this hybrid research mode, long trades enter at ASK and exit at BID; short trades enter at BID and exit at ASK. XTB financing and commission are applied separately. **Slippage and currency conversion are excluded**, so reports explicitly mark transaction costs as incomplete. This is a Dukascopy execution-price proxy with XTB financing assumptions, not an XTB historical execution backtest. The raw `/data/dukascopy/` download directory is ignored by Git and should be retained as a local data artifact rather than committed to source control.

@@ -17,3 +17,6 @@ venv/
 # Append-only learning event logs are runtime artifacts, not source data.
 /learning_events.jsonl
 /shadow_learning_events.jsonl
+
+# Downloaded external market-data history (reproducible, not committed).
+/data/dukascopy/

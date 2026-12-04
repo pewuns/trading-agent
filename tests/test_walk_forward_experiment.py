@@ -163,6 +163,26 @@ class XtbCostModelTests(unittest.TestCase):
         self.assertFalse(result['slippage_included'])
         self.assertFalse(result['currency_conversion_included'])
 
+    def test_evaluate_applies_external_bid_ask_execution_instead_of_flat_cost_fallback(self):
+        from walk_forward_experiment import _evaluate
+        class BullishModel:
+            def predict(self, features):
+                return 0.9
+        bars = [
+            {'timestamp': 1704063600, 'open': 100, 'high': 101, 'low': 99, 'close': 100,
+             'bid_open': 99.9, 'ask_open': 100.1, 'bid_close': 99.9, 'ask_close': 100.1},
+            {'timestamp': 1704150000, 'open': 100, 'high': 101, 'low': 99, 'close': 100,
+             'bid_open': 99.9, 'ask_open': 100.1, 'bid_close': 99.9, 'ask_close': 100.1},
+            {'timestamp': 1704236400, 'open': 101, 'high': 102, 'low': 100, 'close': 101,
+             'bid_open': 100.9, 'ask_open': 101.1, 'bid_close': 100.9, 'ask_close': 101.1},
+        ]
+        profile = {'broker': 'EXTERNAL_BID_ASK_PROXY', 'spread_source': 'Dukascopy',
+            'commission_bps_per_side': 0.0, 'financing_daily_pct': {'long': -0.01, 'short': 0.02}}
+        result = _evaluate([{'index': 0, 'features': {}, 'atr': 1.0}], bars, BullishModel(),
+            0.5, 1, 999.0, cost_profile=profile)
+        expected = (100.9 - 100.1) / 1.5 - (100.1 * 0.01 / 100.0) / 1.5
+        self.assertAlmostEqual(result['trade_returns_r'][0], expected)
+
     def test_xtb_cost_refuses_missing_bid_ask_or_unknown_slippage(self):
         from walk_forward_experiment import calculate_xtb_trade_cost
         profile = {'spread_type': 'variable', 'spread_bps': None,
