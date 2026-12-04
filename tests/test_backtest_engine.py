@@ -1,10 +1,36 @@
 import unittest
 from datetime import datetime, timedelta, timezone
 
-from backtest_engine import align_timeframes_at, simulate_trade, chronological_walk_forward_splits
+from backtest_engine import (
+    align_timeframes_at, filter_closed_ohlcv, simulate_trade,
+    chronological_walk_forward_splits,
+)
 
 
 class BacktestEngineTests(unittest.TestCase):
+    def test_filter_closed_ohlcv_excludes_the_current_incomplete_bar(self):
+        start = datetime(2026, 1, 1, tzinfo=timezone.utc)
+        data = {
+            'timestamps': [start.timestamp(), (start + timedelta(hours=1)).timestamp()],
+            'opens': [100, 101], 'highs': [102, 103],
+            'lows': [99, 100], 'prices': [101, 102], 'volumes': [10, 20],
+        }
+        filtered = filter_closed_ohlcv(
+            data, 3600, start + timedelta(hours=1, minutes=15)
+        )
+        self.assertEqual(filtered['timestamps'], [start.timestamp()])
+        self.assertEqual(filtered['prices'], [101])
+        self.assertEqual(filtered['volumes'], [10])
+
+    def test_filter_closed_ohlcv_returns_none_when_no_bar_is_complete(self):
+        start = datetime(2026, 1, 1, tzinfo=timezone.utc)
+        data = {
+            'timestamps': [start.timestamp()],
+            'opens': [100], 'highs': [102], 'lows': [99],
+            'prices': [101], 'volumes': [10],
+        }
+        self.assertIsNone(filter_closed_ohlcv(data, 3600, start + timedelta(minutes=59)))
+
     def test_alignment_uses_only_completed_bars_at_or_before_decision_time(self):
         start = datetime(2026, 1, 1, tzinfo=timezone.utc)
         frames = {
@@ -30,6 +56,24 @@ class BacktestEngineTests(unittest.TestCase):
         self.assertEqual(result['outcome'], 'win')
         self.assertLess(result['net_r'], result['gross_r'])
         self.assertGreater(result['entry_price'], 100)
+
+    def test_net_r_matches_execution_prices_without_double_charging_entry_costs(self):
+        bars = [
+            {'open': 100, 'high': 101, 'low': 99, 'close': 100},
+            {'open': 100, 'high': 111, 'low': 99, 'close': 110},
+        ]
+        result = simulate_trade(
+            bars, 0, 'LONG', 90, 110, max_bars=1,
+            spread_abs=2, slippage_abs=1,
+            commission_abs=0.1, financing_abs=0.1,
+        )
+        execution_pnl_r = (
+            result['exit_price'] - result['entry_price'] - 2 * 0.1 - 0.1
+        ) / 10
+        self.assertAlmostEqual(result['gross_r'], 1.0)
+        self.assertAlmostEqual(result['costs_r'], 0.43)
+        self.assertAlmostEqual(result['net_r'], 0.57)
+        self.assertAlmostEqual(result['net_r'], execution_pnl_r)
 
     def test_same_bar_stop_and_target_resolves_conservatively_to_stop(self):
         bars = [

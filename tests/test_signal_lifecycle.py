@@ -43,10 +43,11 @@ class SignalLifecycleTests(unittest.TestCase):
             'mfe_percent': 0.0,
         }
 
-    def evaluate_with_bar(self, signal, *, low, high, close, max_age_hours=48, now=None):
-        bar_time = self.now - timedelta(minutes=15)
+    def evaluate_with_bar(self, signal, *, low, high, close, open_price=100.0,
+                          max_age_hours=48, now=None, bar_time=None):
+        bar_time = bar_time or self.now - timedelta(minutes=15)
         data = {
-            'opens': [100.0],
+            'opens': [open_price],
             'highs': [high],
             'lows': [low],
             'prices': [close],
@@ -63,18 +64,29 @@ class SignalLifecycleTests(unittest.TestCase):
             )
         return signal
 
-    def test_long_stop_is_filled_at_stop_even_when_close_gaps_below(self):
+    def test_long_stop_is_filled_at_adverse_gap_open(self):
         signal = self.make_signal()
-        closed = self.evaluate_with_bar(signal, low=98.0, high=100.5, close=90.0)
+        closed = self.evaluate_with_bar(
+            signal, low=96.0, high=100.5, close=97.0, open_price=97.0
+        )
         self.assertEqual(closed['outcome'], 'loss')
-        self.assertEqual(closed['closed_price'], 98.5)
-        self.assertAlmostEqual(closed['r_multiple'], -1.0)
+        self.assertEqual(closed['closed_price'], 97.0)
+        self.assertAlmostEqual(closed['r_multiple'], -2.0)
         archive = [
             json.loads(line)
             for line in Path(self.manager.archive_path).read_text().splitlines()
         ]
         self.assertEqual(archive[-1]['event'], 'closed')
         self.assertEqual(archive[-1]['signal_id'], signal['signal_id'])
+
+    def test_short_stop_is_filled_at_adverse_gap_open(self):
+        signal = self.make_signal('SHORT')
+        closed = self.evaluate_with_bar(
+            signal, low=99.0, high=104.0, close=103.0, open_price=103.0
+        )
+        self.assertEqual(closed['outcome'], 'loss')
+        self.assertEqual(closed['closed_price'], 103.0)
+        self.assertAlmostEqual(closed['r_multiple'], -2.0)
 
     def test_first_hit_in_chronological_order_closes_the_position(self):
         signal = self.make_signal()
@@ -143,7 +155,11 @@ class SignalLifecycleTests(unittest.TestCase):
             update=lambda features, went_up, **kwargs: updates.append((features, went_up, kwargs)) or True,
         )
         timeframe_model = SimpleNamespace(update_from_outcome=lambda *args, **kwargs: None)
-        data = {'opens': [], 'highs': [], 'lows': [], 'prices': [101.0], 'timestamps': []}
+        bar_time = self.now - timedelta(minutes=15)
+        data = {
+            'opens': [100.0], 'highs': [101.5], 'lows': [100.0],
+            'prices': [101.0], 'timestamps': [bar_time.timestamp()],
+        }
         with patch.object(agent, 'AGENT_MODE', agent.RunMode.SHADOW), \
                 patch.object(agent, 'SHADOW_LEARNING_EVENTS_FILE', str(Path(self.temp_dir.name) / 'learning.jsonl')), \
                 patch.object(agent, 'get_price_data', return_value=(data, 'test')), \
@@ -165,6 +181,22 @@ class SignalLifecycleTests(unittest.TestCase):
         opened = self.evaluate_with_bar(signal, low=99.0, high=101.0, close=100.5)
         self.assertEqual(opened['status'], 'open')
         self.assertNotIn('r_multiple', opened)
+
+    def test_bar_that_started_before_signal_is_not_used_for_outcome(self):
+        signal = self.make_signal(created_at=self.now - timedelta(minutes=10))
+        opened = self.evaluate_with_bar(signal, low=98.0, high=103.0, close=100.0)
+        self.assertEqual(opened['status'], 'open')
+        self.assertNotIn('outcome', opened)
+
+    def test_timeout_waits_for_a_closed_bar(self):
+        signal = self.make_signal(created_at=self.now - timedelta(hours=3))
+        signal['last_evaluated_at'] = (self.now - timedelta(hours=2)).isoformat()
+        opened = self.evaluate_with_bar(
+            signal, low=99.0, high=101.0, close=101.0, max_age_hours=1,
+            bar_time=self.now - timedelta(minutes=5),
+        )
+        self.assertEqual(opened['status'], 'open')
+        self.assertNotIn('outcome', opened)
 
     def test_timeout_marks_to_market_using_latest_close(self):
         signal = self.make_signal(created_at=self.now - timedelta(hours=3))

@@ -39,6 +39,7 @@ from modes import (
 from data_sources import (
     fetch_trading_economics_macro, fetch_investing_news, log_fetch_error,
 )
+from backtest_engine import filter_closed_ohlcv
 
 # ============================================
 # LOGOWANIE (zamiast cichych `except: pass`)
@@ -1506,6 +1507,16 @@ def _ohlcv_bars(data):
     return bars
 
 
+def _interval_duration_seconds(interval):
+    match = re.fullmatch(r'(\d+)(m|h|d)', str(interval))
+    if not match:
+        raise ValueError(f"Nieobsługiwany interwał świecy: {interval}")
+    amount = int(match.group(1))
+    if amount <= 0:
+        raise ValueError(f"Nieprawidłowy interwał świecy: {interval}")
+    return amount * {'m': 60, 'h': 3600, 'd': 86400}[match.group(2)]
+
+
 class SignalManager:
     def __init__(self, file_path=SIGNALS_FILE, archive_path=SIGNAL_ARCHIVE_FILE):
         self.file_path = file_path
@@ -1653,19 +1664,25 @@ class SignalManager:
             if not data or not data.get('prices'):
                 continue
 
-            current_price = data['prices'][-1]
             direction = sig['direction']
             entry = sig['entry']
             last_evaluated = _as_utc_datetime(
                 sig.get('last_evaluated_at') or sig['timestamp']
             )
+            bars_since_signal = [
+                (bar, bar['timestamp'] + timedelta(minutes=15))
+                for bar in _ohlcv_bars(data)
+                if bar['timestamp'] >= signal_time
+                and bar['timestamp'] + timedelta(minutes=15) <= now
+            ]
+            current_price = bars_since_signal[-1][0]['close'] if bars_since_signal else None
             outcome = None
             exit_price = None
             exit_bar_timestamp = None
+            exit_at = None
 
-            for bar in _ohlcv_bars(data):
-                bar_close_time = bar['timestamp'] + timedelta(minutes=15)
-                if bar_close_time <= last_evaluated or bar_close_time > now:
+            for bar, bar_close_time in bars_since_signal:
+                if bar_close_time <= last_evaluated:
                     continue
                 if direction == 'LONG':
                     adverse_move = (bar['low'] - entry) / entry * 100
@@ -1686,17 +1703,24 @@ class SignalManager:
 
                 if hit_sl or hit_tp:
                     outcome = 'loss' if hit_sl else 'win'
-                    exit_price = sig['stop_loss'] if hit_sl else sig['take_profit']
+                    if hit_sl and direction == 'LONG':
+                        exit_price = min(bar['open'], sig['stop_loss'])
+                    elif hit_sl:
+                        exit_price = max(bar['open'], sig['stop_loss'])
+                    else:
+                        exit_price = sig['take_profit']
                     exit_bar_timestamp = bar['timestamp'].isoformat()
+                    exit_at = bar_close_time
                     break
 
-            if outcome is None and age_hours >= max_age_hours:
+            if outcome is None and age_hours >= max_age_hours and current_price is not None:
                 move_percent = ((current_price - entry) / entry * 100 if direction == 'LONG'
                                 else (entry - current_price) / entry * 100)
                 sig['mae_percent'] = min(sig.get('mae_percent', 0.0), move_percent)
                 sig['mfe_percent'] = max(sig.get('mfe_percent', 0.0), move_percent)
                 outcome = 'timeout'
                 exit_price = current_price
+                exit_at = now
                 any_update = True
 
             if outcome is None:
@@ -1707,7 +1731,7 @@ class SignalManager:
             sig['status'] = 'closed'
             sig['outcome'] = outcome
             sig['closed_price'] = exit_price
-            sig['closed_at'] = now.isoformat()
+            sig['closed_at'] = exit_at.isoformat()
             if exit_bar_timestamp:
                 sig['exit_bar_timestamp'] = exit_bar_timestamp
             sig['gross_r_multiple'] = raw_move / risk_distance if risk_distance else 0.0
@@ -1761,7 +1785,7 @@ class SignalManager:
                 performance_stats.record(outcome, sig['r_multiple'], signal_id=signal_id)
 
             if outcome in ('win', 'loss') and circuit_breaker is not None and should_record_stats():
-                circuit_breaker.record_trade(sig['r_multiple'])
+                circuit_breaker.record_trade(sig['r_multiple'], timestamp=sig['closed_at'])
 
             self._append_archive('closed', sig)
             log_trade_outcome(signal_id, outcome, sig.get('r_multiple', 0.0))
@@ -3142,7 +3166,7 @@ def _ohlc_bars_with_availability(data, duration_seconds, use_next_timestamp=Fals
     return bars
 
 
-def analyze_timeframes(name, symbol, timeframe_weights, price_cache=None):
+def analyze_timeframes(name, symbol, timeframe_weights, price_cache=None, decision_at=None):
     """'4h' jest agregowany z tych samych danych 60m co '1h' (resample_ohlcv),
     a nie pobierany osobno.
 
@@ -3158,6 +3182,7 @@ def analyze_timeframes(name, symbol, timeframe_weights, price_cache=None):
     świeże dane 15m dla ceny wejścia nie były pobierane drugi raz. Gdy None
     (np. przy użyciu tej funkcji samodzielnie), funkcja pobiera wszystko
     sama jak dawniej."""
+    decision_at = decision_at or datetime.now(pytz.utc)
     timeframe_results = {}
     cache_60m = {}
     for tf_name, tf_config in TIMEFRAMES.items():
@@ -3177,6 +3202,10 @@ def analyze_timeframes(name, symbol, timeframe_weights, price_cache=None):
         else:
             data, _src = get_price_data(name, symbol, interval, rng)
 
+        if data:
+            data = filter_closed_ohlcv(
+                data, _interval_duration_seconds(interval), decision_at
+            )
         if data:
             ind = calculate_base_indicators(data)
             if ind:
@@ -3947,7 +3976,14 @@ def analyze_market(name, market_info, ai_memory, timeframe_weights, xtb_spreads=
     if not is_session_active(session, market_info):
         return None
 
-    main_data, price_source = get_price_data(name, market_info['symbol'], '60m', '3mo')
+    raw_main_data, price_source = get_price_data(name, market_info['symbol'], '60m', '3mo')
+    decision_at = datetime.now(pytz.utc)
+    main_data = filter_closed_ohlcv(raw_main_data, 60 * 60, decision_at)
+    if raw_main_data and not main_data:
+        log_near_miss(name, stage='no_closed_bars',
+                      reason='brak zamkniętej świecy 60m do analizy',
+                      tracker=near_miss_tracker)
+        return None
     if not main_data:
         log_near_miss(name, stage='no_data', reason='brak danych cenowych z żadnego źródła',
                       tracker=near_miss_tracker)
@@ -3994,6 +4030,7 @@ def analyze_market(name, market_info, ai_memory, timeframe_weights, xtb_spreads=
     timeframe_results = analyze_timeframes(
         name, market_info['symbol'], timeframe_weights,
         price_cache=price_cache,
+        decision_at=decision_at,
     )
     if not timeframe_results:
         log_near_miss(name, stage='no_timeframe_data', reason='brak danych MTF',
