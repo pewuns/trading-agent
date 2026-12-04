@@ -1,0 +1,19 @@
+import unittest
+from pathlib import Path
+
+
+class WorkflowStateSecurityTests(unittest.TestCase):
+    def test_workflow_does_not_commit_or_publish_plaintext_runtime_state(self):
+        workflow = Path(".github/workflows/agent.yml").read_text(encoding="utf-8")
+        self.assertNotIn("git add -A", workflow)
+        self.assertNotIn("git push", workflow)
+        self.assertNotIn("actions/upload-artifact", workflow)
+        self.assertIn("actions/cache/restore@v4", workflow)
+        self.assertIn("actions/cache/save@v4", workflow)
+        self.assertIn("openssl enc -d -aes-256-cbc -pbkdf2", workflow)
+        self.assertIn("openssl enc -aes-256-cbc -pbkdf2", workflow)
+        self.assertIn("secrets.STATE_ENCRYPTION_KEY", workflow)
+
+
+if __name__ == "__main__":
+    unittest.main()
