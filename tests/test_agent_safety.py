@@ -1,0 +1,51 @@
+import tempfile
+import unittest
+from datetime import datetime, timedelta, timezone
+from pathlib import Path
+
+import agent
+
+
+class AgentSafetyTests(unittest.TestCase):
+    def test_hourly_indicator_helper_excludes_forming_candle(self):
+        start = datetime(2026, 12, 4, 10, 0, tzinfo=timezone.utc)
+        data = {
+            "timestamps": [(start + timedelta(hours=i)).timestamp() for i in range(25)],
+            "opens": [100.0 + i for i in range(25)],
+            "highs": [101.0 + i for i in range(25)],
+            "lows": [99.0 + i for i in range(25)],
+            "prices": [100.5 + i for i in range(25)],
+            "volumes": [10.0] * 25,
+        }
+        decision_at = start + timedelta(hours=24, minutes=30)
+        result = agent.calculate_closed_hourly_indicators(data, decision_at)
+        self.assertIsNotNone(result)
+        self.assertEqual(result["price"], data["prices"][-2])
+
+    def test_performance_stats_are_isolated_by_market(self):
+        with tempfile.TemporaryDirectory() as directory:
+            stats = agent.PerformanceStats(str(Path(directory) / "stats.json"))
+            for market, outcome, value in (
+                ("BITCOIN", "win", 2.0),
+                ("BITCOIN", "loss", -1.0),
+                ("ETHEREUM", "win", 5.0),
+                ("ETHEREUM", "loss", -1.0),
+            ):
+                stats.record(outcome, value, market=market)
+            btc = stats.get_stats(min_samples=2, market="BITCOIN")
+            eth = stats.get_stats(min_samples=2, market="ETHEREUM")
+            self.assertEqual(btc, (0.5, 2.0, 1.0))
+            self.assertEqual(eth, (0.5, 5.0, 1.0))
+
+    def test_legacy_unattributed_records_do_not_enter_market_kelly(self):
+        with tempfile.TemporaryDirectory() as directory:
+            stats = agent.PerformanceStats(str(Path(directory) / "stats.json"))
+            stats.records = [
+                {"outcome": "win", "r_multiple": 10.0},
+                {"outcome": "loss", "r_multiple": -1.0},
+            ]
+            self.assertIsNone(stats.get_stats(min_samples=2, market="BITCOIN"))
+
+
+if __name__ == "__main__":
+    unittest.main()

@@ -1391,17 +1391,24 @@ class PerformanceStats:
         except Exception as e:
             logger.error(f"Nie udało się zapisać {self.file_path}: {e}")
 
-    def record(self, outcome, r_multiple, signal_id=None):
+    def record(self, outcome, r_multiple, signal_id=None, market=None):
         if outcome not in ('win', 'loss', 'timeout'):
             return
         if signal_id and any(record.get('signal_id') == signal_id for record in self.records):
             return False
-        self.records.append({'outcome': outcome, 'r_multiple': r_multiple, 'signal_id': signal_id})
+        record = {'outcome': outcome, 'r_multiple': r_multiple, 'signal_id': signal_id}
+        if market:
+            record['market'] = str(market).upper()
+        self.records.append(record)
         self.save()
         return True
 
-    def get_stats(self, min_samples=MIN_SAMPLES_FOR_KELLY):
-        settled = [r for r in self.records if r.get('outcome') in ('win', 'loss')]
+    def get_stats(self, min_samples=MIN_SAMPLES_FOR_KELLY, market=None):
+        records = self.records
+        if market is not None:
+            market_key = str(market).upper()
+            records = [r for r in records if str(r.get('market', '')).upper() == market_key]
+        settled = [r for r in records if r.get('outcome') in ('win', 'loss')]
         if len(settled) < min_samples:
             return None
         wins = [r['r_multiple'] for r in settled if r['outcome'] == 'win']
@@ -1782,7 +1789,7 @@ class SignalManager:
 
             if outcome in ('win', 'loss', 'timeout') and performance_stats is not None \
                     and should_record_stats():
-                performance_stats.record(outcome, sig['r_multiple'], signal_id=signal_id)
+                performance_stats.record(outcome, sig['r_multiple'], signal_id=signal_id, market=name)
 
             if outcome in ('win', 'loss') and circuit_breaker is not None and should_record_stats():
                 circuit_breaker.record_trade(sig['r_multiple'], timestamp=sig['closed_at'])
@@ -3075,6 +3082,13 @@ def calculate_base_indicators(data):
     }
 
 
+def calculate_closed_hourly_indicators(data, decision_at=None):
+    """Calculate hourly intelligence only from fully closed 60-minute bars."""
+    decision_at = decision_at or datetime.now(pytz.utc)
+    closed = filter_closed_ohlcv(data, 60 * 60, decision_at)
+    return calculate_base_indicators(closed) if closed else None
+
+
 def calculate_full_indicators(data):
     base = calculate_base_indicators(data)
     if not base:
@@ -3603,7 +3617,8 @@ def run_chart_ai_analysis_cycle():
     vision_count = 0
     deferred_markets = []
     fresh_prices = {}
-    history_at = datetime.now(pytz.utc).isoformat()
+    decision_at = datetime.now(pytz.utc)
+    history_at = decision_at.isoformat()
 
     for name, info in MARKETS.items():
         if not is_session_active(info.get('session', '24_7'), info):
@@ -3617,7 +3632,7 @@ def run_chart_ai_analysis_cycle():
             indicators = {'price': previous.get('price')}
         else:
             data_1h, _ = get_price_data(name, info['symbol'], '60m', '3mo')
-            indicators = calculate_base_indicators(data_1h) if data_1h else None
+            indicators = calculate_closed_hourly_indicators(data_1h, decision_at)
             if not indicators:
                 failed_markets.append(name)
                 continue
@@ -3650,8 +3665,11 @@ def run_chart_ai_analysis_cycle():
             continue
         if data_1h is None:
             data_1h, _ = get_price_data(name, info['symbol'], '60m', '3mo')
+            data_1h = filter_closed_ohlcv(data_1h, 60 * 60, decision_at) if data_1h else None
         data_15m, _ = get_price_data(name, info['symbol'], '15m', '1d')
         data_1d, _ = get_price_data(name, info['symbol'], '1d', '3mo')
+        data_15m = filter_closed_ohlcv(data_15m, 15 * 60, decision_at) if data_15m else None
+        data_1d = filter_closed_ohlcv(data_1d, 24 * 60 * 60, decision_at) if data_1d else None
         if not data_15m and not data_1h and not data_1d:
             continue
         vision_count += 1
@@ -3942,7 +3960,7 @@ def calculate_position_size_kelly(confidence, performance_stats, entry, stop_los
     if stop_distance == 0:
         return 0, 0, 'brak_danych'
 
-    stats = performance_stats.get_stats() if performance_stats else None
+    stats = performance_stats.get_stats(market=market) if performance_stats else None
     if stats is None:
         size, risk_amount = calculate_position_size(entry, stop_loss, account_size)
         return size, risk_amount, 'stały_procent_ryzyka (za mało historii na Kelly)'
@@ -4024,6 +4042,8 @@ def analyze_market(name, market_info, ai_memory, timeframe_weights, xtb_spreads=
     entry_data, entry_source = get_price_data(
         name, market_info['symbol'], '15m', '5d'
     )
+    if entry_data:
+        entry_data = filter_closed_ohlcv(entry_data, 15 * 60, decision_at)
     price_cache = {('60m', '1mo'): main_data}
     if entry_data:
         price_cache[('15m', '5d')] = entry_data
@@ -4276,7 +4296,7 @@ def analyze_market(name, market_info, ai_memory, timeframe_weights, xtb_spreads=
     take_profit = p + target_distance if direction == 'LONG' else p - target_distance
 
     position_size, risk_amount, sizing_method = calculate_position_size_kelly(
-        confidence, performance_stats, p, stop_loss
+        confidence, performance_stats, p, stop_loss, market=name
     )
 
     return {
@@ -4642,7 +4662,7 @@ def main():
             msg += f"   Wejście: {s['entry']:.4f} | SL: {s['stop_loss']:.4f} | TP: {s['take_profit']:.4f}\n"
             spread_label = "spread XTB (realny)" if s['spread_source'] == 'xtb_real' else "proxy zmienności (nie jest spreadem)"
             msg += f"   Spread: {s['spread_value']*100:.3f}% [{spread_label}]\n"
-            msg += f"   Pozycja: {s['position_size']:.4f} jedn. (ryzyko ~{s['risk_amount']:.2f}, metoda: {s['sizing_method']})\n"
+            msg += f"   Wielkość modelowa: {s['position_size']:.4f} jedn. (szacunek; nie jest to wolumen zlecenia XTB ani liczba lotów; ryzyko ~{s['risk_amount']:.2f}, metoda: {s['sizing_method']})\n"
             msg += f"   RSI: {s['rsi']:.1f}\n"
             if s['vwap']:
                 msg += f"   VWAP: {s['vwap']:.4f}\n"

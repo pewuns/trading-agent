@@ -80,6 +80,11 @@ def rsi(series: pd.Series, period: int = 14) -> pd.Series:
     avg_loss = loss.ewm(alpha=1 / period, adjust=False).mean()
     rs = avg_gain / avg_loss.replace(0, np.nan)
     out = 100 - (100 / (1 + rs))
+    # No losses with positive gains means RSI=100; no gains and no losses
+    # means a genuinely flat series and remains neutral at 50.
+    out = out.mask((avg_loss == 0) & (avg_gain > 0), 100.0)
+    out = out.mask((avg_gain == 0) & (avg_loss > 0), 0.0)
+    out = out.mask((avg_gain == 0) & (avg_loss == 0), 50.0)
     return out.fillna(50)
 
 
@@ -248,20 +253,23 @@ def run_backtest(df: pd.DataFrame,
             hit_sl = (row["low"] <= open_trade["sl"]) if direction == 1 else (row["high"] >= open_trade["sl"])
 
             if mode == "split":
-                if not open_trade["tp1_hit"] and hit_tp1:
-                    open_trade["tp1_hit"] = True
-                if open_trade["tp1_hit"] and hit_tp2:
-                    open_trade["outcome"] = "TP2"
-                    open_trade["pnl"] = _rr(open_trade, 2.0)
+                # OHLC bars do not reveal intrabar ordering. Resolve every
+                # stop/target collision pessimistically: the stop is first.
+                if hit_sl:
+                    if open_trade["tp1_hit"]:
+                        open_trade["outcome"] = "TP1+SL"
+                        open_trade["pnl"] = (_rr(open_trade, 1.0) - 1.0) / 2
+                    else:
+                        open_trade["outcome"] = "SL"
+                        open_trade["pnl"] = -1.0
                     trades.append(open_trade); open_trade = None
-                elif open_trade["tp1_hit"] and hit_sl:
-                    open_trade["outcome"] = "TP1+SL"
-                    open_trade["pnl"] = (_rr(open_trade, 1.0) - 1.0) / 2  # half win, half loss ~breakeven
-                    trades.append(open_trade); open_trade = None
-                elif not open_trade["tp1_hit"] and hit_sl:
-                    open_trade["outcome"] = "SL"
-                    open_trade["pnl"] = -1.0
-                    trades.append(open_trade); open_trade = None
+                else:
+                    if not open_trade["tp1_hit"] and hit_tp1:
+                        open_trade["tp1_hit"] = True
+                    if open_trade["tp1_hit"] and hit_tp2:
+                        open_trade["outcome"] = "TP2"
+                        open_trade["pnl"] = _rr(open_trade, 2.0)
+                        trades.append(open_trade); open_trade = None
             else:
                 target = "tp1" if mode == "tp1" else "tp2"
                 rr = 1.0 if mode == "tp1" else 2.0
