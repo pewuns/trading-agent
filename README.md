@@ -411,3 +411,13 @@ python3 walk_forward_experiment.py --markets 'EUR/USD' 'S&P500' DAX GOLD BITCOIN
 In this hybrid research mode, long trades enter at ASK and exit at BID; short trades enter at BID and exit at ASK. XTB financing and commission are applied separately. **Slippage and currency conversion are excluded**, so reports explicitly mark transaction costs as incomplete. This is a Dukascopy execution-price proxy with XTB financing assumptions, not an XTB historical execution backtest. The raw `/data/dukascopy/` download directory is ignored by Git and should be retained as a local data artifact rather than committed to source control.
 
 Latest 3-year Dukascopy BID/ASK experiment (2024-01-01 to 2026-12-03): see [`walk_forward_reports_dukascopy_extended_test_20261204/RESULTS.md`](walk_forward_reports_dukascopy_extended_test_20261204/RESULTS.md), using 1,000-bar OOS test windows. The earlier 250-bar test-window sensitivity run is retained in [`walk_forward_reports_dukascopy_20261204/RESULTS.md`](walk_forward_reports_dukascopy_20261204/RESULTS.md). Both include `summary.csv`, full `summary.json`, and a data-quality manifest. Raw quote CSVs remain local and Git-ignored.
+
+### Empirical XTB slippage calibration
+
+Actual execution slippage must be measured from broker fills, not inferred from ATR, volatility, Dukascopy candles, or the spread. The calibration utility is intentionally offline and does not change the live or backtest cost model:
+
+```bash
+python slippage_calibration.py --input execution_fills.csv --output slippage_calibration.json --min-samples 30
+```
+
+CSV columns: `timestamp` (timezone-aware ISO-8601), `instrument`, `side` (`buy`/`sell`), `reference_price`, `fill_price`, `order_id`. `reference_price` must be the executable quote observed when the order was submitted: ASK for a buy and BID for a sell. Positive slippage means adverse execution; negative means price improvement. The report provides median and P95 per instrument. It only marks an instrument qualified at 30+ fills and proposes the non-negative P95 as a conservative per-side estimate; it never writes `xtb_costs.json` or changes production costs automatically. Do not use candle closes or midpoint as the reference quote.
