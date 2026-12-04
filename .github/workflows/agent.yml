@@ -36,6 +36,31 @@ jobs:
     - name: Install dependencies
       run: pip install -r requirements.txt
 
+    # Runtime state is persisted only as an encrypted Actions cache.
+    - name: Restore encrypted runtime state
+      id: restore-runtime-state
+      uses: actions/cache/restore@v4
+      with:
+        path: .runtime-state.enc
+        key: ${{ runner.os }}-trading-agent-state-${{ github.ref_name }}-${{ github.run_id }}
+        restore-keys: |
+          ${{ runner.os }}-trading-agent-state-${{ github.ref_name }}-
+
+    - name: Decrypt runtime state
+      env:
+        STATE_ENCRYPTION_KEY: ${{ secrets.STATE_ENCRYPTION_KEY }}
+      run: |
+        if [ -z "$STATE_ENCRYPTION_KEY" ]; then
+          echo "Missing required GitHub Actions secret STATE_ENCRYPTION_KEY."
+          exit 1
+        fi
+        if [ -f .runtime-state.enc ]; then
+          openssl enc -d -aes-256-cbc -pbkdf2 -pass env:STATE_ENCRYPTION_KEY \\
+            -in .runtime-state.enc | tar -xz --overwrite
+        else
+          echo "No encrypted runtime snapshot found; using repository bootstrap state."
+        fi
+
     - name: Run agent
       env:
         TELEGRAM_TOKEN: ${{ secrets.TELEGRAM_TOKEN }}
@@ -54,31 +79,41 @@ jobs:
         XTB_PASSWORD: ${{ secrets.XTB_PASSWORD }}
       run: python agent.py
 
-    - name: Archive run logs
+    - name: Encrypt updated runtime state
       if: always()
-      uses: actions/upload-artifact@v4
-      with:
-        name: agent-logs-${{ github.run_id }}
-        path: |
-          shadow_scoring_log.jsonl
-          shadow_scoring_log_summary.jsonl
-          near_miss_log.jsonl
-          near_miss_log_summary.jsonl
-          shadow_near_miss_log.jsonl
-          shadow_near_miss_log_summary.jsonl
-          data_fetch_errors.jsonl
-          data_fetch_errors_summary.jsonl
-        if-no-files-found: ignore
-        retention-days: 30
-
-    - name: Commit changes
+      env:
+        STATE_ENCRYPTION_KEY: ${{ secrets.STATE_ENCRYPTION_KEY }}
       run: |
-        git config user.name 'GitHub Actions Bot'
-        git config user.email 'actions@github.com'
-        git add -A
-        if git diff --cached --quiet; then
-          echo "No changes to commit."
-          exit 0
+        if [ -z "$STATE_ENCRYPTION_KEY" ]; then
+          echo "Cannot persist runtime state without STATE_ENCRYPTION_KEY."
+          exit 1
         fi
-        git commit -m 'Auto-update data'
-        git push
+        tar -czf .runtime-state.tar.gz --ignore-failed-read \\
+          signals_history.json signal_archive.jsonl ai_memory.json \\
+          timeframe_weights.json feature_weights.json feature_store.jsonl \\
+          adaptive_thresholds.json performance_stats.json circuit_breaker_state.json \\
+          shadow_timeframe_weights.json shadow_feature_weights.json shadow_feature_store.jsonl \\
+          shadow_adaptive_thresholds.json shadow_performance_stats.json shadow_circuit_breaker_state.json \\
+          shadow_signals_history.json shadow_signal_archive.jsonl shadow_ai_memory.json \\
+          shadow_scoring_log.jsonl learning_events.jsonl shadow_learning_events.jsonl \\
+          log_maintenance_state.json telegram_heartbeat_state.json \\
+          near_miss_pending.json shadow_near_miss_pending.json \\
+          macro_data_history.jsonl macro_state.json daily_scores_cache.json \\
+          shadow_daily_scores_cache.json chart_ai_state.json market_analysis_history.jsonl \\
+          vision_forecasts.jsonl morning_report_state.json market_schedule_state.json \\
+          cryptocompare_cache.json twelvedata_cache.json \\
+          data_fetch_errors.jsonl near_miss_log.jsonl near_miss_log_summary.jsonl \\
+          shadow_near_miss_log.jsonl shadow_near_miss_log_summary.jsonl \\
+          shadow_scoring_log_summary.jsonl
+        openssl enc -aes-256-cbc -pbkdf2 -salt -pass env:STATE_ENCRYPTION_KEY \\
+          -in .runtime-state.tar.gz -out .runtime-state.enc
+        rm -f .runtime-state.tar.gz
+
+    - name: Save encrypted runtime state
+      if: always()
+      uses: actions/cache/save@v4
+      with:
+        path: .runtime-state.enc
+        key: ${{ runner.os }}-trading-agent-state-${{ github.ref_name }}-${{ github.run_id }}
+
+    # Runtime state is intentionally not committed to Git or uploaded as plaintext artifacts.
