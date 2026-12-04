@@ -22,6 +22,20 @@ class AgentSafetyTests(unittest.TestCase):
         self.assertIsNotNone(result)
         self.assertEqual(result["price"], data["prices"][-2])
 
+    def test_hourly_chart_data_helper_returns_only_closed_bars(self):
+        start = datetime(2026, 12, 4, 10, 0, tzinfo=timezone.utc)
+        data = {
+            "timestamps": [(start + timedelta(hours=i)).timestamp() for i in range(25)],
+            "opens": [100.0 + i for i in range(25)],
+            "highs": [101.0 + i for i in range(25)],
+            "lows": [99.0 + i for i in range(25)],
+            "prices": [100.5 + i for i in range(25)],
+            "volumes": [10.0] * 25,
+        }
+        decision_at = start + timedelta(hours=24, minutes=30)
+        closed = agent.closed_hourly_ohlcv(data, decision_at)
+        self.assertEqual(closed["timestamps"], data["timestamps"][:-1])
+
     def test_performance_stats_are_isolated_by_market(self):
         with tempfile.TemporaryDirectory() as directory:
             stats = agent.PerformanceStats(str(Path(directory) / "stats.json"))
