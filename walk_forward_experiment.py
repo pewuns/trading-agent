@@ -343,7 +343,16 @@ def _evaluate(rows, bars, model, threshold, horizon, cost_bps, boundary_index=No
         entry_bar, exit_bar = bars[i+1], bars[i+1+horizon]
         entry = float(entry_bar['open'])
         exit_price = float(exit_bar['close'])
-        risk = max(1e-9, float(row['atr']) * 1.5, abs(entry) * 1e-6)
+        atr = float(row['atr'])
+        # Flat/zero-range bars are present in some broker CFD sessions. A tiny
+        # price-relative floor would turn them into absurdly large artificial R.
+        if not math.isfinite(atr) or atr <= 0:
+            continue
+        risk = max(1e-9, atr * 1.5, abs(entry) * 1e-6)
+        if cost_profile is not None and cost_profile.get('broker') in ('XTB', 'EXTERNAL_BID_ASK_PROXY'):
+            entry_spread = float(entry_bar['ask_open']) - float(entry_bar['bid_open'])
+            if not math.isfinite(entry_spread) or entry_spread < 0 or entry_spread >= risk:
+                continue
         if cost_profile is not None and cost_profile.get('broker') == 'XTB':
             xtb_cost = calculate_xtb_trade_cost(cost_profile, bars, i+1, i+1+horizon, risk, direction)
             gross_r = direction * (xtb_cost['exit_execution_price']-xtb_cost['entry_execution_price']) / risk

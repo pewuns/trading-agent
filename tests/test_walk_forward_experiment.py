@@ -146,6 +146,44 @@ class XtbCostModelTests(unittest.TestCase):
         self.assertAlmostEqual(result['financing_cost_price'], 0.01001)
         self.assertNotIn('currency_conversion', result)
 
+    def test_evaluate_skips_zero_atr_rows_instead_of_creating_tiny_artificial_risk(self):
+        from walk_forward_experiment import _evaluate
+        class BullishModel:
+            def predict(self, features):
+                return 0.9
+        bars = [
+            {'timestamp': 1704063600, 'open': 100, 'high': 100, 'low': 100, 'close': 100,
+             'bid_open': 99.99, 'ask_open': 100.01, 'bid_close': 99.99, 'ask_close': 100.01},
+            {'timestamp': 1704150000, 'open': 100, 'high': 100, 'low': 100, 'close': 100,
+             'bid_open': 99.99, 'ask_open': 100.01, 'bid_close': 99.99, 'ask_close': 100.01},
+            {'timestamp': 1704236400, 'open': 101, 'high': 101, 'low': 101, 'close': 101,
+             'bid_open': 100.99, 'ask_open': 101.01, 'bid_close': 100.99, 'ask_close': 101.01},
+        ]
+        profile = {'broker': 'EXTERNAL_BID_ASK_PROXY', 'spread_source': 'test',
+            'commission_bps_per_side': 0.0, 'financing_daily_pct': {'long': 0.0, 'short': 0.0}}
+        result = _evaluate([{'index': 0, 'features': {}, 'atr': 0.0}], bars, BullishModel(),
+            0.5, 1, 0.0, cost_profile=profile)
+        self.assertEqual(result['n_trades'], 0)
+
+    def test_evaluate_skips_trades_when_quote_spread_is_at_least_the_atr_risk_distance(self):
+        from walk_forward_experiment import _evaluate
+        class BullishModel:
+            def predict(self, features):
+                return 0.9
+        bars = [
+            {'timestamp': 1704063600, 'open': 100, 'high': 100.001, 'low': 99.999, 'close': 100,
+             'bid_open': 99.99, 'ask_open': 100.01, 'bid_close': 99.99, 'ask_close': 100.01},
+            {'timestamp': 1704150000, 'open': 100, 'high': 100.001, 'low': 99.999, 'close': 100,
+             'bid_open': 99.99, 'ask_open': 100.01, 'bid_close': 99.99, 'ask_close': 100.01},
+            {'timestamp': 1704236400, 'open': 100.1, 'high': 100.101, 'low': 100.099, 'close': 100.1,
+             'bid_open': 100.09, 'ask_open': 100.11, 'bid_close': 100.09, 'ask_close': 100.11},
+        ]
+        profile = {'broker': 'EXTERNAL_BID_ASK_PROXY', 'spread_source': 'test',
+            'commission_bps_per_side': 0.0, 'financing_daily_pct': {'long': 0.0, 'short': 0.0}}
+        result = _evaluate([{'index': 0, 'features': {}, 'atr': 0.001}], bars, BullishModel(),
+            0.5, 1, 0.0, cost_profile=profile)
+        self.assertEqual(result['n_trades'], 0)
+
     def test_external_bid_ask_proxy_uses_executable_sides_and_xtb_financing_without_claiming_complete_costs(self):
         from walk_forward_experiment import calculate_external_quote_cost
         profile = {'financing_daily_pct': {'long': -0.01, 'short': 0.02},
