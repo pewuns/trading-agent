@@ -146,6 +146,23 @@ class XtbCostModelTests(unittest.TestCase):
         self.assertAlmostEqual(result['financing_cost_price'], 0.01001)
         self.assertNotIn('currency_conversion', result)
 
+    def test_external_bid_ask_proxy_uses_executable_sides_and_xtb_financing_without_claiming_complete_costs(self):
+        from walk_forward_experiment import calculate_external_quote_cost
+        profile = {'financing_daily_pct': {'long': -0.01, 'short': 0.02},
+                   'commission_bps_per_side': 0.0, 'slippage_bps_per_side': None}
+        bars = [
+            {'timestamp': 1704063600, 'open': 100, 'bid_open': 99.9, 'ask_open': 100.1},
+            {'timestamp': 1704150000, 'close': 101, 'bid_close': 100.9, 'ask_close': 101.1},
+        ]
+        result = calculate_external_quote_cost(profile, bars, 0, 1, 1.0, 1.0)
+        self.assertAlmostEqual(result['entry_execution_price'], 100.1)
+        self.assertAlmostEqual(result['exit_execution_price'], 100.9)
+        self.assertEqual(result['rollover_count_utc'], 1)
+        self.assertAlmostEqual(result['financing_cost_price'], 0.01001)
+        self.assertFalse(result['costs_complete'])
+        self.assertFalse(result['slippage_included'])
+        self.assertFalse(result['currency_conversion_included'])
+
     def test_xtb_cost_refuses_missing_bid_ask_or_unknown_slippage(self):
         from walk_forward_experiment import calculate_xtb_trade_cost
         profile = {'spread_type': 'variable', 'spread_bps': None,

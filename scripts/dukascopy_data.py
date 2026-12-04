@@ -5,6 +5,7 @@ import csv
 import math
 import subprocess
 import tempfile
+import warnings
 from datetime import date
 from pathlib import Path
 
@@ -34,17 +35,28 @@ def _timestamp_seconds(value):
     return stamp / 1000.0 if abs(stamp) >= 1e11 else stamp
 
 
-def merge_bid_ask_candles(bid_rows, ask_rows):
-    """Join independently downloaded Dukascopy bid/ask OHLC candles by UTC time."""
+def merge_bid_ask_candles(bid_rows, ask_rows, *, allow_partial=False):
+    """Join BID/ASK candles by UTC time; optionally drop and report unmatched bars."""
     bid_by_ts = {_timestamp_seconds(row['timestamp']): row for row in bid_rows}
     ask_by_ts = {_timestamp_seconds(row['timestamp']): row for row in ask_rows}
     if not bid_by_ts or not ask_by_ts:
         raise ValueError('Dukascopy returned an empty BID or ASK dataset')
     if bid_by_ts.keys() != ask_by_ts.keys():
-        raise ValueError('BID and ASK candles must have matching timestamps')
+        if not allow_partial:
+            raise ValueError('BID and ASK candles must have matching timestamps')
+        bid_only = bid_by_ts.keys() - ask_by_ts.keys()
+        ask_only = ask_by_ts.keys() - bid_by_ts.keys()
+        warnings.warn(
+            f'Dukascopy BID/ASK timestamp mismatch: dropped unmatched BID={len(bid_only)}, '
+            f'ASK={len(ask_only)} candles; retaining only exact UTC matches.',
+            RuntimeWarning, stacklevel=2,
+        )
+    common_timestamps = bid_by_ts.keys() & ask_by_ts.keys()
+    if not common_timestamps:
+        raise ValueError('Dukascopy BID and ASK datasets have no matching timestamps')
 
     merged = []
-    for ts in sorted(bid_by_ts):
+    for ts in sorted(common_timestamps):
         bid, ask = bid_by_ts[ts], ask_by_ts[ts]
         bar = {'timestamp': ts}
         for field in ('open', 'high', 'low', 'close'):
@@ -103,7 +115,7 @@ def download_market(market, start, end, output_dir):
     with tempfile.TemporaryDirectory(prefix='dukascopy_') as temp_dir:
         bid_rows = _download_side(instrument, start, end, 'bid', temp_dir)
         ask_rows = _download_side(instrument, start, end, 'ask', temp_dir)
-    bars = merge_bid_ask_candles(bid_rows, ask_rows)
+    bars = merge_bid_ask_candles(bid_rows, ask_rows, allow_partial=True)
 
     target = output_dir / filename
     with target.open('w', newline='', encoding='utf-8') as stream:

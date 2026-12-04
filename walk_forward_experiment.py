@@ -146,6 +146,45 @@ def calculate_xtb_trade_cost(profile, bars, entry_index, exit_index, risk, direc
             'rollover_timezone': 'UTC date-boundary proxy', 'currency_conversion_included': False}
 
 
+
+def calculate_external_quote_cost(profile, bars, entry_index, exit_index, risk, direction):
+    """Use external BID/ASK for execution and XTB financing, without inventing slippage.
+
+    This is a broker-cost hybrid: executable prices come from the named external
+    quote source, financing/commission come from the XTB snapshot, and slippage
+    plus currency conversion remain excluded and explicitly incomplete.
+    """
+    entry_bar, exit_bar = bars[entry_index], bars[exit_index]
+    required = ('bid_open', 'ask_open')
+    if any(key not in entry_bar for key in required) or 'bid_close' not in exit_bar or 'ask_close' not in exit_bar:
+        raise ValueError('External BID/ASK quotes are required for proxy execution')
+    bid_in, ask_in = float(entry_bar['bid_open']), float(entry_bar['ask_open'])
+    bid_out, ask_out = float(exit_bar['bid_close']), float(exit_bar['ask_close'])
+    if not (0 < bid_in <= ask_in and 0 < bid_out <= ask_out):
+        raise ValueError('Invalid external BID/ASK quote values')
+    entry_exec, exit_exec = (ask_in, bid_out) if direction > 0 else (bid_in, ask_out)
+    commission = float(profile.get('commission_bps_per_side', 0.0)) / 10000.0 * (entry_exec + exit_exec)
+    entry_date = datetime.fromtimestamp(float(entry_bar['timestamp']), timezone.utc).date()
+    exit_date = datetime.fromtimestamp(float(exit_bar['timestamp']), timezone.utc).date()
+    rollovers = max(0, (exit_date - entry_date).days)
+    side = 'long' if direction > 0 else 'short'
+    financing_pct = float(profile['financing_daily_pct'][side])
+    financing = -entry_exec * rollovers * financing_pct / 100.0
+    return {
+        'entry_execution_price': entry_exec,
+        'exit_execution_price': exit_exec,
+        'rollover_count_utc': rollovers,
+        'financing_cost_price': financing,
+        'commission_cost_price': commission,
+        'slippage_cost_price': None,
+        'total_cost_r': (commission + financing) / max(float(risk), 1e-9),
+        'costs_complete': False,
+        'slippage_included': False,
+        'currency_conversion_included': False,
+        'quote_source': profile.get('spread_source', 'external BID/ASK provider'),
+    }
+
+
 def aggregate_fold_metrics(folds):
     return _metrics([float(v) for fold in folds for v in fold.get('trade_returns_r', [])])
 
@@ -309,6 +348,10 @@ def _evaluate(rows, bars, model, threshold, horizon, cost_bps, boundary_index=No
             xtb_cost = calculate_xtb_trade_cost(cost_profile, bars, i+1, i+1+horizon, risk, direction)
             gross_r = direction * (xtb_cost['exit_execution_price']-xtb_cost['entry_execution_price']) / risk
             values.append(gross_r-xtb_cost['total_cost_r'])
+        elif cost_profile is not None and cost_profile.get('broker') == 'EXTERNAL_BID_ASK_PROXY':
+            proxy_cost = calculate_external_quote_cost(cost_profile, bars, i+1, i+1+horizon, risk, direction)
+            gross_r = direction * (proxy_cost['exit_execution_price']-proxy_cost['entry_execution_price']) / risk
+            values.append(gross_r-proxy_cost['total_cost_r'])
         else:
             gross_r = direction * (exit_price-entry) / risk
             costs = (cost_bps / 10000.0) * entry / risk
@@ -505,18 +548,37 @@ def run_universe(markets=DEFAULT_MARKETS, *, interval='60m', period='2y',
                 source = f'external_bid_ask_proxy:{bid_ask_source or quote_path.name}'
             else:
                 bars, source = fetch_market_bars(market, interval, period)
-            cost_profile = resolve_cost_profile(market, cost_profiles, cost_bps, xtb_cost_profiles)
+            if bid_ask_dir and xtb_cost_profiles is not None:
+                xtb_profile = xtb_cost_profiles.get(market)
+                if xtb_profile is None:
+                    raise ValueError(f'No XTB financing profile for {market}')
+                cost_profile = {
+                    'broker': 'EXTERNAL_BID_ASK_PROXY',
+                    'spread_source': bid_ask_source or 'external BID/ASK provider',
+                    'spread_in_execution_prices': True,
+                    'commission_bps_per_side': float(xtb_profile.get('commission_bps_per_side', 0.0)),
+                    'financing_daily_pct': xtb_profile.get('financing_daily_pct') or {},
+                    'slippage_bps_per_side': None,
+                    'costs_complete': False,
+                    'cost_notes': 'External BID/ASK execution proxy + XTB financing; slippage and FX conversion excluded.',
+                }
+            else:
+                cost_profile = resolve_cost_profile(market, cost_profiles, cost_bps, xtb_cost_profiles)
             if cost_profile.get('broker') == 'XTB':
                 if cost_profile.get('slippage_bps_per_side') is None:
                     raise ValueError('XTB slippage is unknown; pass --xtb-slippage-bps-per-side explicitly')
                 quote_fields = ('bid_open', 'ask_open', 'bid_close', 'ask_close')
                 if any(any(field not in bar for field in quote_fields) for bar in bars):
                     raise ValueError('XTB mode requires historical bid/ask OHLC; Yahoo OHLC mid-price bars are not sufficient')
+            if cost_profile.get('broker') == 'EXTERNAL_BID_ASK_PROXY':
+                quote_fields = ('bid_open', 'ask_open', 'bid_close', 'ask_close')
+                if any(any(field not in bar for field in quote_fields) for bar in bars):
+                    raise ValueError('External BID/ASK proxy mode requires executable quote fields')
             result = compare_strategies(bars, train_size=train_size,
                 validation_size=validation_size, test_size=test_size, step=step,
                 lookback=lookback, horizon=horizon, cost_bps=cost_profile.get('round_trip_bps', 0.0),
                 min_validation_trades=min_validation_trades, include_sr=True,
-                cost_profile=cost_profile if cost_profile.get('broker') == 'XTB' else None)
+                cost_profile=cost_profile if cost_profile.get('broker') in ('XTB', 'EXTERNAL_BID_ASK_PROXY') else None)
             rows_out.append({'market': market, 'source': source, 'bars': len(bars), 'cost_profile': cost_profile,
                 'baseline': result['baseline'], 'adaptive': result['adaptive'],
                 'adaptive_plus_sr': result.get('adaptive_plus_sr', {}),
@@ -565,7 +627,7 @@ def main():
     parser.add_argument('--cost-profiles', help='Legacy JSON map: market -> flat cost components')
     parser.add_argument('--bid-ask-dir', help='Directory with one timezone-aware bid/ask OHLC CSV per market (for example EUR_USD.csv)')
     parser.add_argument('--bid-ask-source', help='Name of the external quote provider; recorded in reports to distinguish proxy quotes from XTB quotes')
-    parser.add_argument('--xtb-cost-config', help='XTB cost snapshot JSON; requires historical bid/ask bars and explicit slippage values')
+    parser.add_argument('--xtb-cost-config', help='XTB commission/financing snapshot; with external BID/ASK, slippage remains explicitly excluded')
     parser.add_argument('--xtb-slippage-bps-per-side', type=float, help='Explicit slippage assumption for every XTB instrument; never inferred from volatility')
     parser.add_argument('--min-validation-trades', type=int, default=5)
     parser.add_argument('--output-dir', default='walk_forward_reports')

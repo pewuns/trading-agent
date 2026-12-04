@@ -1,6 +1,7 @@
 import csv
 import tempfile
 import unittest
+import warnings
 from pathlib import Path
 from unittest.mock import patch
 
@@ -26,7 +27,20 @@ class DukascopyDataTests(unittest.TestCase):
         self.assertAlmostEqual(bars[0]['bid_low'], 99.0)
         self.assertAlmostEqual(bars[0]['ask_high'], 103.2)
 
-    def test_rejects_misaligned_bid_ask_candle_timestamps(self):
+    def test_partial_merge_keeps_only_matching_timestamps_and_warns_about_dropped_bars(self):
+        bid = [
+            dict(timestamp='1760000000000', open='100', high='103', low='99', close='102'),
+            dict(timestamp='1760003600000', open='101', high='104', low='100', close='103'),
+        ]
+        ask = [dict(timestamp='1760000000000', open='100.2', high='103.2', low='99.2', close='102.2')]
+        with warnings.catch_warnings(record=True) as caught:
+            warnings.simplefilter('always')
+            bars = merge_bid_ask_candles(bid, ask, allow_partial=True)
+        self.assertEqual(len(bars), 1)
+        self.assertEqual(bars[0]['timestamp'], 1760000000.0)
+        self.assertTrue(any('unmatched BID=1' in str(item.message) for item in caught))
+
+    def test_strict_merge_still_rejects_misaligned_bid_ask_timestamps(self):
         bid = [dict(timestamp='1760000000000', open='100', high='103', low='99', close='102')]
         ask = [dict(timestamp='1760003600000', open='100.2', high='103.2', low='99.2', close='102.2')]
         with self.assertRaisesRegex(ValueError, 'matching timestamps'):
