@@ -44,9 +44,9 @@ jobs:
         path: |
           .runtime-state.enc
           .runtime-state.mac
-        key: ${{ runner.os }}-trading-agent-state-${{ github.ref_name }}-${{ github.run_id }}
+        key: ${{ runner.os }}-trading-agent-state-v2-${{ github.ref_name }}-${{ github.run_id }}
         restore-keys: |
-          ${{ runner.os }}-trading-agent-state-${{ github.ref_name }}-
+          ${{ runner.os }}-trading-agent-state-v2-${{ github.ref_name }}-
 
     - name: Decrypt runtime state
       env:
@@ -118,7 +118,7 @@ jobs:
         rm -f .runtime-state.enc .runtime-state.mac
         openssl enc -aes-256-cbc -pbkdf2 -iter 200000 -md sha256 -salt -pass env:STATE_ENCRYPTION_KEY \
           -in .runtime-state.tar.gz -out .runtime-state.enc
-        python -c 'import hashlib,hmac,os,pathlib; pathlib.Path(".runtime-state.mac").write_text(hmac.new(os.environ["STATE_ENCRYPTION_KEY"].encode(), pathlib.Path(".runtime-state.enc").read_bytes(), hashlib.sha256).hexdigest() + "\\n", encoding="ascii")'
+        python -c 'import hashlib,hmac,os,pathlib; print(hmac.new(os.environ["STATE_ENCRYPTION_KEY"].encode(), pathlib.Path(".runtime-state.enc").read_bytes(), hashlib.sha256).hexdigest()) > .runtime-state.mac'
         rm -f .runtime-state.tar.gz
 
     - name: Save encrypted runtime state
@@ -128,6 +128,6 @@ jobs:
         path: |
           .runtime-state.enc
           .runtime-state.mac
-        key: ${{ runner.os }}-trading-agent-state-${{ github.ref_name }}-${{ github.run_id }}
+        key: ${{ runner.os }}-trading-agent-state-v2-${{ github.ref_name }}-${{ github.run_id }}
 
     # Runtime state is intentionally not committed to Git or uploaded as plaintext artifacts.
