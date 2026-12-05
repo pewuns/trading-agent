@@ -2,7 +2,7 @@
 import json
 import os
 import tempfile
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 
 HEADER_ALIASES = {
     'x-ratelimit-limit-requests': 'limit_requests',
@@ -16,6 +16,8 @@ HEADER_ALIASES = {
     'x-ratelimit-limit': 'limit',
     'x-ratelimit-remaining': 'remaining',
     'retry-after': 'retry_after',
+    'ratelimit-reset': 'rate_limit_reset',
+    'x-ratelimit-reset': 'rate_limit_reset',
 }
 
 
@@ -59,7 +61,73 @@ class APIUsageMonitor:
                 item['last_limits'] = limits
         if error:
             item['last_error'] = str(error)[:200]
+        if status == 429:
+            normalized_headers = {str(k).lower(): str(v) for k, v in (headers or {}).items()}
+            try:
+                cooldown = max(1.0, float(normalized_headers.get('retry-after', 60.0)))
+            except (TypeError, ValueError):
+                cooldown = 60.0
+            item['blocked_until'] = max(
+                item.get('blocked_until', ''),
+                (now + timedelta(seconds=cooldown)).isoformat(),
+            )
+            item['block_reason'] = 'HTTP 429'
         self._save()
+
+    def block_provider(self, provider, seconds, reason='quota exhausted', now=None):
+        now = now or datetime.now(timezone.utc)
+        item = self.data.setdefault('providers', {}).setdefault(
+            provider, {'requests': 0, 'http_429': 0, 'http_errors': 0, 'rate_limit_errors': 0}
+        )
+        blocked_until = (now + timedelta(seconds=max(1.0, float(seconds)))).isoformat()
+        item['blocked_until'] = max(item.get('blocked_until', ''), blocked_until)
+        item['block_reason'] = str(reason)[:160]
+        self._save()
+        return item['blocked_until']
+
+    def is_blocked(self, provider, now=None):
+        item = self.data.get('providers', {}).get(provider, {})
+        raw = item.get('blocked_until')
+        if not raw:
+            return False
+        try:
+            until = datetime.fromisoformat(raw)
+            if until.tzinfo is None:
+                until = until.replace(tzinfo=timezone.utc)
+            current = now or datetime.now(timezone.utc)
+            if current.tzinfo is None:
+                current = current.replace(tzinfo=timezone.utc)
+            return current.astimezone(timezone.utc) < until.astimezone(timezone.utc)
+        except (TypeError, ValueError, OverflowError):
+            return False
+
+    @staticmethod
+    def cryptocompare_cooldown_seconds(rate_limit, now=None):
+        """Estimate reset time from CryptoCompare calls_made/max_calls counters."""
+        now = now or datetime.now(timezone.utc)
+        if now.tzinfo is None:
+            now = now.replace(tzinfo=timezone.utc)
+        now = now.astimezone(timezone.utc)
+        if not isinstance(rate_limit, dict):
+            return 60.0
+        made = rate_limit.get('calls_made') or {}
+        maximum = rate_limit.get('max_calls') or {}
+        windows = {
+            'second': max(1.0, 1.0 - now.microsecond / 1_000_000),
+            'minute': max(1.0, 60.0 - now.second - now.microsecond / 1_000_000),
+            'hour': max(1.0, 3600.0 - now.minute * 60 - now.second - now.microsecond / 1_000_000),
+            'day': max(1.0, (now.replace(hour=0, minute=0, second=0, microsecond=0) + timedelta(days=1) - now).total_seconds()),
+        }
+        next_month = (now.replace(day=28) + timedelta(days=4)).replace(day=1, hour=0, minute=0, second=0, microsecond=0)
+        windows['month'] = max(1.0, (next_month - now).total_seconds())
+        exhausted = []
+        for name, window_seconds in windows.items():
+            try:
+                if float(maximum.get(name, 0)) > 0 and float(made.get(name, 0)) >= float(maximum[name]):
+                    exhausted.append(window_seconds)
+            except (TypeError, ValueError):
+                continue
+        return max(exhausted) + 1.0 if exhausted else 60.0
 
     def seconds_until_slot(self, provider, min_interval_seconds, now=None):
         """Return the delay needed to respect a provider's request pacing."""
