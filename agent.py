@@ -115,9 +115,11 @@ def _log_api_usage_summary():
     for provider, item in API_USAGE.snapshot().get('providers', {}).items():
         daily = item.get('daily', {}).get(today, {})
         logger.info(
-            "API usage %s: requests=%s, HTTP429=%s, quota_errors=%s, limits=%s",
+            "API usage %s: requests=%s, HTTP429=%s, quota_errors=%s, tokens=%s, limits=%s, quota_details=%s, blocked_until=%s",
             provider, daily.get('requests', 0), daily.get('http_429', 0),
-            daily.get('rate_limit_errors', 0), item.get('last_limits', {})
+            daily.get('rate_limit_errors', 0), daily.get('total_tokens', 0),
+            item.get('last_limits', {}), item.get('last_quota_details', {}),
+            item.get('blocked_until')
         )
 
 
@@ -2324,7 +2326,9 @@ def fetch_cryptocompare_data(name, interval='15m', range_period='1d'):
             api_error = str(payload.get('Message', payload))
             if any(token in api_error.lower() for token in ('rate limit', 'quota', 'limit exceeded')):
                 API_USAGE.record('cryptocompare', 200, resp.headers, error=api_error, count_request=False)
-                cooldown = API_USAGE.cryptocompare_cooldown_seconds(payload.get('RateLimit') or {})
+                rate_limit = payload.get('RateLimit') or {}
+                API_USAGE.record_quota_details('cryptocompare', rate_limit)
+                cooldown = API_USAGE.cryptocompare_cooldown_seconds(rate_limit)
                 API_USAGE.block_provider('cryptocompare', cooldown, reason='CryptoCompare quota exhausted')
             log_data_error('cryptocompare', name, fsym,
                             f"API zwróciło błąd: {api_error}")
@@ -3017,7 +3021,9 @@ def call_groq(system_prompt, user_prompt, temperature=0.3, max_tokens=800):
     if resp is None:
         return None
     try:
-        return resp.json()['choices'][0]['message']['content']
+        result = resp.json()
+        API_USAGE.record_token_usage('groq', result.get('usage', {}))
+        return result['choices'][0]['message']['content']
     except (KeyError, IndexError, TypeError) as e:
         logger.warning(f"Błąd parsowania odpowiedzi Groq: {e}")
         return None
@@ -3059,7 +3065,9 @@ def call_groq_vision(system_prompt, user_prompt, images_base64, temperature=0.3,
     if resp is None:
         return None
     try:
-        return resp.json()['choices'][0]['message']['content']
+        result = resp.json()
+        API_USAGE.record_token_usage('groq', result.get('usage', {}))
+        return result['choices'][0]['message']['content']
     except (KeyError, IndexError, TypeError) as e:
         logger.warning(f"Błąd parsowania odpowiedzi Groq Vision: {e}")
         return None
