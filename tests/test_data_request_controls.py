@@ -65,6 +65,34 @@ class APIUsageMonitorTests(unittest.TestCase):
             self.assertEqual(item['requests'], 0)
             self.assertEqual(item['rate_limit_errors'], 1)
 
+    def test_http_429_persists_retry_after_cooldown(self):
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / 'usage.json'
+            monitor = APIUsageMonitor(str(path))
+            before = datetime.now(timezone.utc)
+            monitor.record('groq', 429, {'Retry-After': '56'})
+            reloaded = APIUsageMonitor(str(path))
+            item = reloaded.snapshot()['providers']['groq']
+            blocked_until = datetime.fromisoformat(item['blocked_until'])
+            self.assertGreaterEqual((blocked_until - before).total_seconds(), 55)
+            self.assertTrue(reloaded.is_blocked('groq'))
+
+    def test_cryptocompare_quota_uses_longest_exhausted_window(self):
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / 'usage.json'
+            monitor = APIUsageMonitor(str(path))
+            now = datetime(2026, 12, 5, 12, 0, tzinfo=timezone.utc)
+            rate_limit = {
+                'calls_made': {'second': 2, 'minute': 2, 'hour': 2, 'day': 4, 'month': 50},
+                'max_calls': {'second': 50, 'minute': 2000, 'hour': 100000, 'day': 4, 'month': 100},
+            }
+            cooldown = monitor.cryptocompare_cooldown_seconds(rate_limit, now=now)
+            self.assertGreater(cooldown, 11 * 3600)
+            monitor.block_provider('cryptocompare', cooldown, reason='daily quota exhausted', now=now)
+            reloaded = APIUsageMonitor(str(path))
+            self.assertTrue(reloaded.is_blocked('cryptocompare', now=now))
+            self.assertFalse(reloaded.is_blocked('cryptocompare', now=now + timedelta(days=1)))
+
     def test_twelvedata_pacing_waits_until_eight_seconds_after_last_call(self):
         with tempfile.TemporaryDirectory() as directory:
             monitor = APIUsageMonitor(str(Path(directory) / 'usage.json'))
