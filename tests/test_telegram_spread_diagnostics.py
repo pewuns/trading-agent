@@ -63,7 +63,8 @@ class NotificationAndSpreadRegressionTests(unittest.TestCase):
 class GroqConnectivityRegressionTests(unittest.TestCase):
     def test_http_429_stops_without_retrying_or_sleeping(self):
         first = type("Response", (), {"status_code": 429, "headers": {"Retry-After": "7"}})()
-        with patch.object(agent.requests, "post", return_value=first) as post, \
+        with patch.object(agent.API_USAGE, "is_blocked", return_value=False), \
+                patch.object(agent.requests, "post", return_value=first) as post, \
                 patch.object(agent.time, "sleep") as sleep:
             response = agent.http_post_with_retry(
                 "https://api.groq.com/openai/v1/chat/completions",
@@ -78,7 +79,8 @@ class GroqConnectivityRegressionTests(unittest.TestCase):
             "status_code": 404, "headers": {},
             "json": lambda self: {"error": {"code": "model_not_found"}},
         })()
-        with patch.object(agent.requests, "post", return_value=response) as post, \
+        with patch.object(agent.API_USAGE, "is_blocked", return_value=False), \
+                patch.object(agent.requests, "post", return_value=response) as post, \
                 patch.object(agent.time, "sleep") as sleep:
             self.assertIsNone(agent.http_post_with_retry("https://api.groq.com/openai/v1/chat/completions"))
         post.assert_called_once()
