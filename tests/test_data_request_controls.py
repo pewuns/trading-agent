@@ -60,7 +60,7 @@ class APIUsageMonitorTests(unittest.TestCase):
     def test_quota_body_event_does_not_double_count_http_request(self):
         with tempfile.TemporaryDirectory() as directory:
             monitor = APIUsageMonitor(str(Path(directory) / 'usage.json'))
-            monitor.record('twelvedata', 200, {}, error='API credits limit exceeded', count_request=False)
+            monitor.record('twelvedata', 200, {}, error='You have run out of API credits', count_request=False)
             item = monitor.snapshot()['providers']['twelvedata']
             self.assertEqual(item['requests'], 0)
             self.assertEqual(item['rate_limit_errors'], 1)

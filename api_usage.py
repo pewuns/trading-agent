@@ -42,7 +42,7 @@ class APIUsageMonitor:
         daily = item.setdefault('daily', {}).setdefault(now.strftime('%Y-%m-%d'), {'requests': 0, 'http_429': 0, 'http_errors': 0, 'rate_limit_errors': 0})
         if count_request:
             daily['requests'] += 1
-        is_rate_limit = status == 429 or any(token in str(error or '').lower() for token in ('rate limit', 'rate_limit', 'quota exceeded', 'limit exceeded'))
+        is_rate_limit = status == 429 or any(token in str(error or '').lower() for token in ('rate limit', 'rate_limit', 'quota', 'credits', 'limit exceeded'))
         if count_request and status == 429:
             item['http_429'] += 1
             daily['http_429'] += 1
