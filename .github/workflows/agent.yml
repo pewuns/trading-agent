@@ -83,7 +83,6 @@ jobs:
         # powiadomienia i uczy osobne kopie wag/statystyk. Ręczne uruchomienie
         # (workflow_dispatch) pozwala wybrać 'live'.
         AGENT_MODE: ${{ github.event.inputs.agent_mode || 'shadow' }}
-        # XTB (opcjonalnie - tylko realny spread, NIE ceny/świece):
       run: python agent.py
 
     - name: Encrypt updated runtime state
@@ -109,7 +108,7 @@ jobs:
           macro_data_history.jsonl macro_state.json daily_scores_cache.json \
           shadow_daily_scores_cache.json chart_ai_state.json market_analysis_history.jsonl \
           vision_forecasts.jsonl morning_report_state.json market_schedule_state.json \
-          cryptocompare_cache.json twelvedata_cache.json \
+          api_usage.json price_request_cache.json \
           data_fetch_errors.jsonl near_miss_log.jsonl near_miss_log_summary.jsonl \
           shadow_near_miss_log.jsonl shadow_near_miss_log_summary.jsonl \
           shadow_scoring_log_summary.jsonl
