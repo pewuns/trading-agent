@@ -77,7 +77,7 @@ All 18 market/strategy combinations meet the configured minimum sample threshold
 ## Cost model and limitations
 
 - Long entries use ASK and exits BID; short entries use BID and exits ASK. Dukascopy spread is embedded in the execution prices rather than approximated with a fixed bps cost.
-- XTB Standard commission and daily financing assumptions come from `xtb_costs.json`. Financing uses UTC date-boundary rollover as a proxy.
+- XTB Standard commission and daily financing assumptions come from `cost_assumptions.json`. Financing uses UTC date-boundary rollover as a proxy.
 - **Slippage and currency conversion are excluded.** Reports set `costs_complete=false`; this is not a complete XTB-cost backtest or a reconstruction of actual XTB executions.
 - Dukascopy quotes are external CFD/market quotes and may differ from XTB prices, especially for index and crypto CFDs.
 - Only four expanding OOS folds were used. Although each market/strategy has >100 selected trades, more independent dates and market regimes are needed.

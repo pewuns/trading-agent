@@ -37,7 +37,7 @@ def generate_synthetic_data(n=500, seed=7, drift=0.0, volatility=0.5):
     self-testu tego skryptu. Wyniki na danych syntetycznych NIE mówią nic
     o realnej skuteczności strategii - służą tylko do sprawdzenia, że kod
     backtestu działa mechanicznie poprawnie. Do prawdziwej oceny strategii
-    użyj rzeczywistych danych historycznych (np. z Yahoo Finance/XTB)."""
+    użyj rzeczywistych danych historycznych (np. z Yahoo Finance lub zewnętrznego dostawcy BID/ASK)."""
     rnd = random.Random(seed)
     price = 100.0
     bars = []
@@ -291,9 +291,9 @@ def print_report(results):
 
 def fetch_and_backtest_yahoo(market_name, interval='60m', range_period='2y',
                               thresholds=(0.5, 0.6, 0.7, 0.8, 0.9), **run_backtest_kwargs):
-    """Odpowiednik fetch_and_backtest_xtb, ale przez Yahoo Finance
+    """Pobiera dane Yahoo Finance do backtestu
     (get_market_data z trading_bot.py) - przydatne do porównania z wynikami
-    z XTB, albo gdy nie masz jeszcze skonfigurowanego konta XTB."""
+    z zewnętrznego dostawcy, albo gdy nie masz jeszcze skonfigurowanego źródła BID/ASK."""
     market_info = tb.MARKETS.get(market_name)
     if not market_info:
         raise ValueError(f"Nieznany rynek '{market_name}'. Dostępne: {list(tb.MARKETS.keys())}")

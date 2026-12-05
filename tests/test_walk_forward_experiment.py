@@ -184,7 +184,7 @@ class AssumedCostModelTests(unittest.TestCase):
             0.5, 1, 0.0, cost_profile=profile)
         self.assertEqual(result['n_trades'], 0)
 
-    def test_external_bid_ask_proxy_uses_executable_sides_and_xtb_financing_without_claiming_complete_costs(self):
+    def test_external_bid_ask_proxy_uses_executable_sides_and_static_financing_assumptions_without_claiming_complete_costs(self):
         from walk_forward_experiment import calculate_external_quote_cost
         profile = {'financing_daily_pct': {'long': -0.01, 'short': 0.02},
                    'commission_bps_per_side': 0.0, 'slippage_bps_per_side': None}

@@ -20,3 +20,10 @@ def interval_slot(interval, now=None):
 
 def interval_cache_is_fresh(interval, age_seconds):
     return 0 <= age_seconds <= MAX_CACHE_AGE_SECONDS[interval]
+
+
+def request_slot_due(interval, current_slot, previous_slot):
+    """Return true only for the first attempt in a UTC cadence slot."""
+    if interval not in MAX_CACHE_AGE_SECONDS:
+        raise ValueError(f'Unsupported scheduled interval: {interval}')
+    return current_slot != previous_slot

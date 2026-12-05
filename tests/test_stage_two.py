@@ -28,15 +28,6 @@ class StageTwoTests(unittest.TestCase):
         self.assertGreater(indicators['ema50'], indicators['ema200'])
         self.assertIsNotNone(indicators['macd_histogram'])
 
-    def test_forex_refresh_uses_utc_quarter_hour_hour_and_daily_slots(self):
-        utc = pytz.utc
-        self.assertEqual(agent.forex_intervals_for_now(utc.localize(datetime(2026, 12, 3, 10, 0))), ['15m', '60m'])
-        self.assertEqual(agent.forex_intervals_for_now(utc.localize(datetime(2026, 12, 3, 10, 15))), ['15m'])
-        self.assertEqual(agent.forex_intervals_for_now(utc.localize(datetime(2026, 12, 3, 10, 30))), ['15m'])
-        self.assertEqual(agent.forex_intervals_for_now(utc.localize(datetime(2026, 12, 3, 10, 45))), ['15m'])
-        self.assertEqual(agent.forex_intervals_for_now(utc.localize(datetime(2026, 12, 3, 11, 0))), ['15m', '60m'])
-        self.assertEqual(agent.forex_intervals_for_now(utc.localize(datetime(2026, 12, 3, 0, 0))), ['15m', '60m', '1d'])
-
     def test_shadow_mode_learns_with_separate_feature_flags(self):
         shadow = config.FEATURES[config.RunMode.SHADOW]
         self.assertTrue(shadow['update_learned_weights'])
@@ -224,85 +215,66 @@ class StageTwoTests(unittest.TestCase):
         self.assertFalse(agent.passes_spread_cost_filters(4.0, 2.99, 1.0))
         self.assertFalse(agent.passes_spread_cost_filters(4.0, 3.0, None))
 
-    def test_429_retry_after_header_controls_retry_delay(self):
+    def test_http_get_stops_after_first_429_to_avoid_quota_amplification(self):
         rate_limited = SimpleNamespace(
-            status_code=429,
-            text='rate limited',
-            headers={'Retry-After': '7'},
-        )
-        success = SimpleNamespace(status_code=200)
-        with patch.object(agent.requests, 'get', side_effect=[rate_limited, success]), \
-                patch.object(agent.time, 'sleep') as sleep:
-            response, error = agent.http_get_with_retry(
-                'https://example.test/data', retries=2
-            )
-        self.assertIs(response, success)
-        self.assertIsNone(error)
-        sleep.assert_called_once_with(7.0)
-
-    def test_long_429_retry_after_does_not_retry_early(self):
-        rate_limited = SimpleNamespace(
-            status_code=429,
-            text='rate limited',
-            headers={'Retry-After': '1800'},
+            status_code=429, text='rate limited', headers={'Retry-After': '7'},
         )
         with patch.object(agent.requests, 'get', return_value=rate_limited) as get, \
                 patch.object(agent.time, 'sleep') as sleep:
             response, error = agent.http_get_with_retry(
-                'https://example.test/data', retries=3
+                'https://api.twelvedata.com/time_series', retries=3
             )
         self.assertIsNone(response)
         self.assertIn('HTTP 429', error)
         get.assert_called_once()
         sleep.assert_not_called()
 
+    def test_groq_post_stops_after_first_429(self):
+        rate_limited = SimpleNamespace(
+            status_code=429, text='rate limited', headers={'Retry-After': '7'},
+        )
+        with patch.object(agent.requests, 'post', return_value=rate_limited) as post, \
+                patch.object(agent.time, 'sleep') as sleep:
+            response = agent.http_post_with_retry(
+                'https://api.groq.com/openai/v1/chat/completions', retries=3
+            )
+        self.assertIsNone(response)
+        post.assert_called_once()
+        sleep.assert_not_called()
+
     def test_missing_cryptocompare_key_is_logged_once(self):
         with patch.object(agent, 'CRYPTOCOMPARE_API_KEY', ''), \
                 patch.object(agent, '_MISSING_API_KEYS_LOGGED', set()), \
-                patch.object(agent, '_get_cryptocompare_cached', return_value=None), \
                 patch.object(agent, 'log_data_error') as log_error:
             agent.fetch_cryptocompare_data('BITCOIN')
             agent.fetch_cryptocompare_data('ETHEREUM')
         log_error.assert_called_once()
 
-    def test_twelvedata_missing_key_uses_only_fresh_cache(self):
-        now = datetime.now(pytz.utc)
-        cached_data = {'prices': [1.0]}
-        cache = {
-            'EUR/USD': {
-                '15m': {
-                    'cached_at': now.isoformat(),
-                    'data': cached_data,
-                }
-            }
-        }
+    def test_twelvedata_missing_key_does_not_reuse_provider_local_cache(self):
         with patch.object(agent, 'TWELVEDATA_API_KEY', ''), \
-                patch.object(agent, '_MISSING_API_KEYS_LOGGED', set()), \
-                patch.object(agent, '_load_twelvedata_cache', return_value=cache), \
-                patch.object(agent, 'log_data_error'):
-            self.assertEqual(
-                agent.fetch_twelvedata_data('EUR/USD', '15m'),
-                cached_data,
-            )
+                patch.object(agent, '_MISSING_API_KEYS_LOGGED', set()):
+            self.assertIsNone(agent.fetch_twelvedata_data('EUR/USD', '15m'))
+
+    def test_15m_prefetch_runs_for_each_active_market(self):
+        markets = {
+            'EUR/USD': {'symbol': 'EURUSD=X', 'session': 'EU_US'},
+            'BITCOIN': {'symbol': 'BTC-USD', 'session': '24_7'},
+            'S&P500': {'symbol': '^GSPC', 'session': 'US'},
+        }
+        with patch.object(agent, 'MARKETS', markets), \
+                patch.object(agent, 'is_session_active', side_effect=[True, True, False]), \
+                patch.object(agent, 'get_price_data', return_value=({'prices': [1]}, 'yahoo')) as fetch:
+            self.assertEqual(agent.prefetch_15m_candles(), 2)
+        self.assertEqual(fetch.call_count, 2)
+        self.assertTrue(all(call.args[2] == '15m' for call in fetch.call_args_list))
 
     def test_fifteen_minute_context_uses_five_day_yahoo_range(self):
         self.assertEqual(agent.TIMEFRAMES['15m']['range'], '5d')
         self.assertEqual(agent.DECISION_TIMEFRAMES, ('1h', '4h', '1d'))
 
-    def test_cryptocompare_cache_rejects_stale_intraday_data(self):
-        now = datetime.now(pytz.utc)
-        with tempfile.TemporaryDirectory() as directory:
-            path = Path(directory) / 'crypto-cache.json'
-            path.write_text(json.dumps({
-                'BITCOIN': {
-                    '15m': {
-                        'cached_at': (now - timedelta(minutes=31)).isoformat(),
-                        'data': {'prices': [100.0]},
-                    }
-                }
-            }))
-            with patch.object(agent, 'CRYPTOCOMPARE_CACHE_FILE', str(path)):
-                self.assertIsNone(agent._get_cryptocompare_cached('BITCOIN', '15m'))
+    def test_provider_local_cache_is_not_used_to_refresh_candle_age(self):
+        self.assertFalse(agent.interval_cache_is_fresh('15m', 31 * 60))
+        self.assertFalse(agent.interval_cache_is_fresh('60m', 91 * 60))
 
 
 if __name__ == '__main__':

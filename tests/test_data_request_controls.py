@@ -1,10 +1,10 @@
 import tempfile
 import unittest
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
-from data_request_controls import interval_slot, interval_cache_is_fresh
 from api_usage import APIUsageMonitor
+from data_request_controls import interval_slot, interval_cache_is_fresh, request_slot_due
 
 
 class DataRequestCadenceTests(unittest.TestCase):
@@ -31,6 +31,15 @@ class DataRequestCadenceTests(unittest.TestCase):
         self.assertFalse(interval_cache_is_fresh('15m', 3600))
         self.assertTrue(interval_cache_is_fresh('15m', 600))
 
+    def test_request_slot_is_not_due_twice(self):
+        self.assertTrue(request_slot_due('15m', '202612051000', None))
+        self.assertFalse(request_slot_due('15m', '202612051000', '202612051000'))
+        self.assertTrue(request_slot_due('15m', '202612051015', '202612051000'))
+
+    def test_daily_request_slot_is_once_per_utc_day(self):
+        self.assertFalse(request_slot_due('1d', '20261205', '20261205'))
+        self.assertTrue(request_slot_due('1d', '20261206', '20261205'))
+
 
 class APIUsageMonitorTests(unittest.TestCase):
     def test_records_requests_429_and_limit_headers_without_secrets(self):
@@ -47,6 +56,22 @@ class APIUsageMonitorTests(unittest.TestCase):
             self.assertEqual(result['http_429'], 1)
             self.assertEqual(result['last_limits']['remaining_requests'], '0')
             self.assertNotIn('authorization', str(result).lower())
+
+    def test_quota_body_event_does_not_double_count_http_request(self):
+        with tempfile.TemporaryDirectory() as directory:
+            monitor = APIUsageMonitor(str(Path(directory) / 'usage.json'))
+            monitor.record('twelvedata', 200, {}, error='API credits limit exceeded', count_request=False)
+            item = monitor.snapshot()['providers']['twelvedata']
+            self.assertEqual(item['requests'], 0)
+            self.assertEqual(item['rate_limit_errors'], 1)
+
+    def test_twelvedata_pacing_waits_until_eight_seconds_after_last_call(self):
+        with tempfile.TemporaryDirectory() as directory:
+            monitor = APIUsageMonitor(str(Path(directory) / 'usage.json'))
+            now = datetime.now(timezone.utc)
+            monitor.data['providers'] = {'twelvedata': {'last_request_at': (now - timedelta(seconds=3)).isoformat()}}
+            self.assertAlmostEqual(monitor.seconds_until_slot('twelvedata', 8, now=now), 5.0)
+            self.assertEqual(monitor.seconds_until_slot('twelvedata', 8, now=now + timedelta(seconds=8)), 0.0)
 
 
 if __name__ == '__main__':

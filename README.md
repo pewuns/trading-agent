@@ -42,7 +42,7 @@ Przed użyciem `live` przetestuj konfigurację w `shadow`. Tryb `shadow` nadal m
 ## Źródła danych i integracje
 
 - **Ceny OHLCV:** Yahoo Finance jest źródłem dla indeksów, surowców i akcji; dla forexu głównym źródłem jest Twelve Data z fallbackiem do Yahoo Finance; dla kryptowalut głównym źródłem jest CryptoCompare z fallbackiem do Yahoo Finance.
-- **Spread:** opcjonalne dane bid/ask pobierane z XTB. Bez nich agent stosuje przybliżenie oparte na zmienności. XTB nie dostarcza głównych cen i nie jest używany do składania zleceń.
+- **Spread:** bot nie łączy się z API brokera i nie pobiera brokerowych kwotowań BID/ASK. Wskaźnik zmienności jest wyłącznie proxy, nie rzeczywistym spreadem.
 - **Newsy i makro:** zapytania newsowe oraz kanały RSS Investing.com i Trading Economics.
 - **AI:** Groq dla analizy tekstu i — gdy są dostępne wymagane biblioteki — wykresów.
 - **Powiadomienia:** Telegram Bot API.
@@ -95,9 +95,7 @@ Sekrety i ustawienia przekazuj przez zmienne środowiskowe. Nie wpisuj kluczy an
 | `TELEGRAM_CHAT_ID` | Nie | — | Odbiorca powiadomień Telegram. |
 | `GROQ_API_KEY` | Nie | — | Analiza newsów, makro i wykresów przez Groq. |
 | `TWELVEDATA_API_KEY` | Nie | — | Główne źródło danych dla forexu; bez niego używany jest fallback. |
-| `CRYPTOCOMPARE_API_KEY` | Nie | — | Dostęp do danych CryptoCompare; bez klucza używany jest świeży cache lub fallback Yahoo Finance. |
-| `XTB_LOGIN` / `XTB_PASSWORD` | Nie | — | Logowanie XTB wyłącznie po spread i/lub dane historyczne do backtestu. |
-| `XTB_ACCOUNT_TYPE` | Nie | `demo` | Typ połączenia XTB: `demo` lub `real`; nie włącza handlu. |
+| `CRYPTOCOMPARE_API_KEY` | Nie | — | Dostęp do danych CryptoCompare; bez klucza używany jest fallback Yahoo Finance. |
 | `ACCOUNT_SIZE` | Nie | `10000` | Kapitał używany do obliczeń wielkości pozycji. |
 | `RISK_PER_TRADE_PERCENT` | Nie | `1.0` | Bazowy procent ryzyka pozycji. |
 | `MAX_RISK_PERCENT_CAP` | Nie | `2.0` | Górny limit ryzyka dla obliczeń Kelly'ego. |
@@ -111,19 +109,16 @@ Wartości progów MTF i uczenia są konfigurowane w `config.py`; wśród ustawie
 
 ## GitHub Actions
 
-Workflow [`.github/workflows/agent.yml`](.github/workflows/agent.yml) uruchamia `agent.py` co 15 minut przez całą dobę, również w weekendy, aby monitorować otwarte sygnały kryptowalutowe poza zwykłymi godzinami analizy. Nowe rynki są analizowane tylko w dni robocze i w oknie 06:00–22:00 `Europe/Warsaw`. Możliwe jest też uruchomienie ręczne (`workflow_dispatch`) z wyborem trybu `shadow` lub `live`.
+Workflow uruchamia agenta co 15 minut przez całą dobę. Nowe rynki są analizowane w dni robocze, w oknie 06:00–22:00 Europe/Warsaw; otwarte pozycje są monitorowane również poza tym oknem. Dostępny jest ręczny `workflow_dispatch` z trybem `shadow` lub `live`. Wymagane sekrety: `TELEGRAM_TOKEN`, `TELEGRAM_CHAT_ID`, `GROQ_API_KEY`, `TWELVEDATA_API_KEY`; `CRYPTOCOMPARE_API_KEY` jest opcjonalny. Pobieranie świec jest ograniczone niezależnie dla każdego instrumentu i interwału: **15m raz na kwadrans, 60m raz na godzinę, 1d raz na dobę (sloty UTC)**. Nieudana próba również zużywa slot, więc kolejne funkcje w tym samym cyklu nie ponawiają zapytania do limitowanego dostawcy. W razie błędu wykorzystywany jest wyłącznie poprzedni snapshot, jeśli nadal mieści się w limicie świeżości; jego pierwotny czas pobrania nie jest odświeżany.
 
-W ustawieniach repozytorium dodaj wymagane dla wybranych funkcji sekrety Actions: `TELEGRAM_TOKEN`, `TELEGRAM_CHAT_ID`, `GROQ_API_KEY`, `TWELVEDATA_API_KEY`; opcjonalnie także `CRYPTOCOMPARE_API_KEY`, `XTB_LOGIN` i `XTB_PASSWORD`.
-
-Workflow zapisuje zmiany danych po każdym uruchomieniu (`git add -A` i commit); błędy commita lub `push` kończą uruchomienie niepowodzeniem, zamiast być maskowane. Cache Pythona jest ignorowany przez Git, natomiast pliki stanu JSON/JSONL pozostają wersjonowane, ponieważ agent wykorzystuje je jako pamięć między uruchomieniami.
+Workflow odtwarza i zapisuje stan agenta jako zaszyfrowany cache GitHub Actions (AES-256-CBC + HMAC-SHA256). Liczniki API (`api_usage.json`) i harmonogram/cache świec (`price_request_cache.json`) są częścią tego stanu. Każdy job loguje dzienne liczniki requestów, HTTP 429, błędy limitów oraz ostatnie dostępne nagłówki limitów Groq, CryptoCompare i Twelve Data. Odpowiedź 429 kończy próby danego dostawcy w bieżącym cyklu, aby nie mnożyć zapytań.
 
 ## Backtesty i testowanie
 
 - `backtest_mtf.py` udostępnia `run_backtest_mtf_yahoo(market_name, range_period='2y')`, który pobiera dane z Yahoo Finance i wykonuje backtest MTF. Funkcja wymaga połączenia z Internetem; wyniki zapisuje do `backtest_results.json`.
 - `signal_engine.py` zawiera niezależny model-cień oraz funkcje generowania sygnałów i symulacji.
-- `test_xtb_backtest.py` jest ręcznym skryptem integracyjnym wymagającym danych logowania XTB i nie jest automatycznym zestawem testów.
 
-**Znane ograniczenie:** `backtest.py` importuje moduł `trading_bot`, którego nie ma w repozytorium (główna implementacja znajduje się w `agent.py`). W związku z tym `backtest.py` i oparty na nim `test_xtb_backtest.py` wymagają naprawienia importu przed uruchomieniem. Backtest MTF jest osobnym modułem i importuje `agent.py`.
+**Znane ograniczenie:** `backtest.py` importuje moduł `trading_bot`, którego nie ma w repozytorium (główna implementacja znajduje się w `agent.py`). Backtest MTF jest osobnym modułem i importuje `agent.py`.
 
 Backtesty są symulacją historyczną, a nie dowodem przyszłej skuteczności. Zwróć uwagę na ograniczenia źródła danych, synchronizacji interwałów, kosztów transakcyjnych i założeń symulacji. Dane syntetyczne służą wyłącznie do sprawdzenia mechaniki kodu.
 
@@ -142,7 +137,7 @@ Backtesty są symulacją historyczną, a nie dowodem przyszłej skuteczności. Z
 | `requirements.txt` | Zależności Pythona. |
 | `.github/workflows/agent.yml` | Harmonogram i ręczne uruchamianie agenta w GitHub Actions. |
 
-Pliki JSON i JSONL w katalogu głównym przechowują m.in. aktywną historię sygnałów (`signals_history.json`), archiwum zdarzeń sygnałów (`signal_archive.jsonl`), cache danych, pamięć agenta, wagi modelu, wyniki i logi. W `shadow` rejestr pozycji, archiwum, pamięć AI, magazyn cech, wyniki, wagi, próg, circuit breaker oraz logi i kolejka near-miss są odseparowane (m.in. `shadow_signals_history.json`, `shadow_signal_archive.jsonl`, `shadow_performance_stats.json` oraz pliki `shadow_*`); kopie wag są inicjalizowane z istniejącego stanu produkcyjnego, a próg uczy się według expectancy netto w R, nie samego win-rate. Kierunek sygnału wynika z interwałów 1h/4h/1d, a 1h ATR wyznacza SL/TP. Kandydat jest odrzucany, jeśli TP jest krótsze niż 3× szacowanego spreadu albo SL krótsze niż 4× spreadu. Przy zamknięciu od wyniku brutto odejmowany jest jeden pełny szacowany spread; gdy XTB nie dostarcza spreadu, agent używa proxy zmienności, które nie jest rzeczywistym kosztem transakcyjnym. Near-miss jest czyszczony po 48 godzinach, ograniczony do 5000 wpisów i zapisywany wsadowo raz na cykl w zwartym JSON. Szczegółowe logi błędów, near-miss i shadow scoring są archiwizowane jako artefakt każdego uruchomienia GitHub Actions z retencją 30 dni, a nie commitowane do repozytorium. Przy pracy na trwałym checkoutcie szczegóły starsze niż 30 dni są agregowane dziennie (błędy według źródła i rodzaju, scoring według kierunku/modelu) do plików `*_summary.jsonl`; podsumowania starsze niż 365 dni są usuwane. Rotacja działa raz dziennie na starcie agenta, również w weekendy i poza godzinami rynku.
+Pliki JSON i JSONL w katalogu głównym przechowują m.in. aktywną historię sygnałów (`signals_history.json`), archiwum zdarzeń sygnałów (`signal_archive.jsonl`), cache danych, pamięć agenta, wagi modelu, wyniki i logi. W `shadow` rejestr pozycji, archiwum, pamięć AI, magazyn cech, wyniki, wagi, próg, circuit breaker oraz logi i kolejka near-miss są odseparowane (m.in. `shadow_signals_history.json`, `shadow_signal_archive.jsonl`, `shadow_performance_stats.json` oraz pliki `shadow_*`); kopie wag są inicjalizowane z istniejącego stanu produkcyjnego, a próg uczy się według expectancy netto w R, nie samego win-rate. Kierunek sygnału wynika z interwałów 1h/4h/1d, a 1h ATR wyznacza SL/TP. Kandydat jest odrzucany, jeśli TP jest krótsze niż 3× szacowanego spreadu albo SL krótsze niż 4× spreadu. Przy zamknięciu od wyniku brutto odejmowany jest jeden pełny szacowany koszt spreadu; agent nie pobiera kwotowań od brokera, a proxy zmienności nie jest rzeczywistym kosztem transakcyjnym. Near-miss jest czyszczony po 48 godzinach, ograniczony do 5000 wpisów i zapisywany wsadowo raz na cykl w zwartym JSON. Szczegółowe logi błędów, near-miss i shadow scoring są archiwizowane jako artefakt każdego uruchomienia GitHub Actions z retencją 30 dni, a nie commitowane do repozytorium. Przy pracy na trwałym checkoutcie szczegóły starsze niż 30 dni są agregowane dziennie (błędy według źródła i rodzaju, scoring według kierunku/modelu) do plików `*_summary.jsonl`; podsumowania starsze niż 365 dni są usuwane. Rotacja działa raz dziennie na starcie agenta, również w weekendy i poza godzinami rynku.
 
 ## Licencja
 
@@ -278,7 +273,7 @@ Przykładowy format:
 }
 ```
 
-Wartości powyżej są wyłącznie przykładowe — nie są danymi brokera XTB ani
+Wartości powyżej są wyłącznie przykładowe — nie są danymi brokera ani
 potwierdzonymi kosztami instrumentów. Uzupełnij je na podstawie rzeczywistych
 warunków rachunku; brakujący profil używa `--cost-bps` i jest oznaczony jako
 fallback w raporcie.
@@ -296,7 +291,7 @@ a nie uśredniane z metryk foldów; krzywe kapitału foldów nie są sztucznie
 
 Ostatni eksperyment po dodaniu cech MTF jest zapisany w `walk_forward_reports_mtf/`.
 Wykorzystuje Yahoo Finance fallback i testowy koszt 4 bps dla wszystkich rynków,
-więc nie jest kalibracją kosztów XTB. Wyniki pozostają eksploracyjne; adaptacyjny
+więc nie jest kalibracją kosztów brokera. Wyniki pozostają eksploracyjne; adaptacyjny
 model nie uzyskał przewagi na większości badanych rynków i nie jest aktywowany w bocie.
 Nowy eksperyment S/R jest oddzielnym raportem generowanym w `walk_forward_reports/`;
 nie należy utożsamiać go ze starszym snapshotem `walk_forward_reports_mtf/`.
@@ -323,45 +318,21 @@ kierunku, odległości od stref w ATR oraz listę interwałów, które faktyczni
 wniosły wkład. Score jest zapisywany w sygnale i kontrolowanym zbiorze, ale
 nie trafia do produkcyjnego wektora cech ani do bieżącego scoringu.
 
-### Snapshot kosztów XTB
+### Tabela przyjętych założeń kosztowych
 
-`xtb_costs.json` przechowuje snapshot warunków XTB Standard dla sześciu instrumentów
-używanych w eksperymentach (EURUSD, US500, DE40, GOLD, BITCOIN, ETHEREUM).
-Zawiera dzienne stawki finansowania long/short z tabeli swapów XTB. Spread w
-specyfikacji XTB jest zmienny, dlatego `spread_bps` pozostaje `null`; do
-wiarygodnego backtestu należy pobrać rzeczywisty bid/ask dla danego instrumentu
-lub odtworzyć historyczny spread. `slippage_bps_per_side` również pozostaje
-`null`, ponieważ XTB nie publikuje w tej tabeli stałej wartości poślizgu.
-Prowizja CFD Standard jest zapisana jako 0 oddzielnie od spreadu. Stawki
-finansowania należy naliczać tylko za rollover, a nie automatycznie jako koszt
-każdej transakcji. Ten snapshot nie jest jeszcze automatycznie podpinany do
-walk-forward jako pełny koszt round-trip — brakujące spread/slippage nie mogą
-być zastępowane arbitralnym 4 bps.
-Dodatkowo snapshot zapisuje 0,5% marżę przewalutowania XTB. Należy ją
-uwzględniać tylko wtedy, gdy waluta rachunku różni się od waluty rozliczenia
-wyniku instrumentu; jest wbudowana w kurs wymiany i nie może być bezwarunkowo
-doliczana do każdej transakcji.
+`cost_assumptions.json` jest jedynym zachowanym elementem dotyczącym wcześniejszych warunków brokera: statyczną tabelą historycznych założeń prowizyjnych i finansowania dla sześciu instrumentów. Nie ma klienta, API, logowania, pobierania spreadów ani integracji wykonawczej. Spread i poślizg pozostają `null`, ponieważ nie wynikają z tego zestawienia; muszą pochodzić z rzeczywistych kwotowań BID/ASK i danych wykonań. Prowizja i finansowanie są osobnymi składnikami; finansowanie należy naliczać tylko dla pozycji utrzymywanych przez rollover. Tabela zawiera także historyczne założenie marży przewalutowania 0,5%, stosowane wyłącznie wtedy, gdy waluta rachunku różni się od waluty rozliczenia instrumentu.
 
-### Model kosztów XTB w walk-forward
-
-`walk_forward_experiment.py` obsługuje teraz dwa rozdzielone tryby kosztów:
-
-- dotychczasowy, uproszczony koszt round-trip w bps (fallback / legacy),
-- szczegółowy profil XTB z `xtb_costs.json`.
-
-Tryb XTB nie zamienia zmiennego spreadu na stałą wartość ani nie utożsamia ATR/zmienności ze spreadem. Wymaga historycznych kwotowań bid/ask (`bid_open`, `ask_open`, `bid_close`, `ask_close`) i jawnego założenia poślizgu przez `--slippage-bps-per-side`. Ceny wykonania są liczone po ask przy kupnie i bid przy sprzedaży; prowizja Standard CFD jest osobnym składnikiem. Finansowanie jest liczone od nominału, zależnie od strony pozycji i liczby przekroczonych granic dat UTC. To na razie proxy, nie dokładny kalendarz rollover XTB: nie uwzględnia jeszcze strefy czasu serwera brokera ani potrójnych swapów.
-
-Przykład: `python walk_forward_experiment.py --cost-snapshot xtb_costs.json --slippage-bps-per-side 0.5`. Wartość 0.5 bps jest wyłącznie przykładowym założeniem użytkownika, nie daną XTB. Aktualny downloader Yahoo dostarcza OHLC bez historycznego bid/ask, więc uruchomienie trybu XTB na tych danych zakończy się czytelnym błędem zamiast podstawić fikcyjny spread. Koszty przewalutowania są celowo pominięte.
+Eksperyment może wczytać tabelę przez `--cost-snapshot cost_assumptions.json`. Brakujące spread i poślizg oznaczają, że wynik nie jest kompletnym backtestem kosztów wykonania.
 
 ### Import historycznych kwotowań BID/ASK do walk-forward
 
-XTB potwierdza, że dostęp do API został wyłączony 14.03.2025; bot nie może więc pobierać historycznych kwotowań bezpośrednio z API XTB. Zamiast nieoficjalnie odtwarzać zamknięte API, eksperyment obsługuje jawny import CSV z zewnętrznego źródła danych.
+Eksperyment obsługuje jawny import CSV z zewnętrznego źródła danych BID/ASK.
 
 Dla każdego rynku należy umieścić plik w katalogu pod nazwą wynikającą z symbolu, np. `EUR_USD.csv`, `S_P500.csv`, `DAX.csv`, `GOLD.csv`, `BITCOIN.csv`, `ETHEREUM.csv`. Wymagane kolumny: `timestamp`, `bid_open`, `bid_high`, `bid_low`, `bid_close`, `ask_open`, `ask_high`, `ask_low`, `ask_close`; `volume` jest opcjonalny. Znacznik czasu musi być epoką w sekundach/milisekundach albo datą ISO-8601 z jawną strefą czasu. Rekordy muszą być rosnące, bez duplikatów, a ASK nie może być niższy od BID.
 
-Przykład: `python walk_forward_experiment.py --markets 'EUR/USD' --bid-ask-dir ./market_quotes --bid-ask-source 'NAZWA_DOSTAWCY' --cost-snapshot xtb_costs.json --slippage-bps-per-side 0.5`. Świece wskaźnikowe powstają ze środka BID/ASK, natomiast symulacja wykonania korzysta z właściwej strony kwotowania. Nazwa zewnętrznego dostawcy trafia do raportu.
+Przykład: `python walk_forward_experiment.py --markets 'EUR/USD' --bid-ask-dir ./market_quotes --bid-ask-source 'NAZWA_DOSTAWCY' --cost-snapshot cost_assumptions.json --slippage-bps-per-side 0.5`. Świece wskaźnikowe powstają ze środka BID/ASK, natomiast symulacja wykonania korzysta z właściwej strony kwotowania. Nazwa zewnętrznego dostawcy trafia do raportu.
 
-**Istotne:** zewnętrzne BID/ASK nie są historycznymi kwotowaniami XTB. To proxy rynkowe, które może różnić się od spreadu XTB, szczególnie na CFD indeksowych i kryptowalutowych. Wynik należy opisywać jako backtest z zewnętrznym proxy BID/ASK i kosztami finansowania XTB, a nie jako wierną rekonstrukcję wykonania w XTB. Koszty przewalutowania pozostają wyłączone.
+**Istotne:** zewnętrzne BID/ASK są proxy rynkowym dostawcy danych, a nie kwotowaniami brokera. Wynik należy opisywać jako backtest z zewnętrznym proxy BID/ASK i zachowaną tabelą historycznych założeń finansowania. Koszty przewalutowania pozostają wyłączone.
 
 ## Dukascopy historical BID/ASK data
 
@@ -389,7 +360,7 @@ python3 walk_forward_experiment.py --markets 'EUR/USD' 'S&P500' DAX GOLD BITCOIN
 
 Configured Dukascopy IDs: EUR/USD `eurusd`, S&P500 `usa500idxusd`, DAX `deuidxeur`, GOLD `xauusd`, BITCOIN `btcusd`, ETHEREUM `ethusd`. Instrument IDs and earliest-data dates are listed in the [dukascopy-node instrument catalogue](https://www.dukascopy-node.app/instruments).
 
-**Data provenance limitation:** these are Dukascopy's own hourly CFD/market quote candles, not XTB historical quotes. They are useful as a consistent external BID/ASK proxy, but they must not be represented as XTB execution prices or used to claim exact historical XTB spreads. The downloader does not modify the XTB cost profile, infer XTB slippage, or include FX conversion. Hourly BID/ASK candle highs/lows are independently aggregated per side; they do not prove that the BID and ASK extrema occurred at the same instant.
+**Data provenance limitation:** these are Dukascopy's own hourly CFD/market quote candles, not broker historical quotes. They are useful as a consistent external BID/ASK proxy, but they must not be represented as broker execution prices or used to claim exact historical spreads. The downloader does not modify the retained cost profile, infer broker slippage, or include FX conversion. Hourly BID/ASK candle highs/lows are independently aggregated per side; they do not prove that the BID and ASK extrema occurred at the same instant.
 
 
 ### Dukascopy BID/ASK execution in walk-forward experiments
@@ -402,17 +373,17 @@ Example three-year download:
 python3 scripts/dukascopy_data.py --from 2024-01-01 --to 2026-12-04 --output-dir data/dukascopy
 ```
 
-To use Dukascopy executable quote sides together with the XTB snapshot's financing and commission values:
+To use Dukascopy executable quote sides together with the retained cost assumptions table's financing and commission values:
 
 ```bash
-python3 walk_forward_experiment.py --markets 'EUR/USD' 'S&P500' DAX GOLD BITCOIN ETHEREUM --bid-ask-dir data/dukascopy --bid-ask-source dukascopy --cost-snapshot xtb_costs.json --output-dir walk_forward_reports_dukascopy
+python3 walk_forward_experiment.py --markets 'EUR/USD' 'S&P500' DAX GOLD BITCOIN ETHEREUM --bid-ask-dir data/dukascopy --bid-ask-source dukascopy --cost-snapshot cost_assumptions.json --output-dir walk_forward_reports_dukascopy
 ```
 
-In this hybrid research mode, long trades enter at ASK and exit at BID; short trades enter at BID and exit at ASK. financing assumptions from the retained cost table and commission are applied separately. **Slippage and currency conversion are excluded**, so reports explicitly mark transaction costs as incomplete. This is a Dukascopy execution-price proxy with financing assumptions from the retained cost table assumptions, not an XTB historical execution backtest. The raw `/data/dukascopy/` download directory is ignored by Git and should be retained as a local data artifact rather than committed to source control.
+In this hybrid research mode, long trades enter at ASK and exit at BID; short trades enter at BID and exit at ASK. financing assumptions from the retained cost table and commission are applied separately. **Slippage and currency conversion are excluded**, so reports explicitly mark transaction costs as incomplete. This is a Dukascopy execution-price proxy with financing assumptions from the retained cost table, not a broker-specific historical execution backtest. The raw `/data/dukascopy/` download directory is ignored by Git and should be retained as a local data artifact rather than committed to source control.
 
 Latest 3-year Dukascopy BID/ASK experiment (2024-01-01 to 2026-12-03): see [`walk_forward_reports_dukascopy_extended_test_20261204/RESULTS.md`](walk_forward_reports_dukascopy_extended_test_20261204/RESULTS.md), using 1,000-bar OOS test windows. The earlier 250-bar test-window sensitivity run is retained in [`walk_forward_reports_dukascopy_20261204/RESULTS.md`](walk_forward_reports_dukascopy_20261204/RESULTS.md). Both include `summary.csv`, full `summary.json`, and a data-quality manifest. Raw quote CSVs remain local and Git-ignored.
 
-### Empirical XTB slippage calibration
+### Empirical execution slippage calibration
 
 Actual execution slippage must be measured from broker fills, not inferred from ATR, volatility, Dukascopy candles, or the spread. The calibration utility is intentionally offline and does not change the live or backtest cost model:
 
@@ -420,7 +391,7 @@ Actual execution slippage must be measured from broker fills, not inferred from 
 python slippage_calibration.py --input execution_fills.csv --output slippage_calibration.json --min-samples 30
 ```
 
-CSV columns: `timestamp` (timezone-aware ISO-8601), `instrument`, `side` (`buy`/`sell`), `reference_price`, `fill_price`, `order_id`. `reference_price` must be the executable quote observed when the order was submitted: ASK for a buy and BID for a sell. Positive slippage means adverse execution; negative means price improvement. The report provides median and P95 per instrument. It only marks an instrument qualified at 30+ fills and proposes the non-negative P95 as a conservative per-side estimate; it never writes `xtb_costs.json` or changes production costs automatically. Do not use candle closes or midpoint as the reference quote.
+CSV columns: `timestamp` (timezone-aware ISO-8601), `instrument`, `side` (`buy`/`sell`), `reference_price`, `fill_price`, `order_id`. `reference_price` must be the executable quote observed when the order was submitted: ASK for a buy and BID for a sell. Positive slippage means adverse execution; negative means price improvement. The report provides median and P95 per instrument. It only marks an instrument qualified at 30+ fills and proposes the non-negative P95 as a conservative per-side estimate; it never writes `cost_assumptions.json` or changes production costs automatically. Do not use candle closes or midpoint as the reference quote.
 
 
 ### Runtime state persistence and repository security

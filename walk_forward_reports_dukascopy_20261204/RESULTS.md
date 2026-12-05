@@ -58,7 +58,7 @@ Minimum evidence is at least 30 out-of-sample trades and 3 folds. Only BITCOIN a
 ## Cost model and limitations
 
 - Long entries use ASK and exits BID; short entries use BID and exits ASK. Dukascopy spread is embedded in execution prices, not approximated by a fixed bps charge.
-- XTB Standard commission and daily financing assumptions come from `xtb_costs.json`. Financing uses UTC date-boundary rollover as a proxy.
+- XTB Standard commission and daily financing assumptions come from `cost_assumptions.json`. Financing uses UTC date-boundary rollover as a proxy.
 - **Slippage and currency conversion are excluded.** Reports mark `costs_complete=false`; this is not a complete XTB-cost backtest or historical XTB execution reconstruction.
 - Dukascopy CFD quotes may differ from XTB prices, especially for index and crypto CFDs.
 - The expanding walk-forward has four OOS test windows per market. Despite three years of history, only around 30 selected trades per market pass the validation thresholds. This is too little to authorize production changes.

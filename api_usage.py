@@ -32,18 +32,24 @@ class APIUsageMonitor:
         except (OSError, ValueError):
             return {'providers': {}}
 
-    def record(self, provider, status, headers=None, error=None):
+    def record(self, provider, status, headers=None, error=None, count_request=True):
         providers = self.data.setdefault('providers', {})
-        item = providers.setdefault(provider, {'requests': 0, 'http_429': 0, 'http_errors': 0})
+        item = providers.setdefault(provider, {'requests': 0, 'http_429': 0, 'http_errors': 0, 'rate_limit_errors': 0})
         now = datetime.now(timezone.utc)
-        item['requests'] += 1
-        item['last_request_at'] = now.isoformat()
-        daily = item.setdefault('daily', {}).setdefault(now.strftime('%Y-%m-%d'), {'requests': 0, 'http_429': 0, 'http_errors': 0})
-        daily['requests'] += 1
-        if status == 429:
+        if count_request:
+            item['requests'] += 1
+            item['last_request_at'] = now.isoformat()
+        daily = item.setdefault('daily', {}).setdefault(now.strftime('%Y-%m-%d'), {'requests': 0, 'http_429': 0, 'http_errors': 0, 'rate_limit_errors': 0})
+        if count_request:
+            daily['requests'] += 1
+        is_rate_limit = status == 429 or any(token in str(error or '').lower() for token in ('rate limit', 'rate_limit', 'quota exceeded', 'limit exceeded'))
+        if count_request and status == 429:
             item['http_429'] += 1
             daily['http_429'] += 1
-        if status is not None and status >= 400:
+        if is_rate_limit:
+            item['rate_limit_errors'] = item.get('rate_limit_errors', 0) + 1
+            daily['rate_limit_errors'] = daily.get('rate_limit_errors', 0) + 1
+        if count_request and status is not None and status >= 400:
             item['http_errors'] += 1
             daily['http_errors'] += 1
         if headers:
@@ -54,6 +60,24 @@ class APIUsageMonitor:
         if error:
             item['last_error'] = str(error)[:200]
         self._save()
+
+    def seconds_until_slot(self, provider, min_interval_seconds, now=None):
+        """Return the delay needed to respect a provider's request pacing."""
+        item = self.data.get('providers', {}).get(provider, {})
+        last_request = item.get('last_request_at')
+        if not last_request:
+            return 0.0
+        try:
+            last = datetime.fromisoformat(last_request)
+            if last.tzinfo is None:
+                last = last.replace(tzinfo=timezone.utc)
+            current = now or datetime.now(timezone.utc)
+            if current.tzinfo is None:
+                current = current.replace(tzinfo=timezone.utc)
+            elapsed = (current - last.astimezone(timezone.utc)).total_seconds()
+            return max(0.0, float(min_interval_seconds) - elapsed)
+        except (TypeError, ValueError, OverflowError):
+            return 0.0
 
     def snapshot(self):
         return self.data

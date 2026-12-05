@@ -11,7 +11,7 @@ import agent
 
 
 class NotificationAndSpreadRegressionTests(unittest.TestCase):
-    def test_retired_xtb_api_client_is_not_exposed(self):
+    def test_broker_api_client_is_not_exposed(self):
         self.assertFalse(hasattr(agent, 'XTBClient'))
 
     def test_telegram_requires_semantic_ok_true(self):

@@ -12,7 +12,6 @@ import io
 import base64
 import tempfile
 import uuid
-from email.utils import parsedate_to_datetime
 import shutil
 from learning import LearningLedger
 from support_resistance import analyze_mtf_support_resistance
@@ -38,7 +37,7 @@ from data_sources import (
 )
 from backtest_engine import filter_closed_ohlcv
 from api_usage import APIUsageMonitor
-from data_request_controls import interval_slot, interval_cache_is_fresh
+from data_request_controls import interval_slot, interval_cache_is_fresh, request_slot_due
 
 # ============================================
 # LOGOWANIE (zamiast cichych `except: pass`)
@@ -109,6 +108,21 @@ HEARTBEAT_STATE_FILE = 'telegram_heartbeat_state.json'
 API_USAGE_FILE = 'api_usage.json'
 PRICE_REQUEST_CACHE_FILE = 'price_request_cache.json'
 API_USAGE = APIUsageMonitor(API_USAGE_FILE)
+
+
+def _log_api_usage_summary():
+    today = datetime.now(pytz.utc).strftime('%Y-%m-%d')
+    for provider, item in API_USAGE.snapshot().get('providers', {}).items():
+        daily = item.get('daily', {}).get(today, {})
+        logger.info(
+            "API usage %s: requests=%s, HTTP429=%s, quota_errors=%s, limits=%s",
+            provider, daily.get('requests', 0), daily.get('http_429', 0),
+            daily.get('rate_limit_errors', 0), item.get('last_limits', {})
+        )
+
+
+import atexit
+atexit.register(_log_api_usage_summary)
 
 
 def _near_miss_files_for_mode():
@@ -298,27 +312,16 @@ def http_get_with_retry(url, params=None, headers=None, timeout=10, retries=3, b
             provider = 'groq' if 'groq.com' in host else 'cryptocompare' if 'cryptocompare.com' in host else 'twelvedata' if 'twelvedata.com' in host else None
             if provider:
                 API_USAGE.record(provider, resp.status_code, resp.headers)
+                if resp.status_code == 429:
+                    logger.warning('API quota %s: HTTP 429; limit headers=%s', provider, {k: v for k, v in resp.headers.items() if 'limit' in k.lower() or 'retry' in k.lower()})
             if resp.status_code == 200:
                 return resp, None
             last_detail = f"HTTP {resp.status_code}: {resp.text[:150]}"
+            if resp.status_code == 429:
+                logger.warning('HTTP 429 dla %s; kończę próby w tym cyklu (Retry-After=%s).', provider or host, resp.headers.get('Retry-After'))
+                return None, last_detail
             logger.warning(f"HTTP {resp.status_code} dla {url} (próba {attempt + 1}/{retries})")
-            retry_after = resp.headers.get('Retry-After') if resp.status_code == 429 else None
             delay = backoff ** attempt
-            if retry_after:
-                try:
-                    delay = max(0.0, float(retry_after))
-                except ValueError:
-                    try:
-                        retry_at = parsedate_to_datetime(retry_after)
-                        delay = max(0.0, (retry_at - datetime.now(retry_at.tzinfo)).total_seconds())
-                    except (TypeError, ValueError, OverflowError):
-                        pass
-                if delay > 900.0:
-                    logger.warning(
-                        f"HTTP 429 dla {url}: Retry-After przekracza limit oczekiwania "
-                        f"({delay:.0f}s); pomijam kolejną próbę."
-                    )
-                    return None, last_detail
         except requests.RequestException as e:
             last_detail = f"{type(e).__name__}: {e}"
             logger.warning(f"Błąd sieci dla {url}: {e} (próba {attempt + 1}/{retries})")
@@ -330,21 +333,8 @@ def http_get_with_retry(url, params=None, headers=None, timeout=10, retries=3, b
     return None, (last_detail or 'nieznany błąd')
 
 
-def _retry_after_seconds(value):
-    if not value:
-        return None
-    try:
-        return max(0.0, float(value))
-    except (TypeError, ValueError):
-        try:
-            retry_at = parsedate_to_datetime(value)
-            return max(0.0, (retry_at - datetime.now(retry_at.tzinfo)).total_seconds())
-        except (TypeError, ValueError, OverflowError):
-            return None
-
-
 def http_post_with_retry(url, json_payload=None, headers=None, timeout=25, retries=3, backoff=1.5):
-    """Retry only transient failures; honor Retry-After and never retry permanent 4xx."""
+    """Retry transient failures; never retry HTTP 429 or permanent 4xx."""
     last_exc = None
     safe_url = re.sub(r'(https://api\.telegram\.org/bot)[^/]+', r'\1[REDACTED]', url)
     for attempt in range(retries):
@@ -354,19 +344,22 @@ def http_post_with_retry(url, json_payload=None, headers=None, timeout=25, retri
             provider = 'groq' if 'groq.com' in host else None
             if provider:
                 API_USAGE.record(provider, resp.status_code, resp.headers)
+                if resp.status_code == 429:
+                    logger.warning('API quota %s: HTTP 429; limit headers=%s', provider, {k: v for k, v in resp.headers.items() if 'limit' in k.lower() or 'retry' in k.lower()})
             if resp.status_code == 200:
                 return resp
             status = resp.status_code
-            if status == 429 or status >= 500:
-                delay = _retry_after_seconds(resp.headers.get('Retry-After')) if status == 429 else None
-                if delay is None:
-                    delay = (15.0 * (2 ** attempt)) if status == 429 else (backoff ** attempt)
+            if status == 429:
+                logger.warning('Groq HTTP 429; kończę próby w tym cyklu (Retry-After=%s).', resp.headers.get('Retry-After'))
+                return None
+            if status >= 500:
+                delay = backoff ** attempt
                 logger.warning(
                     f"HTTP {status} dla {safe_url} (próba {attempt + 1}/{retries}); "
                     f"ponowienie za {delay:.1f}s."
                 )
                 if delay > 900:
-                    logger.warning("Retry-After przekracza limit 900s; kończę ponawianie.")
+                    logger.warning("Limit czasu ponowienia przekroczony; kończę ponawianie.")
                     return None
             else:
                 try:
@@ -2271,56 +2264,6 @@ def send_daily_heartbeat(state_file=None, now=None):
 # Actions, nie do naprawienia bez zmiany regionu hostowania.
 CRYPTOCOMPARE_BASE_URL = "https://min-api.cryptocompare.com/data/v2"
 CRYPTOCOMPARE_API_KEY = os.environ.get('CRYPTOCOMPARE_API_KEY', '')  # wymagane od pewnego czasu nawet do danych historycznych
-CRYPTOCOMPARE_CACHE_FILE = 'cryptocompare_cache.json'
-CRYPTOCOMPARE_CACHE_MAX_AGE_HOURS = {
-    '5m': 0.25, '15m': 0.5, '60m': 2.0, '1d': 48.0,
-}
-
-
-def _load_cryptocompare_cache():
-    try:
-        with open(CRYPTOCOMPARE_CACHE_FILE, 'r', encoding='utf-8') as f:
-            return json.load(f)
-    except FileNotFoundError:
-        return {}
-    except (OSError, ValueError) as e:
-        logger.warning(f"Nie udało się wczytać {CRYPTOCOMPARE_CACHE_FILE}: {e}")
-        return {}
-
-
-def _save_cryptocompare_cache(cache):
-    temp_path = None
-    try:
-        with tempfile.NamedTemporaryFile(
-            mode='w', encoding='utf-8', dir=os.path.dirname(os.path.abspath(CRYPTOCOMPARE_CACHE_FILE)),
-            prefix='.cryptocompare-', suffix='.tmp', delete=False,
-        ) as f:
-            temp_path = f.name
-            json.dump(cache, f, ensure_ascii=False)
-            f.flush()
-            os.fsync(f.fileno())
-        os.replace(temp_path, CRYPTOCOMPARE_CACHE_FILE)
-    except OSError as e:
-        logger.error(f"Nie udało się zapisać {CRYPTOCOMPARE_CACHE_FILE}: {e}")
-        if temp_path and os.path.exists(temp_path):
-            os.unlink(temp_path)
-
-
-def _get_cryptocompare_cached(name, interval):
-    cached = _load_cryptocompare_cache().get(name, {}).get(interval)
-    if not cached:
-        return None
-    try:
-        age_hours = (
-            datetime.now(pytz.utc) - _as_utc_datetime(cached['cached_at'])
-        ).total_seconds() / 3600
-    except (KeyError, TypeError, ValueError, OverflowError):
-        return None
-    if 0 <= age_hours <= CRYPTOCOMPARE_CACHE_MAX_AGE_HOURS.get(interval, 1.0):
-        return cached.get('data')
-    return None
-
-
 def _cryptocompare_params(interval):
     """Zwraca (endpoint, aggregate, limit) dla CryptoCompare na podstawie
     interwału używanego w reszcie kodu. limit ma spory zapas ponad to, co
@@ -2352,7 +2295,7 @@ def fetch_cryptocompare_data(name, interval='15m', range_period='1d'):
         _log_missing_api_key_once(
             'cryptocompare', name, fsym, 'CRYPTOCOMPARE_API_KEY'
         )
-        return _get_cryptocompare_cached(name, interval)
+        return None
     endpoint, aggregate, limit = _cryptocompare_params(interval)
     if endpoint is None:
         log_data_error('cryptocompare', name, fsym, f'nieznany interwał {interval}')
@@ -2364,13 +2307,16 @@ def fetch_cryptocompare_data(name, interval='15m', range_period='1d'):
     resp, err = http_get_with_retry(url, params=params, headers=headers, timeout=10, retries=2)
     if resp is None:
         log_data_error('cryptocompare', name, fsym, err)
-        return _get_cryptocompare_cached(name, interval)
+        return None
     try:
         payload = resp.json()
         if payload.get('Response') != 'Success':
+            api_error = str(payload.get('Message', payload))
+            if any(token in api_error.lower() for token in ('rate limit', 'quota', 'limit exceeded')):
+                API_USAGE.record('cryptocompare', 200, resp.headers, error=api_error, count_request=False)
             log_data_error('cryptocompare', name, fsym,
-                            f"API zwróciło błąd: {payload.get('Message', payload)}")
-            return _get_cryptocompare_cached(name, interval)
+                            f"API zwróciło błąd: {api_error}")
+            return None
         rows = payload.get('Data', {}).get('Data', [])
         opens, highs, lows, closes, volumes, timestamps = [], [], [], [], [], []
         for r in rows:
@@ -2382,32 +2328,22 @@ def fetch_cryptocompare_data(name, interval='15m', range_period='1d'):
             timestamps.append(r.get('time'))
         if len(closes) < 10:
             log_data_error('cryptocompare', name, fsym, f'za mało świec w odpowiedzi ({len(closes)})')
-            return _get_cryptocompare_cached(name, interval)
+            return None
         result = {
             'prices': closes, 'highs': highs, 'lows': lows, 'volumes': volumes,
             'opens': opens, 'timestamps': timestamps,
         }
-        cache = _load_cryptocompare_cache()
-        cache.setdefault(name, {})[interval] = {
-            'cached_at': datetime.now(pytz.utc).isoformat(),
-            'data': result,
-        }
-        _save_cryptocompare_cache(cache)
         return result
     except (ValueError, KeyError, TypeError, json.JSONDecodeError) as e:
         log_data_error('cryptocompare', name, fsym, f'błąd parsowania: {e}')
-        return _get_cryptocompare_cached(name, interval)
+        return None
 
 
 # ============================================
 # Twelve Data - GŁÓWNE źródło cen dla forexu (6 par), Yahoo jako fallback.
 # ============================================
-# Darmowy plan Twelve Data: 8 kredytów/min, 800/dzień. Przy 6 parach x do 4
-# interwałów x pełnej rozdzielczości co 15 min przez 16h budżet zostałby
-# przekroczony ~10x (patrz wyliczenia w rozmowie) - stąd HARMONOGRAM
-# odświeżania (forex_intervals_for_now) zamiast pobierania wszystkiego za
-# każdym razem, plus CACHE (TWELVEDATA_CACHE_FILE) do zwracania ostatnio
-# pobranych danych dla interwałów, które w tym cyklu nie są "w kolejce".
+# Harmonogram requestów jest wspólny dla wszystkich dostawców i egzekwowany
+# przez get_price_data: 15m co kwadrans, 60m co godzinę, 1d raz na dobę.
 FOREX_SYMBOLS = {  # nazwa w MARKETS -> symbol Twelve Data (ten sam format co nazwa)
     'EUR/USD': 'EUR/USD', 'USD/JPY': 'USD/JPY', 'GBP/USD': 'GBP/USD',
     'USD/CHF': 'USD/CHF', 'AUD/USD': 'AUD/USD', 'USD/CAD': 'USD/CAD',
@@ -2415,151 +2351,78 @@ FOREX_SYMBOLS = {  # nazwa w MARKETS -> symbol Twelve Data (ten sam format co na
 TWELVEDATA_INTERVAL_MAP = {'5m': '5min', '15m': '15min', '60m': '1h', '1d': '1day'}
 TWELVEDATA_OUTPUTSIZE = {'5m': 100, '15m': 100, '60m': 300, '1d': 120}
 TWELVEDATA_BASE_URL = "https://api.twelvedata.com/time_series"
-TWELVEDATA_CACHE_FILE = 'twelvedata_cache.json'
-TWELVEDATA_CACHE_MAX_AGE_HOURS = {'5m': 0.25, '15m': 0.75, '60m': 3.0, '1d': 48.0}
-
-
-def _cycle_index_for_now(now=None):
-    """Który to (zaokrąglony w dół do 15 min) cykl od TRADING_WINDOW_START.
-    Zaokrąglenie w dół sprawia, że spóźniony cykl GitHub Actions (cron nie
-    gwarantuje dokładnego wykonania co 15 min) trafia w ten sam "logiczny"
-    slot, co planowany - zamiast się rozjeżdżać. Zwraca None poza oknem
-    TRADING_WINDOW_START..TRADING_WINDOW_END."""
-    now = now or datetime.now(TIMEZONE)
-    total_min = now.hour * 60 + now.minute
-    start_min = TRADING_WINDOW_START[0] * 60 + TRADING_WINDOW_START[1]
-    end_min = TRADING_WINDOW_END[0] * 60 + TRADING_WINDOW_END[1]
-    if total_min < start_min or total_min >= end_min:
-        return None
-    return (total_min - start_min) // CYCLE_MINUTES
-
-
-def forex_intervals_for_now(now=None):
-    """Twelve Data intervals due at UTC quarter/hour/day boundaries during FX session."""
-    now = now or datetime.now(pytz.utc)
-    utc_now = now.astimezone(pytz.utc)
-    ny_now = utc_now.astimezone(pytz.timezone('America/New_York'))
-    if not is_market_open({'type': 'forex', 'session': 'EU_US'}, ny_now):
-        return []
-    intervals = []
-    if utc_now.minute % 15 == 0:
-        intervals.append('15m')
-    if utc_now.minute == 0:
-        intervals.append('60m')
-    if utc_now.hour == 0 and utc_now.minute == 0:
-        intervals.append('1d')
-    return intervals
-
-
-def _load_twelvedata_cache():
-    try:
-        if os.path.exists(TWELVEDATA_CACHE_FILE):
-            with open(TWELVEDATA_CACHE_FILE, 'r', encoding='utf-8') as f:
-                return json.load(f)
-    except Exception as e:
-        logger.warning(f"Nie udało się wczytać {TWELVEDATA_CACHE_FILE}: {e}")
-    return {}
-
-
-def _save_twelvedata_cache(cache):
-    try:
-        with open(TWELVEDATA_CACHE_FILE, 'w', encoding='utf-8') as f:
-            json.dump(cache, f, ensure_ascii=False)
-    except Exception as e:
-        logger.error(f"Nie udało się zapisać {TWELVEDATA_CACHE_FILE}: {e}")
-
-
-def _get_twelvedata_cached(market_cache, name, symbol, interval):
-    cached_entry = market_cache.get(interval)
-    if not cached_entry:
-        return None
-    try:
-        age_hours = (
-            datetime.now(pytz.utc) - _as_utc_datetime(cached_entry['cached_at'])
-        ).total_seconds() / 3600
-    except (KeyError, TypeError, ValueError, OverflowError):
-        age_hours = float('inf')
-    if 0 <= age_hours <= TWELVEDATA_CACHE_MAX_AGE_HOURS.get(interval, 1.0):
-        return cached_entry.get('data')
-    log_data_error('twelvedata', name, symbol, f'cache dla {interval} zbyt stary ({age_hours:.1f}h)')
-    return None
 
 
 def fetch_twelvedata_data(name, interval='15m', range_period='1d'):
-    """GŁÓWNE źródło cen dla 6 par forex. Pobiera z Twelve Data TYLKO gdy
-    dany interwał jest "w kolejce" w tym cyklu (patrz forex_intervals_for_now)
-    - w przeciwnym razie zwraca ostatnio zcachowane dane dla tego interwału
-    (o ile nie starsze niż TWELVEDATA_CACHE_MAX_AGE_HOURS), żeby scoring MTF
-    nadal miał komplet interwałów co cykl, mimo że nie każdy jest odświeżany
-    co 15 minut. Świeżo pobrane dane ZAWSZE aktualizują cache, niezależnie od
-    tego, czy akurat jest ich kolej."""
+    """Fetch only when the central per-instrument interval scheduler is due.
+
+    Provider-local stale cache is disabled. The outer get_price_data cache
+    retains successful snapshots with their original fetched_at and falls
+    back to Yahoo if Twelve Data is unavailable.
+    """
     symbol = FOREX_SYMBOLS.get(name)
     if not symbol:
         return None
-    cache = _load_twelvedata_cache()
-    market_cache = cache.get(name, {})
     if not TWELVEDATA_API_KEY:
         _log_missing_api_key_once('twelvedata', name, symbol, 'TWELVEDATA_API_KEY')
-        return _get_twelvedata_cached(market_cache, name, symbol, interval)
-
-    due_intervals = forex_intervals_for_now()
-
-    if interval in due_intervals:
-        td_interval = TWELVEDATA_INTERVAL_MAP.get(interval)
-        outputsize = TWELVEDATA_OUTPUTSIZE.get(interval, 100)
-        params = {'symbol': symbol, 'interval': td_interval, 'outputsize': outputsize,
-                   'apikey': TWELVEDATA_API_KEY, 'timezone': 'UTC'}
-        resp, err = http_get_with_retry(TWELVEDATA_BASE_URL, params=params, timeout=10, retries=2)
-        data = None
-        if resp is not None:
+        return None
+    td_interval = TWELVEDATA_INTERVAL_MAP.get(interval)
+    if not td_interval:
+        return None
+    outputsize = TWELVEDATA_OUTPUTSIZE.get(interval, 100)
+    params = {
+        'symbol': symbol, 'interval': td_interval, 'outputsize': outputsize,
+        'apikey': TWELVEDATA_API_KEY, 'timezone': 'UTC',
+    }
+    # Twelve Data Basic: 8 credits/min. Keep requests 8 seconds apart so
+    # the 6-market 15m + hourly + daily boundary cannot burst above that cap.
+    pacing_delay = API_USAGE.seconds_until_slot('twelvedata', 8.0)
+    if pacing_delay > 0:
+        time.sleep(pacing_delay)
+    resp, err = http_get_with_retry(
+        TWELVEDATA_BASE_URL, params=params, timeout=10, retries=2
+    )
+    if resp is None:
+        log_data_error('twelvedata', name, symbol, err)
+        return None
+    try:
+        payload = resp.json()
+        if payload.get('status') == 'error':
+            api_error = str(payload.get('message', payload))
+            if any(token in api_error.lower() for token in ('rate limit', 'quota', 'credits', 'limit exceeded')):
+                API_USAGE.record('twelvedata', 200, resp.headers, error=api_error, count_request=False)
+            log_data_error('twelvedata', name, symbol, f"API zwróciło błąd: {api_error}")
+            return None
+        values = list(reversed(payload.get('values', [])))
+        opens, highs, lows, closes, volumes, timestamps = [], [], [], [], [], []
+        for value in values:
             try:
-                payload = resp.json()
-                if payload.get('status') == 'error':
-                    log_data_error('twelvedata', name, symbol, f"API zwróciło błąd: {payload.get('message', payload)}")
-                else:
-                    values = payload.get('values', [])
-                    # Twelve Data zwraca od najnowszej do najstarszej - odwracamy
-                    # do kolejności chronologicznej, tak jak reszta źródeł w kodzie.
-                    values = list(reversed(values))
-                    opens, highs, lows, closes, volumes, timestamps = [], [], [], [], [], []
-                    for v in values:
-                        try:
-                            row = (
-                                float(v['open']), float(v['high']), float(v['low']),
-                                float(v['close']), float(v.get('volume', 0) or 0),
-                                _as_utc_datetime(v['datetime']).timestamp(),
-                            )
-                        except (KeyError, ValueError, TypeError, OverflowError):
-                            continue
-                        opens.append(row[0]); highs.append(row[1]); lows.append(row[2])
-                        closes.append(row[3]); volumes.append(row[4]); timestamps.append(row[5])
-                    if len(closes) >= 10:
-                        data = {'prices': closes, 'highs': highs, 'lows': lows,
-                                'volumes': volumes, 'opens': opens, 'timestamps': timestamps}
-                    else:
-                        log_data_error('twelvedata', name, symbol, f'za mało świec w odpowiedzi ({len(closes)})')
-            except (ValueError, KeyError, json.JSONDecodeError) as e:
-                log_data_error('twelvedata', name, symbol, f'błąd parsowania: {e}')
-        else:
-            log_data_error('twelvedata', name, symbol, err)
-
-        if data:
-            market_cache[interval] = {'cached_at': datetime.now(pytz.utc).isoformat(), 'data': data}
-            cache[name] = market_cache
-            _save_twelvedata_cache(cache)
-            return data
-        # Świeże pobranie zawiodło mimo że była "kolej" - spadamy do cache poniżej,
-        # zamiast od razu oddawać sprawę Yahoo (cache może być całkiem świeży).
-
-    return _get_twelvedata_cached(market_cache, name, symbol, interval)
+                row = (
+                    float(value['open']), float(value['high']), float(value['low']),
+                    float(value['close']), float(value.get('volume', 0) or 0),
+                    _as_utc_datetime(value['datetime']).timestamp(),
+                )
+            except (KeyError, ValueError, TypeError, OverflowError):
+                continue
+            opens.append(row[0]); highs.append(row[1]); lows.append(row[2])
+            closes.append(row[3]); volumes.append(row[4]); timestamps.append(row[5])
+        if len(closes) < 10:
+            log_data_error('twelvedata', name, symbol, f'za mało świec w odpowiedzi ({len(closes)})')
+            return None
+        return {
+            'prices': closes, 'highs': highs, 'lows': lows,
+            'volumes': volumes, 'opens': opens, 'timestamps': timestamps,
+        }
+    except (ValueError, KeyError, json.JSONDecodeError) as exc:
+        log_data_error('twelvedata', name, symbol, f'błąd parsowania: {exc}')
+        return None
 
 
 def _fetch_price_data_now(name, symbol, interval='15m', range_period='5d'):
     """Punkt wejścia do pobierania świec, routing wg kategorii rynku:
     - krypto (BITCOIN/ETHEREUM/SOLANA): CryptoCompare (główne) -> Yahoo
       (fallback, ostatnia deska ratunku).
-    - forex (6 par - patrz FOREX_SYMBOLS): Twelve Data (główne, wg
-      harmonogramu + cache - patrz fetch_twelvedata_data) -> Yahoo (fallback).
+    - forex (6 par - patrz FOREX_SYMBOLS): Twelve Data (główne, z harmonogramem i cache zarządzanym przez get_price_data) -> Yahoo (fallback).
     - pozostałe (indeksy/surowce/akcje): Yahoo bezpośrednio.
 
     Investing.com i Binance nie są źródłami cen (Investing RSS nadal dostarcza
@@ -2616,38 +2479,53 @@ def _save_price_request_cache(cache):
 
 
 def get_price_data(name, symbol, interval='15m', range_period='5d'):
-    """Pobiera każde 15m/60m/1d maksymalnie raz na slot UTC i współdzieli cache."""
+    """Fetch 15m/hourly/daily candles at most once per UTC slot, including failures."""
     if interval not in ('15m', '60m', '1d'):
         return _fetch_price_data_now(name, symbol, interval, range_period)
     now = datetime.now(pytz.utc)
     slot = interval_slot(interval, now)
     cache = _load_price_request_cache()
-    entry = cache.get(name, {}).get(interval)
-    if entry:
+    entry = cache.get(name, {}).get(interval, {})
+    previous_slot = entry.get('last_attempt_slot', entry.get('slot'))
+    same_slot = not request_slot_due(interval, slot, previous_slot)
+
+    def cached_result(stale=False):
+        data = entry.get('data')
+        fetched_at = entry.get('fetched_at')
+        if not data or not fetched_at:
+            return None, None
         try:
-            age = (now - _as_utc_datetime(entry['fetched_at'])).total_seconds()
-            if entry.get('slot') == slot and interval_cache_is_fresh(interval, age):
-                return entry.get('data'), entry.get('source')
-        except (KeyError, TypeError, ValueError, OverflowError):
-            pass
+            age = (now - _as_utc_datetime(fetched_at)).total_seconds()
+        except (TypeError, ValueError, OverflowError):
+            return None, None
+        if interval_cache_is_fresh(interval, age):
+            source = entry.get('source', 'unknown')
+            return data, f"stale-cache:{source}" if stale else source
+        return None, None
+
+    if same_slot:
+        return cached_result(stale=(entry.get('slot') != slot))
+
+    # Persist the attempt slot before the network call so repeated consumers in
+    # this run cannot hammer a provider after a quota/network failure.
+    entry['last_attempt_slot'] = slot
+    cache.setdefault(name, {})[interval] = entry
+    _save_price_request_cache(cache)
+
     data, source = _fetch_price_data_now(name, symbol, interval, range_period)
     if data:
-        cache.setdefault(name, {})[interval] = {
-            'slot': slot, 'fetched_at': now.isoformat(), 'source': source, 'data': data,
+        cache[name][interval] = {
+            'slot': slot, 'last_attempt_slot': slot, 'fetched_at': now.isoformat(),
+            'source': source, 'data': data,
         }
         _save_price_request_cache(cache)
         return data, source
-    # Keep a bounded-age previous result as an outage fallback, but never
-    # present it as fresh: callers still receive source prefixed as stale.
-    if entry:
-        try:
-            age = (now - _as_utc_datetime(entry['fetched_at'])).total_seconds()
-            if interval_cache_is_fresh(interval, age):
-                return entry.get('data'), f"stale-cache:{entry.get('source', 'unknown')}"
-        except (KeyError, TypeError, ValueError, OverflowError):
-            pass
-    return None, None
 
+    # Retain the previous successful snapshot without refreshing its age.
+    entry['last_attempt_slot'] = slot
+    cache[name][interval] = entry
+    _save_price_request_cache(cache)
+    return cached_result(stale=True)
 
 
 
@@ -3746,6 +3624,29 @@ def calculate_position_size_kelly(confidence, performance_stats, entry, stop_los
 # GŁÓWNA ANALIZA RYNKU
 # ============================================
 
+
+def prefetch_15m_candles():
+    """Refresh each open market's 15m candles on every 15-minute workflow run."""
+    requested = 0
+    refreshed = 0
+    for name, market_info in MARKETS.items():
+        session = market_info.get('session', '24_7')
+        if not is_session_active(session, market_info):
+            continue
+        requested += 1
+        data, _source = get_price_data(
+            name, market_info['symbol'], '15m', '5d'
+        )
+        if data:
+            refreshed += 1
+    logger.info(
+        'Prefetch świec 15m: dane dostępne dla %s/%s aktywnych rynków; '
+        'harmonogram requestu egzekwowany per rynek i slot UTC.',
+        refreshed, requested,
+    )
+    return refreshed
+
+
 def analyze_market(name, market_info, ai_memory, timeframe_weights,
                     feature_weights=None, adaptive_threshold=None, performance_stats=None,
                     near_miss_tracker=None):
@@ -4291,6 +4192,11 @@ def main():
 
     if is_weekend():
         logger.info("Weekend - pomijam rynki z zamkniętymi sesjami; krypto i rynki 24/7 pozostają aktywne.")
+
+    # 15m candles are refreshed every cron slot, independently from the
+    # hourly signal-analysis gate below. Hourly and daily candles are loaded
+    # by the hourly analysis and throttled by the same persistent cache.
+    prefetch_15m_candles()
 
     if is_monthly_report_time():
         generate_monthly_report()

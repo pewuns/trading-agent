@@ -1,5 +1,5 @@
 {
-  "broker": "XTB",
+  "broker": "historical_XTB_Standard_cost_assumptions",
   "account_type": "STANDARD",
   "snapshot_date": "2026-12-03",
   "sources": {
@@ -13,7 +13,8 @@
     "For XTB Standard, opening/closing CFDs (excluding equity CFD and ETF CFD) have no additional transaction commission; commission is recorded as 0 separately from spread.",
     "slippage_bps is unknown and intentionally null; estimate it from execution records, not from the broker specification PDF.",
     "Financing rates are daily percentages of nominal exposure and apply only when a position is held across the broker rollover. They are not round-trip spread costs.",
-    "A 0.5% currency-conversion margin may affect CFD transaction results when account currency differs from the instrument currency; apply only when conversion is actually required."
+    "A 0.5% currency-conversion margin may affect CFD transaction results when account currency differs from the instrument currency; apply only when conversion is actually required.",
+    "Static historical cost assumptions only. No XTB API/client/connection is used by the bot."
   ],
   "instruments": {
     "EUR/USD": {
