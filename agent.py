@@ -2263,6 +2263,7 @@ def send_daily_heartbeat(state_file=None, now=None):
 # geograficzna (HTTP 451 "Service unavailable from [location]") z IP GitHub
 # Actions, nie do naprawienia bez zmiany regionu hostowania.
 CRYPTOCOMPARE_BASE_URL = "https://min-api.cryptocompare.com/data/v2"
+CRYPTO_SYMBOLS = {'BITCOIN': 'BTC', 'ETHEREUM': 'ETH', 'SOLANA': 'SOL'}
 CRYPTOCOMPARE_API_KEY = os.environ.get('CRYPTOCOMPARE_API_KEY', '')  # wymagane od pewnego czasu nawet do danych historycznych
 def _cryptocompare_params(interval):
     """Zwraca (endpoint, aggregate, limit) dla CryptoCompare na podstawie

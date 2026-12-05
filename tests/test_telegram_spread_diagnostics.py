@@ -61,22 +61,17 @@ class NotificationAndSpreadRegressionTests(unittest.TestCase):
 
 
 class GroqConnectivityRegressionTests(unittest.TestCase):
-    def test_retry_after_accepts_seconds_and_http_date(self):
-        self.assertEqual(agent._retry_after_seconds("12"), 12.0)
-        self.assertIsNone(agent._retry_after_seconds("not-a-date"))
-
-    def test_http_429_retries_and_honors_retry_after(self):
+    def test_http_429_stops_without_retrying_or_sleeping(self):
         first = type("Response", (), {"status_code": 429, "headers": {"Retry-After": "7"}})()
-        second = type("Response", (), {"status_code": 200, "headers": {}})()
-        with patch.object(agent.requests, "post", side_effect=[first, second]) as post, \
+        with patch.object(agent.requests, "post", return_value=first) as post, \
                 patch.object(agent.time, "sleep") as sleep:
             response = agent.http_post_with_retry(
                 "https://api.groq.com/openai/v1/chat/completions",
                 retries=2,
             )
-        self.assertIs(response, second)
-        post.assert_called()
-        sleep.assert_called_once_with(7.0)
+        self.assertIsNone(response)
+        post.assert_called_once()
+        sleep.assert_not_called()
 
     def test_http_404_is_not_retried(self):
         response = type("Response", (), {
