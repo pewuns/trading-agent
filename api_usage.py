@@ -129,6 +129,52 @@ class APIUsageMonitor:
                 continue
         return max(exhausted) + 1.0 if exhausted else 60.0
 
+    def record_token_usage(self, provider, usage, now=None):
+        """Accumulate provider-reported token consumption without estimating it."""
+        if not isinstance(usage, dict):
+            return
+        now = now or datetime.now(timezone.utc)
+        item = self.data.setdefault('providers', {}).setdefault(
+            provider, {'requests': 0, 'http_429': 0, 'http_errors': 0, 'rate_limit_errors': 0}
+        )
+        daily = item.setdefault('daily', {}).setdefault(
+            now.strftime('%Y-%m-%d'),
+            {'requests': 0, 'http_429': 0, 'http_errors': 0, 'rate_limit_errors': 0},
+        )
+        for field in ('prompt_tokens', 'completion_tokens', 'total_tokens'):
+            try:
+                value = max(0, int(usage.get(field, 0) or 0))
+            except (TypeError, ValueError):
+                value = 0
+            daily[field] = daily.get(field, 0) + value
+        self._save()
+
+    def record_quota_details(self, provider, rate_limit):
+        """Persist CryptoCompare's server-reported calls_made/max_calls counters."""
+        if not isinstance(rate_limit, dict):
+            return
+        made = rate_limit.get('calls_made') or {}
+        maximum = rate_limit.get('max_calls') or {}
+        details = {}
+        for window in ('second', 'minute', 'hour', 'day', 'month'):
+            try:
+                used = int(made.get(window, 0) or 0)
+                limit = int(maximum.get(window, 0) or 0)
+            except (TypeError, ValueError):
+                continue
+            if limit:
+                details[window] = {
+                    'calls_made': used,
+                    'max_calls': limit,
+                    'over_by': max(0, used - limit),
+                    'usage_percent': round(100.0 * used / limit, 2),
+                }
+        item = self.data.setdefault('providers', {}).setdefault(
+            provider, {'requests': 0, 'http_429': 0, 'http_errors': 0, 'rate_limit_errors': 0}
+        )
+        item['last_quota_details'] = details
+        self._save()
+
     def seconds_until_slot(self, provider, min_interval_seconds, now=None):
         """Return the delay needed to respect a provider's request pacing."""
         item = self.data.get('providers', {}).get(provider, {})
