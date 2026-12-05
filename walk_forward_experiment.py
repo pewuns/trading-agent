@@ -69,19 +69,19 @@ def add_mtf_features(rows, bars):
                     1.0 if float(frame[idx]['close']) >= float(frame[idx-1]['close']) else -1.0)
     return rows
 
-def resolve_cost_profile(market, profiles=None, fallback_bps=4.0, xtb_profiles=None):
-    """Resolve legacy flat costs or a detailed XTB quote/financing profile.
+def resolve_cost_profile(market, profiles=None, fallback_bps=4.0, assumed_cost_profiles=None):
+    """Resolve legacy flat costs or a detailed INSTRUMENT_COST_TABLE quote/financing profile.
 
-    XTB profiles deliberately do not invent variable spread or slippage values.
+    INSTRUMENT_COST_TABLE profiles deliberately do not invent variable spread or slippage values.
     They are not convertible to a flat round-trip bps number.
     """
-    if xtb_profiles is not None:
-        profile = xtb_profiles.get(market)
+    if assumed_cost_profiles is not None:
+        profile = assumed_cost_profiles.get(market)
         if profile is None:
-            raise ValueError(f'No XTB cost profile for {market}')
+            raise ValueError(f'No INSTRUMENT_COST_TABLE cost profile for {market}')
         financing = profile.get('financing_daily_pct') or {}
         normalized = {
-            'broker': 'XTB', 'spread_type': profile.get('spread_type', 'variable'),
+            'broker': 'INSTRUMENT_COST_TABLE', 'spread_type': profile.get('spread_type', 'variable'),
             'spread_bps': profile.get('spread_bps'),
             'commission_bps_per_side': float(profile.get('commission_bps_per_side', 0.0)),
             'slippage_bps_per_side': profile.get('slippage_bps_per_side'),
@@ -89,11 +89,11 @@ def resolve_cost_profile(market, profiles=None, fallback_bps=4.0, xtb_profiles=N
         }
         values = [normalized['commission_bps_per_side'], *normalized['financing_daily_pct'].values()]
         if any(not math.isfinite(v) for v in values) or normalized['commission_bps_per_side'] < 0:
-            raise ValueError(f'Invalid XTB transaction cost profile for {market}')
+            raise ValueError(f'Invalid INSTRUMENT_COST_TABLE transaction cost profile for {market}')
         if normalized['spread_bps'] is not None and (not math.isfinite(float(normalized['spread_bps'])) or float(normalized['spread_bps']) < 0):
-            raise ValueError(f'Invalid XTB spread for {market}')
+            raise ValueError(f'Invalid INSTRUMENT_COST_TABLE spread for {market}')
         if normalized['slippage_bps_per_side'] is not None and (not math.isfinite(float(normalized['slippage_bps_per_side'])) or float(normalized['slippage_bps_per_side']) < 0):
-            raise ValueError(f'Invalid XTB slippage for {market}')
+            raise ValueError(f'Invalid INSTRUMENT_COST_TABLE slippage for {market}')
         normalized['spread_source'] = 'historical_bid_ask_quotes'
         normalized['costs_complete'] = normalized['slippage_bps_per_side'] is not None
         return normalized
@@ -112,24 +112,24 @@ def resolve_cost_profile(market, profiles=None, fallback_bps=4.0, xtb_profiles=N
             'components_bps': components}
 
 
-def calculate_xtb_trade_cost(profile, bars, entry_index, exit_index, risk, direction):
+def calculate_assumed_cost_trade(profile, bars, entry_index, exit_index, risk, direction):
     """Return executable prices and cost in price units; rollover proxy is UTC date change.
 
     Quote bars must contain bid_open/ask_open and bid_close/ask_close. Slippage
     must be explicitly supplied; a null broker value is never treated as zero.
-    UTC date changes are a documented proxy until XTB server rollover timestamps
+    UTC date changes are a documented proxy until INSTRUMENT_COST_TABLE broker rollover timestamps
     and triple-swap calendar are ingested. FX conversion is intentionally excluded.
     """
     if profile.get('slippage_bps_per_side') is None:
-        raise ValueError('XTB slippage is unknown; provide an explicit slippage estimate')
+        raise ValueError('INSTRUMENT_COST_TABLE slippage is unknown; provide an explicit slippage estimate')
     entry_bar, exit_bar = bars[entry_index], bars[exit_index]
     required = ('bid_open', 'ask_open')
     if any(key not in entry_bar for key in required) or 'bid_close' not in exit_bar or 'ask_close' not in exit_bar:
-        raise ValueError('XTB historical bid/ask quotes are required; OHLC mid-price data is insufficient')
+        raise ValueError('INSTRUMENT_COST_TABLE historical bid/ask quotes are required; OHLC mid-price data is insufficient')
     bid_in, ask_in = float(entry_bar['bid_open']), float(entry_bar['ask_open'])
     bid_out, ask_out = float(exit_bar['bid_close']), float(exit_bar['ask_close'])
     if not (0 < bid_in <= ask_in and 0 < bid_out <= ask_out):
-        raise ValueError('Invalid XTB bid/ask quote values')
+        raise ValueError('Invalid INSTRUMENT_COST_TABLE bid/ask quote values')
     entry_exec, exit_exec = (ask_in, bid_out) if direction > 0 else (bid_in, ask_out)
     slippage = float(profile['slippage_bps_per_side']) / 10000.0 * (entry_exec + exit_exec)
     commission = float(profile['commission_bps_per_side']) / 10000.0 * (entry_exec + exit_exec)
@@ -148,10 +148,10 @@ def calculate_xtb_trade_cost(profile, bars, entry_index, exit_index, risk, direc
 
 
 def calculate_external_quote_cost(profile, bars, entry_index, exit_index, risk, direction):
-    """Use external BID/ASK for execution and XTB financing, without inventing slippage.
+    """Use external BID/ASK for execution and snapshot financing, without inventing slippage.
 
-    This is a broker-cost hybrid: executable prices come from the named external
-    quote source, financing/commission come from the XTB snapshot, and slippage
+    This is a historical cost-table hybrid: executable prices come from the named external
+    quote source, financing/commission come from the INSTRUMENT_COST_TABLE snapshot, and slippage
     plus currency conversion remain excluded and explicitly incomplete.
     """
     entry_bar, exit_bar = bars[entry_index], bars[exit_index]
@@ -349,14 +349,14 @@ def _evaluate(rows, bars, model, threshold, horizon, cost_bps, boundary_index=No
         if not math.isfinite(atr) or atr <= 0:
             continue
         risk = max(1e-9, atr * 1.5, abs(entry) * 1e-6)
-        if cost_profile is not None and cost_profile.get('broker') in ('XTB', 'EXTERNAL_BID_ASK_PROXY'):
+        if cost_profile is not None and cost_profile.get('broker') in ('INSTRUMENT_COST_TABLE', 'EXTERNAL_BID_ASK_PROXY'):
             entry_spread = float(entry_bar['ask_open']) - float(entry_bar['bid_open'])
             if not math.isfinite(entry_spread) or entry_spread < 0 or entry_spread >= risk:
                 continue
-        if cost_profile is not None and cost_profile.get('broker') == 'XTB':
-            xtb_cost = calculate_xtb_trade_cost(cost_profile, bars, i+1, i+1+horizon, risk, direction)
-            gross_r = direction * (xtb_cost['exit_execution_price']-xtb_cost['entry_execution_price']) / risk
-            values.append(gross_r-xtb_cost['total_cost_r'])
+        if cost_profile is not None and cost_profile.get('broker') == 'INSTRUMENT_COST_TABLE':
+            assumed_cost = calculate_assumed_cost_trade(cost_profile, bars, i+1, i+1+horizon, risk, direction)
+            gross_r = direction * (assumed_cost['exit_execution_price']-assumed_cost['entry_execution_price']) / risk
+            values.append(gross_r-assumed_cost['total_cost_r'])
         elif cost_profile is not None and cost_profile.get('broker') == 'EXTERNAL_BID_ASK_PROXY':
             proxy_cost = calculate_external_quote_cost(cost_profile, bars, i+1, i+1+horizon, risk, direction)
             gross_r = direction * (proxy_cost['exit_execution_price']-proxy_cost['entry_execution_price']) / risk
@@ -545,7 +545,7 @@ def fetch_market_bars(market, interval='60m', period='2y'):
 def run_universe(markets=DEFAULT_MARKETS, *, interval='60m', period='2y',
                  train_size=1500, validation_size=250, test_size=250,
                  step=1000, lookback=50, horizon=24, cost_bps=4.0,
-                 min_validation_trades=5, output_dir='walk_forward_reports', cost_profiles=None, xtb_cost_profiles=None, bid_ask_dir=None, bid_ask_source=None):
+                 min_validation_trades=5, output_dir='walk_forward_reports', cost_profiles=None, assumed_cost_profiles=None, bid_ask_dir=None, bid_ask_source=None):
     output = Path(output_dir)
     output.mkdir(parents=True, exist_ok=True)
     rows_out = []
@@ -557,28 +557,28 @@ def run_universe(markets=DEFAULT_MARKETS, *, interval='60m', period='2y',
                 source = f'external_bid_ask_proxy:{bid_ask_source or quote_path.name}'
             else:
                 bars, source = fetch_market_bars(market, interval, period)
-            if bid_ask_dir and xtb_cost_profiles is not None:
-                xtb_profile = xtb_cost_profiles.get(market)
-                if xtb_profile is None:
-                    raise ValueError(f'No XTB financing profile for {market}')
+            if bid_ask_dir and assumed_cost_profiles is not None:
+                table_profile = assumed_cost_profiles.get(market)
+                if table_profile is None:
+                    raise ValueError(f'No snapshot financing profile for {market}')
                 cost_profile = {
                     'broker': 'EXTERNAL_BID_ASK_PROXY',
                     'spread_source': bid_ask_source or 'external BID/ASK provider',
                     'spread_in_execution_prices': True,
-                    'commission_bps_per_side': float(xtb_profile.get('commission_bps_per_side', 0.0)),
-                    'financing_daily_pct': xtb_profile.get('financing_daily_pct') or {},
+                    'commission_bps_per_side': float(table_profile.get('commission_bps_per_side', 0.0)),
+                    'financing_daily_pct': table_profile.get('financing_daily_pct') or {},
                     'slippage_bps_per_side': None,
                     'costs_complete': False,
-                    'cost_notes': 'External BID/ASK execution proxy + XTB financing; slippage and FX conversion excluded.',
+                    'cost_notes': 'External BID/ASK execution proxy + snapshot financing; slippage and FX conversion excluded.',
                 }
             else:
-                cost_profile = resolve_cost_profile(market, cost_profiles, cost_bps, xtb_cost_profiles)
-            if cost_profile.get('broker') == 'XTB':
+                cost_profile = resolve_cost_profile(market, cost_profiles, cost_bps, assumed_cost_profiles)
+            if cost_profile.get('broker') == 'INSTRUMENT_COST_TABLE':
                 if cost_profile.get('slippage_bps_per_side') is None:
-                    raise ValueError('XTB slippage is unknown; pass --xtb-slippage-bps-per-side explicitly')
+                    raise ValueError('INSTRUMENT_COST_TABLE slippage is unknown; pass --slippage-bps-per-side explicitly')
                 quote_fields = ('bid_open', 'ask_open', 'bid_close', 'ask_close')
                 if any(any(field not in bar for field in quote_fields) for bar in bars):
-                    raise ValueError('XTB mode requires historical bid/ask OHLC; Yahoo OHLC mid-price bars are not sufficient')
+                    raise ValueError('cost snapshot mode requires historical bid/ask OHLC; Yahoo OHLC mid-price bars are not sufficient')
             if cost_profile.get('broker') == 'EXTERNAL_BID_ASK_PROXY':
                 quote_fields = ('bid_open', 'ask_open', 'bid_close', 'ask_close')
                 if any(any(field not in bar for field in quote_fields) for bar in bars):
@@ -587,7 +587,7 @@ def run_universe(markets=DEFAULT_MARKETS, *, interval='60m', period='2y',
                 validation_size=validation_size, test_size=test_size, step=step,
                 lookback=lookback, horizon=horizon, cost_bps=cost_profile.get('round_trip_bps', 0.0),
                 min_validation_trades=min_validation_trades, include_sr=True,
-                cost_profile=cost_profile if cost_profile.get('broker') in ('XTB', 'EXTERNAL_BID_ASK_PROXY') else None)
+                cost_profile=cost_profile if cost_profile.get('broker') in ('INSTRUMENT_COST_TABLE', 'EXTERNAL_BID_ASK_PROXY') else None)
             rows_out.append({'market': market, 'source': source, 'bars': len(bars), 'cost_profile': cost_profile,
                 'baseline': result['baseline'], 'adaptive': result['adaptive'],
                 'adaptive_plus_sr': result.get('adaptive_plus_sr', {}),
@@ -615,7 +615,7 @@ def run_universe(markets=DEFAULT_MARKETS, *, interval='60m', period='2y',
                 'adaptive_sr_total_r': item.get('adaptive_plus_sr', {}).get('total_r'),
                 'cost_round_trip_bps': (item.get('cost_profile') or {}).get('round_trip_bps'),
                 'cost_is_instrument_specific': (item.get('cost_profile') or {}).get('is_instrument_specific',
-                    (item.get('cost_profile') or {}).get('broker') == 'XTB'),
+                    (item.get('cost_profile') or {}).get('broker') == 'INSTRUMENT_COST_TABLE'),
                 'cost_model': (item.get('cost_profile') or {}).get('broker', 'legacy_flat_bps'),
                 'costs_complete': (item.get('cost_profile') or {}).get('costs_complete', True), 'error': item['error']})
     return rows_out
@@ -635,9 +635,9 @@ def main():
     parser.add_argument('--cost-bps', type=float, default=4.0, help='fallback round-trip transaction cost in bps')
     parser.add_argument('--cost-profiles', help='Legacy JSON map: market -> flat cost components')
     parser.add_argument('--bid-ask-dir', help='Directory with one timezone-aware bid/ask OHLC CSV per market (for example EUR_USD.csv)')
-    parser.add_argument('--bid-ask-source', help='Name of the external quote provider; recorded in reports to distinguish proxy quotes from XTB quotes')
-    parser.add_argument('--xtb-cost-config', help='XTB commission/financing snapshot; with external BID/ASK, slippage remains explicitly excluded')
-    parser.add_argument('--xtb-slippage-bps-per-side', type=float, help='Explicit slippage assumption for every XTB instrument; never inferred from volatility')
+    parser.add_argument('--bid-ask-source', help='Name of the external quote provider; recorded in reports to identify the external quote source')
+    parser.add_argument('--cost-snapshot', help='Instrument commission/financing table; with external BID/ASK, slippage remains explicitly excluded')
+    parser.add_argument('--slippage-bps-per-side', type=float, help='Explicit slippage assumption per instrument; never inferred from volatility')
     parser.add_argument('--min-validation-trades', type=int, default=5)
     parser.add_argument('--output-dir', default='walk_forward_reports')
     args = parser.parse_args()
@@ -646,17 +646,17 @@ def main():
     if args.bid_ask_source and not args.bid_ask_dir:
         parser.error('--bid-ask-source requires --bid-ask-dir')
     profiles = json.loads(Path(args.cost_profiles).read_text(encoding='utf-8')) if args.cost_profiles else None
-    xtb_profiles = None
-    if args.xtb_cost_config:
-        xtb_data = json.loads(Path(args.xtb_cost_config).read_text(encoding='utf-8'))
-        xtb_profiles = {market: {**item, 'slippage_bps_per_side': args.xtb_slippage_bps_per_side}
-                        for market, item in xtb_data['instruments'].items()}
+    assumed_cost_profiles = None
+    if args.cost_snapshot:
+        cost_table_data = json.loads(Path(args.cost_snapshot).read_text(encoding='utf-8'))
+        assumed_cost_profiles = {market: {**item, 'slippage_bps_per_side': args.slippage_bps_per_side}
+                        for market, item in cost_table_data['instruments'].items()}
     results = run_universe(args.markets, interval=args.interval, period=args.period,
         train_size=args.train_size, validation_size=args.validation_size,
         test_size=args.test_size, step=args.step, lookback=args.lookback,
         horizon=args.horizon, cost_bps=args.cost_bps,
         min_validation_trades=args.min_validation_trades, output_dir=args.output_dir, cost_profiles=profiles,
-        xtb_cost_profiles=xtb_profiles, bid_ask_dir=args.bid_ask_dir,
+        assumed_cost_profiles=assumed_cost_profiles, bid_ask_dir=args.bid_ask_dir,
         bid_ask_source=args.bid_ask_source)
     for row in results:
         print(f"{row['market']}: source={row['source']} bars={row['bars']} error={row['error']}")

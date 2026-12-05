@@ -28,20 +28,14 @@ class StageTwoTests(unittest.TestCase):
         self.assertGreater(indicators['ema50'], indicators['ema200'])
         self.assertIsNotNone(indicators['macd_histogram'])
 
-    def test_forex_refresh_is_hourly_during_the_new_york_session(self):
-        ny = pytz.timezone('America/New_York')
-        self.assertEqual(
-            agent.forex_intervals_for_now(ny.localize(datetime(2026, 12, 3, 10, 5))),
-            ['60m', '15m'],
-        )
-        self.assertEqual(
-            agent.forex_intervals_for_now(ny.localize(datetime(2026, 12, 3, 10, 20))),
-            [],
-        )
-        self.assertEqual(
-            agent.forex_intervals_for_now(ny.localize(datetime(2026, 12, 6, 16, 0))),
-            [],
-        )
+    def test_forex_refresh_uses_utc_quarter_hour_hour_and_daily_slots(self):
+        utc = pytz.utc
+        self.assertEqual(agent.forex_intervals_for_now(utc.localize(datetime(2026, 12, 3, 10, 0))), ['15m', '60m'])
+        self.assertEqual(agent.forex_intervals_for_now(utc.localize(datetime(2026, 12, 3, 10, 15))), ['15m'])
+        self.assertEqual(agent.forex_intervals_for_now(utc.localize(datetime(2026, 12, 3, 10, 30))), ['15m'])
+        self.assertEqual(agent.forex_intervals_for_now(utc.localize(datetime(2026, 12, 3, 10, 45))), ['15m'])
+        self.assertEqual(agent.forex_intervals_for_now(utc.localize(datetime(2026, 12, 3, 11, 0))), ['15m', '60m'])
+        self.assertEqual(agent.forex_intervals_for_now(utc.localize(datetime(2026, 12, 3, 0, 0))), ['15m', '60m', '1d'])
 
     def test_shadow_mode_learns_with_separate_feature_flags(self):
         shadow = config.FEATURES[config.RunMode.SHADOW]

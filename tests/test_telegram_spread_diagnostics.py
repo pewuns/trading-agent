@@ -11,21 +11,8 @@ import agent
 
 
 class NotificationAndSpreadRegressionTests(unittest.TestCase):
-    def test_volatility_proxy_is_not_treated_as_real_spread_gate(self):
-        accepted, source, value = agent.check_spread_real_or_proxy(
-            "forex", None, 0.02
-        )
-        self.assertTrue(accepted)
-        self.assertEqual(source, "volatility_proxy")
-        self.assertEqual(value, 0.02)
-
-    def test_real_bid_ask_spread_still_enforces_market_limit(self):
-        accepted, source, value = agent.check_spread_real_or_proxy(
-            "forex", {"spread_percent": 0.001, "spread_abs": 0.001}, 0.0001
-        )
-        self.assertFalse(accepted)
-        self.assertEqual(source, "xtb_real")
-        self.assertEqual(value, 0.001)
+    def test_retired_xtb_api_client_is_not_exposed(self):
+        self.assertFalse(hasattr(agent, 'XTBClient'))
 
     def test_telegram_requires_semantic_ok_true(self):
         response = type("Response", (), {
@@ -53,14 +40,6 @@ class NotificationAndSpreadRegressionTests(unittest.TestCase):
                 patch.object(agent, "http_post_with_retry") as post:
             self.assertFalse(agent.send_telegram("test", add_disclaimer=False))
             post.assert_not_called()
-
-    def test_xtb_empty_login_response_is_reported_as_no_response(self):
-        client = agent.XTBClient("demo-user", "demo-password")
-        with patch.object(client, "connect"), patch.object(client, "_send"), \
-                patch.object(client, "_receive", return_value=None), \
-                self.assertLogs("trading_bot", level="ERROR") as captured:
-            self.assertFalse(client.login_session())
-        self.assertIn("serwer nie zwrócił odpowiedzi", " ".join(captured.output))
 
     def test_daily_heartbeat_is_sent_only_once_after_success(self):
         with tempfile.TemporaryDirectory() as directory:

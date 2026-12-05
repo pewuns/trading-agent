@@ -1,8 +1,6 @@
 import os
 import json
 import time
-import socket
-import ssl
 import logging
 import requests
 import numpy as np
@@ -27,7 +25,6 @@ from config import (
     NEAR_MISS_SAMPLE_WEIGHT, NEAR_MISS_MIN_AGE_HOURS, NEAR_MISS_MAX_AGE_HOURS,
     MACRO_HOURS, DAILY_SUMMARY_HOUR,
     TRADING_WINDOW_START, TRADING_WINDOW_END, CYCLE_MINUTES,
-    FOREX_1H_EVERY_N_CYCLES, FOREX_15M_EVERY_N_CYCLES,
     CHART_AI_CACHE_MAX_AGE_HOURS, CHART_AI_MIN_SCORING_CONFIDENCE, CHART_AI_ALERT_MIN_CONFIDENCE,
     CHART_AI_CANDIDATE_SCORE_THRESHOLD,
 )
@@ -40,6 +37,8 @@ from data_sources import (
     fetch_trading_economics_macro, fetch_investing_news, log_fetch_error,
 )
 from backtest_engine import filter_closed_ohlcv
+from api_usage import APIUsageMonitor
+from data_request_controls import interval_slot, interval_cache_is_fresh
 
 # ============================================
 # LOGOWANIE (zamiast cichych `except: pass`)
@@ -107,6 +106,9 @@ LEARNING_EVENTS_FILE = 'learning_events.jsonl'
 SHADOW_LEARNING_EVENTS_FILE = 'shadow_learning_events.jsonl'
 LOG_MAINTENANCE_STATE_FILE = 'log_maintenance_state.json'
 HEARTBEAT_STATE_FILE = 'telegram_heartbeat_state.json'
+API_USAGE_FILE = 'api_usage.json'
+PRICE_REQUEST_CACHE_FILE = 'price_request_cache.json'
+API_USAGE = APIUsageMonitor(API_USAGE_FILE)
 
 
 def _near_miss_files_for_mode():
@@ -179,317 +181,6 @@ DISCLAIMER = (
     "Zweryfikuj sygnały samodzielnie przed podjęciem decyzji._"
 )
 
-# ============================================
-# XTB xAPI - realny spread bid/ask
-# ============================================
-# UWAGA: Ten klient nie był testowany na żywym połączeniu z serwerami XTB
-# (środowisko developerskie nie ma dostępu do sieci). Przed produkcyjnym
-# użyciem przetestuj na koncie DEMO i zweryfikuj format odpowiedzi z aktualną
-# dokumentacją: http://developers.xstore.pro/documentation
-# Jeśli logowanie się nie powiedzie lub dane logowania nie są ustawione,
-# kod automatycznie spada z powrotem na proxy zmienności (estimate_spread_proxy).
-XTB_LOGIN = os.environ.get('XTB_LOGIN')
-XTB_PASSWORD = os.environ.get('XTB_PASSWORD')
-XTB_ACCOUNT_TYPE = os.environ.get('XTB_ACCOUNT_TYPE', 'demo')  # 'demo' albo 'real'
-
-XTB_HOSTS = {
-    'demo': ('xapi.xtb.com', 5124),
-    'real': ('xapi.xtb.com', 5112),
-}
-
-# Mapowanie nazw rynków z MARKETS na symbole XTB.
-# TE TICKERY WYMAGAJĄ WERYFIKACJI w xStation5 (Narzędzia > Specyfikacja
-# instrumentów) - XTB czasem zmienia/różnicuje symbole między kontami.
-XTB_SYMBOLS = {
-    'DAX': 'DE30',
-    'S&P500': 'US500',
-    'NASDAQ': 'US100',
-    'EUR/USD': 'EURUSD',
-    'USD/JPY': 'USDJPY',
-    'GBP/USD': 'GBPUSD',
-    'USD/CHF': 'USDCHF',
-    'AUD/USD': 'AUDUSD',
-    'USD/CAD': 'USDCAD',
-    'GOLD': 'GOLD',
-    'OIL WTI': 'OIL.WTI',
-    'BITCOIN': 'BITCOIN',
-    'ETHEREUM': 'ETHEREUM',
-    'SOLANA': 'SOLANA',
-    'APPLE': 'APPLE.US',
-    'MICROSOFT': 'MICROSOFT.US',
-    'NVIDIA': 'NVIDIA.US',
-    'TESLA': 'TESLA.US',
-    'AMAZON': 'AMAZON.US',
-    'META': 'META.US',
-    'GOOGLE': 'ALPHABET.US',
-}
-
-# ============================================
-# Ceny (OHLCV) - routing wg kategorii rynku (patrz get_price_data):
-#   - krypto: CryptoCompare (główne) -> Yahoo (fallback)
-#   - forex: Twelve Data (główne) -> Yahoo (fallback)
-#   - reszta: Yahoo bezpośrednio
-#
-# Investing.com zostało CAŁKOWICIE USUNIĘTE z kodu: nie odpowiedziało ani
-# razu z IP GitHub Actions (błąd "brak odpowiedzi HTTP" dla WSZYSTKICH
-# rynków, niezależnie od poprawności pair_id) - Cloudflare najpewniej
-# blokuje całą pulę adresów data-center, na których stoją runnery GH
-# Actions. To ograniczenie sieciowe, nie błąd konfiguracji, więc dalsze
-# próby naprawy nagłówków/endpointu nie miały sensu.
-# ============================================
-CRYPTO_SYMBOLS = {  # nazwa w MARKETS -> ticker bazowy (bez waluty kwotowania)
-    'BITCOIN': 'BTC',
-    'ETHEREUM': 'ETH',
-    'SOLANA': 'SOL',
-}
-
-# Maksymalny akceptowalny spread jako % ceny środkowej, liczony z REALNYCH
-# danych bid/ask z XTB. To są znacznie ciaśniejsze progi niż proxy zmienności,
-# bo to już jest prawdziwy koszt transakcyjny, nie przybliżenie.
-MAX_REAL_SPREAD_PERCENT = {
-    'forex': 0.0004,
-    'index': 0.0015,
-    'commodity': 0.002,
-    'crypto': 0.006,
-    'stock': 0.0015,
-}
-
-# Kody interwałów dla getChartLastRequest (w minutach, zgodnie z dokumentacją xAPI).
-XTB_PERIODS = {
-    'M1': 1, 'M5': 5, 'M15': 15, 'M30': 30,
-    'H1': 60, 'H4': 240, 'D1': 1440, 'W1': 10080, 'MN1': 43200,
-}
-
-
-class XTBClient:
-    """Minimalny klient do XTB xAPI (protokół JSON po TCP+SSL).
-    Loguje się raz, pozwala pobrać dane symbolu (w tym bid/ask), wylogowuje się.
-    Nie implementuje streamingu ani utrzymywania sesji (ping) - jest pomyślany
-    do jednorazowego pobrania spreadów w ramach jednego cyklu analizy, nie do
-    długo działającej sesji."""
-
-    def __init__(self, login, password, account_type='demo'):
-        self.login = login
-        self.password = password
-        self.host, self.port = XTB_HOSTS.get(account_type, XTB_HOSTS['demo'])
-        self.sock = None
-
-    def connect(self):
-        raw_sock = socket.create_connection((self.host, self.port), timeout=10)
-        context = ssl.create_default_context()
-        self.sock = context.wrap_socket(raw_sock, server_hostname=self.host)
-
-    def _send(self, command_dict):
-        payload = json.dumps(command_dict) + "\n"
-        self.sock.sendall(payload.encode('utf-8'))
-
-    def _receive(self, buffer_size=8192, timeout=10):
-        self.sock.settimeout(timeout)
-        chunks = []
-        while True:
-            chunk = self.sock.recv(buffer_size)
-            if not chunk:
-                break
-            chunks.append(chunk)
-            if chunk.endswith(b'\n'):
-                break
-        raw = b''.join(chunks).decode('utf-8').strip()
-        return json.loads(raw) if raw else None
-
-    def login_session(self):
-        try:
-            self.connect()
-            self._send({
-                "command": "login",
-                "arguments": {"userId": self.login, "password": self.password}
-            })
-            resp = self._receive()
-            if resp is None:
-                logger.error("Logowanie do XTB nie powiodło się: serwer nie zwrócił odpowiedzi.")
-                return False
-            if not resp.get('status'):
-                error_code = resp.get('errorCode', 'brak kodu')
-                error_message = resp.get('errorDescr') or resp.get('message') or 'brak opisu'
-                logger.error(
-                    "Logowanie do XTB odrzucone przez serwer "
-                    f"(kod: {error_code}; opis: {error_message})."
-                )
-                return False
-            return True
-        except (socket.error, ssl.SSLError, json.JSONDecodeError, OSError) as e:
-            logger.error(f"Błąd połączenia z XTB: {e}")
-            return False
-
-    def get_symbol_spread(self, symbol):
-        """Zwraca {'bid','ask','spread_abs','spread_percent'} albo None."""
-        try:
-            self._send({"command": "getSymbol", "arguments": {"symbol": symbol}})
-            resp = self._receive()
-            if not resp or not resp.get('status'):
-                logger.warning(f"XTB getSymbol({symbol}) nieudane: {resp}")
-                return None
-            data = resp.get('returnData', {})
-            bid = data.get('bid')
-            ask = data.get('ask')
-            if bid is None or ask is None:
-                return None
-            mid = (bid + ask) / 2
-            if mid == 0:
-                return None
-            spread_abs = ask - bid
-            return {
-                'bid': bid,
-                'ask': ask,
-                'spread_abs': spread_abs,
-                'spread_percent': spread_abs / mid,
-            }
-        except (socket.timeout, socket.error, json.JSONDecodeError) as e:
-            logger.warning(f"Błąd komunikacji z XTB dla {symbol}: {e}")
-            return None
-
-    def get_chart_history(self, symbol, period_minutes, start_ms):
-        """
-        Pobiera świece historyczne przez getChartLastRequest (dane od `start_ms`
-        do teraz, w interwale `period_minutes`).
-
-        UWAGA - WAŻNE ZASTRZEŻENIE: wg mojej pamięci dokumentacji xAPI pola
-        `close`/`high`/`low` w odpowiedzi NIE są cenami bezwzględnymi, tylko
-        PRZESUNIĘCIEM W PUNKTACH względem `open` tej samej świecy - trzeba je
-        przeliczyć jako (open + offset) / 10**digits. Nie mogłem tego
-        zweryfikować na żywym połączeniu (brak sieci w środowisku, w którym
-        to piszę). Jeśli po pobraniu zobaczysz nierealistyczne świece (np.
-        high < low, albo ceny o rzędy wielkości różne od rzeczywistych),
-        sprawdź aktualny format w http://developers.xstore.pro/documentation
-        i popraw konwersję poniżej - to jedyne miejsce, którego to dotyczy.
-        """
-        try:
-            self._send({
-                "command": "getChartLastRequest",
-                "arguments": {"info": {"period": period_minutes, "start": start_ms, "symbol": symbol}}
-            })
-            resp = self._receive(buffer_size=65536, timeout=30)
-            if not resp or not resp.get('status'):
-                logger.warning(f"XTB getChartLastRequest({symbol}) nieudane: {resp}")
-                return None
-            data = resp.get('returnData', {})
-            digits = data.get('digits', 4)
-            scale = 10 ** digits
-            rate_infos = data.get('rateInfos', [])
-            bars = []
-            for r in rate_infos:
-                try:
-                    open_p = r['open'] / scale
-                    close_p = (r['open'] + r['close']) / scale
-                    high_p = (r['open'] + r['high']) / scale
-                    low_p = (r['open'] + r['low']) / scale
-                    bars.append({
-                        'timestamp': r.get('ctm'),
-                        'open': open_p,
-                        'high': high_p,
-                        'low': low_p,
-                        'close': close_p,
-                        'volume': r.get('vol', 0),
-                    })
-                except (KeyError, TypeError, ZeroDivisionError):
-                    continue
-            bars.sort(key=lambda b: b['timestamp'] or 0)
-            return bars if bars else None
-        except (socket.timeout, socket.error, json.JSONDecodeError) as e:
-            logger.warning(f"Błąd pobierania historii XTB dla {symbol}: {e}")
-            return None
-
-    def logout(self):
-        try:
-            self._send({"command": "logout"})
-            self._receive(timeout=5)
-        except Exception:
-            pass
-        finally:
-            if self.sock:
-                try:
-                    self.sock.close()
-                except Exception:
-                    pass
-
-
-def fetch_xtb_historical(symbol, period='H1', months_back=12):
-    """Loguje się do XTB, pobiera świece historyczne dla JEDNEGO symbolu na
-    potrzeby backtestu, wylogowuje się. Zwraca listę słowników
-    {'timestamp','open','high','low','close','volume'} w kolejności
-    chronologicznej, albo None przy niepowodzeniu.
-
-    Dostępna głębokość historii zależy od interwału i konta - dla niskich
-    interwałów (M1/M5) XTB zwykle udostępnia dane tylko z ostatnich
-    kilku-kilkunastu miesięcy, dla D1 znacznie dłużej. Jeśli dostaniesz
-    pustą listę, spróbuj mniejszego `months_back` albo wyższego `period`.
-    """
-    if not (XTB_LOGIN and XTB_PASSWORD):
-        logger.error("Brak XTB_LOGIN/XTB_PASSWORD - nie można pobrać danych historycznych z XTB.")
-        return None
-    period_minutes = XTB_PERIODS.get(period)
-    if period_minutes is None:
-        logger.error(f"Nieznany okres '{period}'. Dostępne: {list(XTB_PERIODS.keys())}")
-        return None
-
-    start_dt = datetime.now(pytz.utc) - timedelta(days=int(months_back * 30.44))
-    start_ms = int(start_dt.timestamp() * 1000)
-
-    client = XTBClient(XTB_LOGIN, XTB_PASSWORD, XTB_ACCOUNT_TYPE)
-    bars = None
-    try:
-        if not client.login_session():
-            return None
-        bars = client.get_chart_history(symbol, period_minutes, start_ms)
-    except Exception as e:
-        logger.error(f"Błąd sesji XTB przy pobieraniu historii: {e}")
-    finally:
-        client.logout()
-    return sorted(bars, key=lambda bar: bar['timestamp'])
-
-
-def fetch_xtb_spreads():
-    """Loguje się RAZ do XTB i pobiera spready dla wszystkich zmapowanych rynków.
-    Zwraca {market_name: spread_info}. Pusty dict (bez wyjątku) jeśli brak
-    danych logowania albo połączenie się nie powiedzie - w takim wypadku
-    analyze_market spada z powrotem na proxy zmienności."""
-    if not (XTB_LOGIN and XTB_PASSWORD):
-        return {}
-    client = XTBClient(XTB_LOGIN, XTB_PASSWORD, XTB_ACCOUNT_TYPE)
-    results = {}
-    try:
-        if not client.login_session():
-            return {}
-        for market_name, xtb_symbol in XTB_SYMBOLS.items():
-            info = client.get_symbol_spread(xtb_symbol)
-            if info:
-                results[market_name] = info
-            else:
-                logger.warning(f"Brak spreadu XTB dla {market_name} ({xtb_symbol}) - użyty zostanie fallback")
-            time.sleep(0.2)  # nie zalewaj API zapytaniami
-    except Exception as e:
-        logger.error(f"Błąd sesji XTB: {e}")
-    finally:
-        client.logout()
-    return results
-
-
-def check_spread_real_or_proxy(market_type, xtb_spread_info, fallback_proxy):
-    """Sprawdza wyłącznie rzeczywisty spread bid/ask.
-
-    High-low/close jest proxy zmienności świecy, a nie kosztem bid/ask.
-    Nie porównujemy go z limitami spreadu. Przy braku danych XTB przepuszczamy
-    ten etap, zachowując proxy osobno do ostrożnego filtra kosztu SL/TP oraz
-    istniejący filtr ekstremalnego ATR.
-    """
-    if xtb_spread_info and xtb_spread_info.get('spread_percent') is not None:
-        sp = xtb_spread_info['spread_percent']
-        if not isinstance(sp, (int, float)) or sp < 0:
-            logger.warning("XTB zwrócił nieprawidłowy spread; stosuję proxy zmienności.")
-            return True, 'volatility_proxy', fallback_proxy
-        ok = sp <= MAX_REAL_SPREAD_PERCENT.get(market_type, 0.002)
-        return ok, 'xtb_real', sp
-    return True, 'volatility_proxy', fallback_proxy
-
 # Rynki
 MARKETS = {
     'DAX': {'symbol': '^GDAXI', 'type': 'index', 'session': 'EU'},
@@ -543,7 +234,6 @@ CORRELATION_CLUSTERS = {
 # Interwały. '4h' jest teraz PRAWDZIWYM interwałem 4h - agregowanym
 # z rzeczywistych świec 60m (patrz resample_ohlcv), a nie kopią '1h'.
 TIMEFRAMES = {
-    '5m': {'interval': '5m', 'range': '1d', 'default_weight': 0.15},
     '15m': {'interval': '15m', 'range': '5d', 'default_weight': 0.20},
     # NAPRAWIONE: '1h' i '4h' mają teraz TEN SAM zakres ('1mo') - dzięki temu
     # analyze_timeframes pobiera świece 60-minutowe RAZ i współdzieli je
@@ -604,6 +294,10 @@ def http_get_with_retry(url, params=None, headers=None, timeout=10, retries=3, b
     for attempt in range(retries):
         try:
             resp = requests.get(url, params=params, headers=headers, timeout=timeout)
+            host = requests.utils.urlparse(url).hostname or ''
+            provider = 'groq' if 'groq.com' in host else 'cryptocompare' if 'cryptocompare.com' in host else 'twelvedata' if 'twelvedata.com' in host else None
+            if provider:
+                API_USAGE.record(provider, resp.status_code, resp.headers)
             if resp.status_code == 200:
                 return resp, None
             last_detail = f"HTTP {resp.status_code}: {resp.text[:150]}"
@@ -656,6 +350,10 @@ def http_post_with_retry(url, json_payload=None, headers=None, timeout=25, retri
     for attempt in range(retries):
         try:
             resp = requests.post(url, json=json_payload, headers=headers, timeout=timeout)
+            host = requests.utils.urlparse(url).hostname or ''
+            provider = 'groq' if 'groq.com' in host else None
+            if provider:
+                API_USAGE.record(provider, resp.status_code, resp.headers)
             if resp.status_code == 200:
                 return resp
             status = resp.status_code
@@ -781,7 +479,7 @@ def check_liquidity(volume, market_type):
        Zamiast zgadywać z góry, które konkretne tickery mają ten problem,
        POMIJAMY filtr płynności, gdy volume == 0 - to sygnał "źródło nie
        raportuje tej metryki", a nie "rynek jest nielikwidny". Realną kontrolę
-       jakości egzekucji i tak zapewnia check_spread_real_or_proxy.
+       jakość egzekucji wymaga niezależnych, rzeczywistych kwotowań BID/ASK.
 
     2) Progi dla 'commodity' i 'stock' były skalibrowane pod wolumen DZIENNY,
        a nie pod średni wolumen POJEDYNCZEJ świecy 15-minutowej (to realnie
@@ -2545,12 +2243,10 @@ def send_daily_heartbeat(state_file=None, now=None):
     except (OSError, ValueError, AttributeError) as e:
         logger.warning(f"Nie można odczytać stanu heartbeat ({type(e).__name__}); ponawiam wysyłkę.")
 
-    xtb_status = 'skonfigurowane' if XTB_LOGIN and XTB_PASSWORD else 'brak konfiguracji (proxy zmienności)'
     message = (
         "💓 *Trading Agent — heartbeat*\\n\\n"
         f"Status: aktywny\\nTryb: {AGENT_MODE.value}\\n"
         f"Instrumenty skonfigurowane: {len(MARKETS)}\\n"
-        f"XTB: {xtb_status}\\n"
         f"Czas: {local_now.strftime('%Y-%m-%d %H:%M %Z')}"
     )
     if not should_send_notifications() or not send_telegram(get_notification_message(message), add_disclaimer=False):
@@ -2739,20 +2435,18 @@ def _cycle_index_for_now(now=None):
 
 
 def forex_intervals_for_now(now=None):
-    """Odświeżaj dane forex w pierwszych 15 minutach każdej godziny sesji FX.
-
-    Harmonogram jest oparty o czas Nowego Jorku (DST obsługuje pytz), a nie
-    sztywne okno 06:00-22:00 w Warszawie. To pozwala analizować forex przez
-    całą rzeczywistą sesję od niedzielnego otwarcia do piątkowego zamknięcia.
-    """
-    now = now or datetime.now(TIMEZONE)
-    ny_now = now.astimezone(pytz.timezone('America/New_York'))
+    """Twelve Data intervals due at UTC quarter/hour/day boundaries during FX session."""
+    now = now or datetime.now(pytz.utc)
+    utc_now = now.astimezone(pytz.utc)
+    ny_now = utc_now.astimezone(pytz.timezone('America/New_York'))
     if not is_market_open({'type': 'forex', 'session': 'EU_US'}, ny_now):
         return []
-    if ny_now.minute >= 15:
-        return []
-    intervals = ['60m', '15m']
-    if ny_now.hour == 0:
+    intervals = []
+    if utc_now.minute % 15 == 0:
+        intervals.append('15m')
+    if utc_now.minute == 0:
+        intervals.append('60m')
+    if utc_now.hour == 0 and utc_now.minute == 0:
         intervals.append('1d')
     return intervals
 
@@ -2860,7 +2554,7 @@ def fetch_twelvedata_data(name, interval='15m', range_period='1d'):
     return _get_twelvedata_cached(market_cache, name, symbol, interval)
 
 
-def get_price_data(name, symbol, interval='15m', range_period='5d'):
+def _fetch_price_data_now(name, symbol, interval='15m', range_period='5d'):
     """Punkt wejścia do pobierania świec, routing wg kategorii rynku:
     - krypto (BITCOIN/ETHEREUM/SOLANA): CryptoCompare (główne) -> Yahoo
       (fallback, ostatnia deska ratunku).
@@ -2896,6 +2590,65 @@ def get_price_data(name, symbol, interval='15m', range_period='5d'):
         return data, 'yahoo'
     log_data_error('yahoo', name, symbol, 'Yahoo nie zwróciło danych w tym cyklu')
     return None, None
+
+
+def _load_price_request_cache():
+    try:
+        with open(PRICE_REQUEST_CACHE_FILE, encoding='utf-8') as stream:
+            value = json.load(stream)
+            return value if isinstance(value, dict) else {}
+    except (OSError, ValueError):
+        return {}
+
+
+def _save_price_request_cache(cache):
+    temp = PRICE_REQUEST_CACHE_FILE + '.tmp'
+    try:
+        with open(temp, 'w', encoding='utf-8') as stream:
+            json.dump(cache, stream, ensure_ascii=False)
+        os.replace(temp, PRICE_REQUEST_CACHE_FILE)
+    except OSError as exc:
+        logger.warning(f'Nie udało się zapisać cache harmonogramu świec: {exc}')
+        try:
+            os.unlink(temp)
+        except OSError:
+            pass
+
+
+def get_price_data(name, symbol, interval='15m', range_period='5d'):
+    """Pobiera każde 15m/60m/1d maksymalnie raz na slot UTC i współdzieli cache."""
+    if interval not in ('15m', '60m', '1d'):
+        return _fetch_price_data_now(name, symbol, interval, range_period)
+    now = datetime.now(pytz.utc)
+    slot = interval_slot(interval, now)
+    cache = _load_price_request_cache()
+    entry = cache.get(name, {}).get(interval)
+    if entry:
+        try:
+            age = (now - _as_utc_datetime(entry['fetched_at'])).total_seconds()
+            if entry.get('slot') == slot and interval_cache_is_fresh(interval, age):
+                return entry.get('data'), entry.get('source')
+        except (KeyError, TypeError, ValueError, OverflowError):
+            pass
+    data, source = _fetch_price_data_now(name, symbol, interval, range_period)
+    if data:
+        cache.setdefault(name, {})[interval] = {
+            'slot': slot, 'fetched_at': now.isoformat(), 'source': source, 'data': data,
+        }
+        _save_price_request_cache(cache)
+        return data, source
+    # Keep a bounded-age previous result as an outage fallback, but never
+    # present it as fresh: callers still receive source prefixed as stale.
+    if entry:
+        try:
+            age = (now - _as_utc_datetime(entry['fetched_at'])).total_seconds()
+            if interval_cache_is_fresh(interval, age):
+                return entry.get('data'), f"stale-cache:{entry.get('source', 'unknown')}"
+        except (KeyError, TypeError, ValueError, OverflowError):
+            pass
+    return None, None
+
+
 
 
 def fetch_yahoo_data(symbol, interval='15m', range_period='5d'):
@@ -3993,7 +3746,7 @@ def calculate_position_size_kelly(confidence, performance_stats, entry, stop_los
 # GŁÓWNA ANALIZA RYNKU
 # ============================================
 
-def analyze_market(name, market_info, ai_memory, timeframe_weights, xtb_spreads=None,
+def analyze_market(name, market_info, ai_memory, timeframe_weights,
                     feature_weights=None, adaptive_threshold=None, performance_stats=None,
                     near_miss_tracker=None):
     session = market_info.get('session', '24_7')
@@ -4025,15 +3778,7 @@ def analyze_market(name, market_info, ai_memory, timeframe_weights, xtb_spreads=
     avg_volume = ind['avg_volume']
 
     # FILTRY BEZPIECZEŃSTWA
-    xtb_info = (xtb_spreads or {}).get(name)
-    spread_ok, spread_source, spread_value = check_spread_real_or_proxy(
-        market_type, xtb_info, ind['spread_proxy']
-    )
-    if not spread_ok:
-        logger.info(f"❌ {name}: spread zbyt wysoki (źródło: {spread_source}, wartość: {spread_value})")
-        log_near_miss(name, stage='filtered_spread', reason=f'spread {spread_value} ({spread_source})',
-                      tracker=near_miss_tracker)
-        return None
+    spread_source, spread_value = 'volatility_proxy', ind['spread_proxy']
     if not check_extreme_volatility(atr_percent, market_type):
         logger.info(f"❌ {name}: ekstremalna zmienność (ATR: {atr_percent:.2f}%)")
         log_near_miss(name, stage='filtered_volatility', reason=f'ATR% {atr_percent:.2f}',
@@ -4093,15 +3838,9 @@ def analyze_market(name, market_info, ai_memory, timeframe_weights, xtb_spreads=
     # ostatniej ZAPISANEJ analizy z CHART_AI_STATE_FILE. ---
     chart_ai_analysis = get_cached_chart_ai_analysis(name)
 
-    # --- Cena "na żywo": jeśli mamy bid/ask z XTB, użyj mid-price zamiast
-    # ostatniego (delikatnie opóźnionego) zamknięcia z Yahoo do entry/SL/TP.
-    # UWAGA: to wciąż jest odpytywanie request/response raz na cykl, nie
-    # prawdziwy streaming - patrz zastrzeżenie w opisie funkcji fetch_xtb_spreads. ---
     p = entry_data['prices'][-1] if entry_data and entry_data.get('prices') else ind['price']
     if entry_source:
         price_source = entry_source
-    if xtb_info and xtb_info.get('bid') is not None and xtb_info.get('ask') is not None:
-        p = (xtb_info['bid'] + xtb_info['ask']) / 2
 
     # MTF S/R is observational only: it is recorded for shadow/research and
     # controlled-dataset validation, never blended into live confidence.
@@ -4271,11 +4010,7 @@ def analyze_market(name, market_info, ai_memory, timeframe_weights, xtb_spreads=
     confidence = max(long_conf, short_conf)
     stop_distance = STOP_ATR_MULTIPLIER * ind['atr']
     target_distance = TAKE_PROFIT_ATR_MULTIPLIER * ind['atr']
-    spread_abs = (
-        xtb_info.get('spread_abs')
-        if xtb_info and xtb_info.get('spread_abs') is not None
-        else (spread_value or 0.0) * p
-    )
+    spread_abs = (spread_value or 0.0) * p
     if not passes_spread_cost_filters(stop_distance, target_distance, spread_abs):
         log_near_miss(
             name, stage='filtered_cost',
@@ -4626,19 +4361,10 @@ def main():
     except OSError as exc:
         logger.error(f"Nie udało się zapisać harmonogramu rynku: {exc}")
 
-    # Jedno logowanie do XTB na cały cykl (nie per rynek) - taniej i szybciej.
-    # Jeśli XTB_LOGIN/XTB_PASSWORD nie są ustawione albo logowanie się nie
-    # powiedzie, zwraca {} i każdy rynek automatycznie spada na proxy zmienności.
-    xtb_spreads = fetch_xtb_spreads()
-    if xtb_spreads:
-        logger.info(f"Pobrano realne spready z XTB dla {len(xtb_spreads)}/{len(XTB_SYMBOLS)} rynków")
-    elif XTB_LOGIN and XTB_PASSWORD:
-        logger.warning("Dane logowania XTB ustawione, ale nie udało się pobrać spreadów - fallback na proxy")
-
     potential = []
     try:
         for name, info in MARKETS.items():
-            signal = analyze_market(name, info, ai_memory, tf_weights.get_weights(), xtb_spreads,
+            signal = analyze_market(name, info, ai_memory, tf_weights.get_weights(),
                                     feature_weights, adaptive_threshold, performance_stats,
                                     near_miss_tracker)
             if signal and sm.should_send_signal(signal):
@@ -4666,9 +4392,9 @@ def main():
             if s['model_used']:
                 msg += f"   ℹ️ Uwzględniono nauczony model cech\n"
             msg += f"   Wejście: {s['entry']:.4f} | SL: {s['stop_loss']:.4f} | TP: {s['take_profit']:.4f}\n"
-            spread_label = "spread XTB (realny)" if s['spread_source'] == 'xtb_real' else "proxy zmienności (nie jest spreadem)"
+            spread_label = "proxy zmienności (nie jest spreadem)"
             msg += f"   Spread: {s['spread_value']*100:.3f}% [{spread_label}]\n"
-            msg += f"   Wielkość modelowa: {s['position_size']:.4f} jedn. (szacunek; nie jest to wolumen zlecenia XTB ani liczba lotów; ryzyko ~{s['risk_amount']:.2f}, metoda: {s['sizing_method']})\n"
+            msg += f"   Wielkość modelowa: {s['position_size']:.4f} jedn. (szacunek; nie jest to wolumen zlecenia brokera; ryzyko ~{s['risk_amount']:.2f}, metoda: {s['sizing_method']})\n"
             msg += f"   RSI: {s['rsi']:.1f}\n"
             if s['vwap']:
                 msg += f"   VWAP: {s['vwap']:.4f}\n"
