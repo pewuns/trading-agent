@@ -93,6 +93,36 @@ class APIUsageMonitorTests(unittest.TestCase):
             self.assertTrue(reloaded.is_blocked('cryptocompare', now=now))
             self.assertFalse(reloaded.is_blocked('cryptocompare', now=now + timedelta(days=1)))
 
+    def test_groq_token_usage_is_accumulated_by_day(self):
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / 'usage.json'
+            monitor = APIUsageMonitor(str(path))
+            monitor.record_token_usage('groq', {
+                'prompt_tokens': 120, 'completion_tokens': 40, 'total_tokens': 160,
+            })
+            monitor.record_token_usage('groq', {
+                'prompt_tokens': 80, 'completion_tokens': 20, 'total_tokens': 100,
+            })
+            reloaded = APIUsageMonitor(str(path))
+            daily = reloaded.snapshot()['providers']['groq']['daily']
+            today = datetime.now(timezone.utc).strftime('%Y-%m-%d')
+            self.assertEqual(daily[today]['total_tokens'], 260)
+            self.assertEqual(daily[today]['prompt_tokens'], 200)
+            self.assertEqual(daily[today]['completion_tokens'], 60)
+
+    def test_cryptocompare_records_exact_quota_overage(self):
+        with tempfile.TemporaryDirectory() as directory:
+            monitor = APIUsageMonitor(str(Path(directory) / 'usage.json'))
+            rate_limit = {
+                'calls_made': {'second': 2, 'minute': 2, 'hour': 2, 'day': 7, 'month': 50},
+                'max_calls': {'second': 50, 'minute': 2000, 'hour': 100000, 'day': 4, 'month': 100},
+            }
+            monitor.record_quota_details('cryptocompare', rate_limit)
+            details = monitor.snapshot()['providers']['cryptocompare']['last_quota_details']
+            self.assertEqual(details['day']['calls_made'], 7)
+            self.assertEqual(details['day']['max_calls'], 4)
+            self.assertEqual(details['day']['over_by'], 3)
+
     def test_twelvedata_pacing_waits_until_eight_seconds_after_last_call(self):
         with tempfile.TemporaryDirectory() as directory:
             monitor = APIUsageMonitor(str(Path(directory) / 'usage.json'))
