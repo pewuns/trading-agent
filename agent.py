@@ -304,6 +304,10 @@ def http_get_with_retry(url, params=None, headers=None, timeout=10, retries=3, b
     zawsze tego samego ogólnego 'brak odpowiedzi HTTP' - wcześniej ta
     informacja była logowana tylko do konsoli GitHub Actions (znika po
     zakończeniu joba), nigdy do pliku."""
+    host = requests.utils.urlparse(url).hostname or ''
+    provider = 'groq' if 'groq.com' in host else 'cryptocompare' if 'cryptocompare.com' in host else 'twelvedata' if 'twelvedata.com' in host else None
+    if provider and API_USAGE.is_blocked(provider):
+        return None, f'{provider} temporarily blocked after rate limit/quota response'
     last_detail = None
     for attempt in range(retries):
         try:
@@ -336,6 +340,11 @@ def http_get_with_retry(url, params=None, headers=None, timeout=10, retries=3, b
 def http_post_with_retry(url, json_payload=None, headers=None, timeout=25, retries=3, backoff=1.5):
     """Retry transient failures; never retry HTTP 429 or permanent 4xx."""
     last_exc = None
+    host = requests.utils.urlparse(url).hostname or ''
+    provider = 'groq' if 'groq.com' in host else None
+    if provider and API_USAGE.is_blocked(provider):
+        logger.warning('Pomijam %s request: aktywna blokada limitu API.', provider)
+        return None
     safe_url = re.sub(r'(https://api\.telegram\.org/bot)[^/]+', r'\1[REDACTED]', url)
     for attempt in range(retries):
         try:
@@ -2315,6 +2324,8 @@ def fetch_cryptocompare_data(name, interval='15m', range_period='1d'):
             api_error = str(payload.get('Message', payload))
             if any(token in api_error.lower() for token in ('rate limit', 'quota', 'limit exceeded')):
                 API_USAGE.record('cryptocompare', 200, resp.headers, error=api_error, count_request=False)
+                cooldown = API_USAGE.cryptocompare_cooldown_seconds(payload.get('RateLimit') or {})
+                API_USAGE.block_provider('cryptocompare', cooldown, reason='CryptoCompare quota exhausted')
             log_data_error('cryptocompare', name, fsym,
                             f"API zwróciło błąd: {api_error}")
             return None
