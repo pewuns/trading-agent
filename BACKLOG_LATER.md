@@ -134,3 +134,14 @@ Lista kontrolna rzeczy celowo odłożonych na późniejszy etap. Nie traktować 
 - [ ] Implement a real hypothesis-generation/revision agent behind `CandidateBuilder`; it must receive only development-data feedback and must never access sealed holdout.
 - [ ] Add a separately approved one-shot workflow that evaluates frozen PASS candidates against a genuinely untouched sealed holdout; keep results outside the agent-visible Experiment Log/cache.
 - [ ] Add explicit human review before any paper-mode promotion; PASS from the development loop is not deployment approval.
+
+
+## Stage 5 — Strategy Selector + Market Regime Selector
+- [x] Deterministic per-instrument regime classification: TREND, RANGE, HIGH_VOLATILITY, LOW_VOLATILITY, TRANSITION, UNKNOWN.
+- [x] Causal trailing ATR and Bollinger-width percentile features; prefix/future invariance tests.
+- [x] Per-instrument regime hysteresis; TRANSITION/UNKNOWN disable selection immediately and HIGH_VOLATILITY is an immediate risk override.
+- [x] Tag backtest trades with signal-time regime and report per-regime IS/OOS expectancy and WFE.
+- [x] Sequential regime-aware WFO selection using strictly prior OOS folds, matching-regime metrics only, WFE majority gate and NO_STRATEGY fallback.
+- [ ] Run and inspect the complete refreshed six-market H1 and M15 regime-selector reports before any promotion.
+- [ ] Calibrate execution costs from broker fills; current spread/slippage assumptions prevent research selection from being deployment eligible.
+- [ ] Stage 6 Shadow Mode remains separate and must not begin until the regime-selector reports and cost data are reviewed.
