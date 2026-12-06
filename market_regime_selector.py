@@ -26,6 +26,7 @@ class RegimeThresholds:
     range_adx_max: float = 20.0
     trend_slope_min_pct: float = 0.015
     trend_score_min: float = 2.0 / 3.0
+    range_bb_width_percentile_max: float = 0.75
 
     def __post_init__(self):
         if not 0 < self.low_volatility_percentile < self.high_volatility_percentile < 1:
@@ -36,6 +37,8 @@ class RegimeThresholds:
                 raise ValueError(f'{name} must be finite and non-negative')
         if self.trend_score_min > 1:
             raise ValueError('trend_score_min cannot exceed one')
+        if not 0 <= self.range_bb_width_percentile_max <= 1:
+            raise ValueError('range_bb_width_percentile_max must be in [0, 1]')
 
 
 def _read_number(snapshot, key, *, feature_fallback=None):
@@ -67,6 +70,7 @@ def classify_market_regime(snapshot, thresholds: RegimeThresholds | None = None)
     atr_rank = _read_number(snapshot, 'atr_pct_percentile', feature_fallback='atr_pct_percentile')
     slope = _read_number(snapshot, 'ema_slope_pct')
     trend_score = _read_number(snapshot, 'trend_score', feature_fallback='trend_score')
+    bb_width_rank = _read_number(snapshot, 'bb_width_percentile')
     if any(value is None for value in (adx, atr_pct, atr_rank, slope, trend_score)):
         return 'UNKNOWN'
     if atr_pct < 0 or not 0 <= atr_rank <= 1 or not 0 <= trend_score <= 1:
@@ -78,8 +82,9 @@ def classify_market_regime(snapshot, thresholds: RegimeThresholds | None = None)
     if adx >= thresholds.trend_adx_min and abs(slope) >= thresholds.trend_slope_min_pct:
         if trend_score >= thresholds.trend_score_min or trend_score <= 1 - thresholds.trend_score_min:
             return 'TREND'
-    if adx <= thresholds.range_adx_max:
-        return 'RANGE'
+    if adx <= thresholds.range_adx_max and bb_width_rank is not None and 0 <= bb_width_rank <= 1:
+        if bb_width_rank <= thresholds.range_bb_width_percentile_max:
+            return 'RANGE'
     return 'TRANSITION'
 
 
