@@ -179,6 +179,8 @@ def write_report(results, manifest, output_dir):
         '- Wolumen pochodzi z pola Dukascopy (provider volume/tick-volume proxy), nie z rachunku ani wykresu XTB; skala dostawcy nie jest porównywalna z rzeczywistym wolumenem giełdowym.',
         '- Wskaźniki są liczone na BID OHLC, zgodnie z bazą wykresu xStation; egzekucja pozostaje po ASK/BID zależnie od strony pozycji.',
         '- Wspólny silnik stosuje 1% equity risk na transakcję, a nie Pine 10% notional exposure. Prowizja i finansowanie pochodzą z przyjętej tabeli XTB; nie odtwarzamy Pine 0.005% prowizji/1 tick slippage, ponieważ nie są to przyjęte koszty XTB.',
+        '- Current proxy i trend_pullback były wcześniej konfigurowane/testowane głównie na 1H; tutaj uruchomiono je na M15 bez skalowania okresów. Ich wyniki M15 są testem przenośności, nie zastępują wcześniejszego 1H benchmarku.',
+        '- Current proxy nadal nie ma historycznego news/macro/Vision AI, FeatureWeights i pełnych wejść S/R; confidence jest normalizowane do dostępnych cech.',
         '- Wyniki kandydatów to niezależne symulacje per instrument; brak wspólnego kapitału/limitu korelacji.',
         '- Strategia Pine miała warunek EOD `not inSession`, który zamykałby pozycję również w przerwie między sesjami. Port używa zamknięcia po ostatnim oknie, nie powiela tego błędu.',
         '- Oryginalny Pine wysyła dwa `strategy.exit` dla tej samej pozycji bez jawnego qty na TP2; port jawnie modeluje zamierzony podział 50% TP1/50% TP2, nie niejednoznaczny mechanizm rezerwacji zleceń TradingView.',

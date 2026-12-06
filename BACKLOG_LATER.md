@@ -75,7 +75,7 @@ Lista kontrolna rzeczy celowo odłożonych na późniejszy etap. Nie traktować 
 - [x] Dodać M15 snapshot builder i zachowanie rzeczywistego wolumenu z feedu, jeśli istnieje.
 - [x] Potwierdzić obecność provider volume we wszystkich sześciu plikach M15 (100% coverage); pozostaje zastrzeżenie, że nie jest to wolumen XTB ani rzeczywisty wolumen giełdowy.
 - [x] Pobrać 15m BID/ASK i wykonać porównanie walk-forward; wynik: mean-reversion dodatni wyłącznie na S&P500 (+0.192R, PF 1.577), ale tylko 9 transakcji; EUR/USD -0.395R (3), DAX -0.044R (3), GOLD 0 (0), BTC -1.000R (2), ETH -0.399R (2). Za mała próbka, brak aktywacji.
-- [x] Sprawdzić pozostałe strategie na M15: current proxy i trend pullback miały ujemną expectancy na wszystkich sześciu rynkach.
+- [x] Sprawdzić pozostałe strategie na M15: current proxy i trend pullback miały ujemną expectancy na wszystkich sześciu rynkach. Uwaga: ich parametry były pierwotnie konfigurowane dla 1H i nie zostały przeskalowane, więc to test przenośności, nie benchmark 1H.
 - [ ] Powtórzyć test po pozyskaniu rzeczywistych kosztów XTB (spread/slippage) i na późniejszym, nietkniętym holdoucie.
 
 | 2026-12-06 | M15 selector + mean reversion candidate | 480,477 M15 BID/ASK bars / 6 markets; 111 OOS folds. Selector `NO_STRATEGY` in all folds. Mean-reversion candidate S&P500 +0.192R / PF1.577, but only 9 trades; not statistically sufficient. Current proxy and trend pullback negative on all six. Costs incomplete; no production activation. | `walk_forward_reports_m15_selector_20261206/RESULTS.md`; `mean_reversion_trend_m15_v1` |
