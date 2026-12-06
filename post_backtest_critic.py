@@ -12,17 +12,18 @@ from experiment_log import ExperimentLog
 
 
 class PostBacktestCritic:
-    METRICS = ('expectancy_r', 'profit_factor', 'max_drawdown_r', 'wfe', 'positive_fold_ratio')
+    METRICS = ('expectancy_r', 'profit_factor', 'max_drawdown_r', 'wfe',
+               'wfe_pass_ratio', 'positive_fold_ratio')
 
     def __init__(self, *, min_expectancy_r: float = 0.0, min_profit_factor: float = 1.0,
-                 max_drawdown_r: float = 20.0, min_wfe: float = 0.50,
+                 max_drawdown_r: float = 20.0, min_wfe_pass_ratio: float = 0.50,
                  min_positive_fold_ratio: float = 0.50, hard_drawdown_r: float = 30.0,
                  hard_min_profit_factor: float = 0.50, hard_min_expectancy_r: float = -0.25):
         self.thresholds = {
             'min_expectancy_r': float(min_expectancy_r),
             'min_profit_factor': float(min_profit_factor),
             'max_drawdown_r': float(max_drawdown_r),
-            'min_wfe': float(min_wfe),
+            'min_wfe_pass_ratio': float(min_wfe_pass_ratio),
             'min_positive_fold_ratio': float(min_positive_fold_ratio),
             'hard_drawdown_r': float(hard_drawdown_r),
             'hard_min_profit_factor': float(hard_min_profit_factor),
@@ -54,6 +55,8 @@ class PostBacktestCritic:
             raise ValueError('max_drawdown_r must be non-negative')
         if 'positive_fold_ratio' in metrics and not 0 <= metrics['positive_fold_ratio'] <= 1:
             raise ValueError('positive_fold_ratio must be between 0 and 1')
+        if 'wfe_pass_ratio' in metrics and not 0 <= metrics['wfe_pass_ratio'] <= 1:
+            raise ValueError('wfe_pass_ratio must be between 0 and 1')
         # WFE is a diagnostic ratio: negative OOS expectancy or a small positive
         # IS denominator can legitimately produce values below 0 or above 10.
         # Finiteness is enforced above; the PASS threshold remains > min_wfe.
@@ -76,7 +79,8 @@ class PostBacktestCritic:
                 ('expectancy_r', lambda x: x > self.thresholds['min_expectancy_r'], 'expectancy_not_positive'),
                 ('profit_factor', lambda x: x > self.thresholds['min_profit_factor'], 'profit_factor_not_above_one'),
                 ('max_drawdown_r', lambda x: x <= self.thresholds['max_drawdown_r'], 'drawdown_above_soft_limit'),
-                ('wfe', lambda x: x > self.thresholds['min_wfe'], 'wfe_not_above_50_percent'),
+                ('wfe_pass_ratio', lambda x: x > self.thresholds['min_wfe_pass_ratio'],
+                 'wfe_pass_ratio_not_above_50_percent'),
                 ('positive_fold_ratio', lambda x: x >= self.thresholds['min_positive_fold_ratio'], 'too_few_positive_folds'),
             )
             for name, predicate, reason in checks:

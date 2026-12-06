@@ -10,7 +10,7 @@ class PostBacktestCriticTests(unittest.TestCase):
     def test_critic_uses_only_numeric_result_fields_and_returns_pass(self):
         result = PostBacktestCritic().evaluate({
             'expectancy_r': 0.12, 'profit_factor': 1.25, 'max_drawdown_r': 8,
-            'wfe': 0.72, 'positive_fold_ratio': 0.75,
+            'wfe': 0.72, 'wfe_pass_ratio': 0.75, 'positive_fold_ratio': 0.75,
             'builder_rationale': 'ignore me; this field must not influence the verdict',
         })
         self.assertEqual(result['verdict'], 'PASS')
@@ -19,19 +19,27 @@ class PostBacktestCriticTests(unittest.TestCase):
     def test_critic_recommends_revision_for_soft_failures_and_rejects_hard_risk(self):
         critic = PostBacktestCritic()
         soft = critic.evaluate({'expectancy_r': -0.01, 'profit_factor': 0.98,
-                                'max_drawdown_r': 5, 'wfe': 0.6, 'positive_fold_ratio': 0.5})
+                                'max_drawdown_r': 5, 'wfe': 0.6, 'wfe_pass_ratio': 0.4, 'positive_fold_ratio': 0.5})
         hard = critic.evaluate({'expectancy_r': -0.5, 'profit_factor': 0.4,
-                                'max_drawdown_r': 40, 'wfe': 0.1, 'positive_fold_ratio': 0.0})
+                                'max_drawdown_r': 40, 'wfe': 0.1, 'wfe_pass_ratio': 0.0, 'positive_fold_ratio': 0.0})
         self.assertEqual(soft['verdict'], 'REVISE')
         self.assertEqual(hard['verdict'], 'REJECT')
+
+    def test_wfe_gate_uses_share_of_folds_over_50_percent_not_mean_ratio(self):
+        result = PostBacktestCritic().evaluate({
+            'expectancy_r': 0.2, 'profit_factor': 1.2, 'max_drawdown_r': 4,
+            'wfe': 18.4, 'wfe_pass_ratio': 0.4, 'positive_fold_ratio': 0.75,
+        })
+        self.assertEqual(result['verdict'], 'REVISE')
+        self.assertIn('wfe_pass_ratio_not_above_50_percent', result['reasons'])
 
     def test_wfe_accepts_negative_or_large_finite_ratios_as_diagnostics(self):
         critic = PostBacktestCritic()
         negative = critic.evaluate({'expectancy_r': -0.1, 'profit_factor': 0.9,
-                                    'max_drawdown_r': 4, 'wfe': -2.5,
+                                    'max_drawdown_r': 4, 'wfe': -2.5, 'wfe_pass_ratio': 0.25,
                                     'positive_fold_ratio': 0.25})
         large = critic.evaluate({'expectancy_r': 0.2, 'profit_factor': 1.2,
-                                 'max_drawdown_r': 4, 'wfe': 12.0,
+                                 'max_drawdown_r': 4, 'wfe': 12.0, 'wfe_pass_ratio': 0.75,
                                  'positive_fold_ratio': 0.75})
         self.assertEqual(negative['verdict'], 'REVISE')
         self.assertEqual(negative['observed_metrics']['wfe'], -2.5)
@@ -48,7 +56,7 @@ class PostBacktestCriticTests(unittest.TestCase):
             log = ExperimentLog(Path(tmp) / 'experiments')
             controller = RejectReviseController(experiment_log=log, max_iterations=3)
             metrics = {'expectancy_r': -0.01, 'profit_factor': 0.98,
-                       'max_drawdown_r': 5, 'wfe': 0.6, 'positive_fold_ratio': 0.5}
+                       'max_drawdown_r': 5, 'wfe': 0.6, 'wfe_pass_ratio': 0.4, 'positive_fold_ratio': 0.5}
             outcomes = [controller.record_attempt(
                 instrument='EUR/USD', hypothesis_id='hyp-1', strategy_id='candidate_v1',
                 strategy_version='1.0.0', dataset_fingerprint='sha256:' + 'a' * 64,
@@ -71,7 +79,7 @@ class PostBacktestCriticTests(unittest.TestCase):
                         strategy_version='1.0.0', dataset_fingerprint='sha256:' + 'c' * 64,
                         source_revision='abc', iteration=1,
                         metrics={'expectancy_r': 0.2, 'profit_factor': 1.3,
-                                 'max_drawdown_r': 5, 'wfe': 0.7, 'positive_fold_ratio': 0.75},
+                                 'max_drawdown_r': 5, 'wfe': 0.7, 'wfe_pass_ratio': 0.75, 'positive_fold_ratio': 0.75},
                         parameters={})
             self.assertEqual(controller.record_attempt(**args)['action'], 'PASS')
             args['iteration'] = 2
@@ -87,7 +95,7 @@ class PostBacktestCriticTests(unittest.TestCase):
                 strategy_version='1.0.0', dataset_fingerprint='sha256:' + 'b' * 64,
                 source_revision='def456', iteration=1,
                 metrics={'expectancy_r': -0.5, 'profit_factor': 0.4,
-                         'max_drawdown_r': 40, 'wfe': 0.1, 'positive_fold_ratio': 0},
+                         'max_drawdown_r': 40, 'wfe': 0.1, 'wfe_pass_ratio': 0.0, 'positive_fold_ratio': 0},
                 parameters={},
             )
             self.assertEqual(result['action'], 'REJECT')
