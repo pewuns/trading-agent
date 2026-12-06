@@ -64,12 +64,18 @@ Lista kontrolna rzeczy celowo odłożonych na późniejszy etap. Nie traktować 
 - [x] Per-instrument selector z `NO_STRATEGY`, minimum próbki/foldów, dodatnim dolnym limitem expectancy, stabilnością foldów, limitem DD i bramką kompletnych kosztów.
 - [x] Sekwencyjny walk-forward: wybór w foldzie N bazuje wyłącznie na wcześniejszych, niepokrywających się foldach OOS; `step < test_size` jest odrzucane.
 - [x] Konserwatywne `NO_STRATEGY` przy niekompletnym spread/slippage; brak wymuszania wyboru strategii.
-- [ ] Po pobraniu rzeczywistych danych M15 wygenerować raport 3 strategii na 6 instrumentach; nie obniżać wymogu wolumenu bez osobnego eksperymentu.
+- [x] Pobrać M15 BID/ASK z Dukascopy dla 6 instrumentów (2024-01-01–2026-12-03): 480,477 barów; provider volume obecny w 100% barów, ale nie jest to wolumen transakcyjny XTB.
+- [x] Wygenerować 3-strategy walk-forward na 6 instrumentach: 111 niepokrywających się foldów OOS; selector zwrócił `NO_STRATEGY` we wszystkich 111 foldach.
+- [x] Zachować pełny raport i dane manifestu w `walk_forward_reports_m15_selector_20261206/`; nie obniżać wymogu wolumenu bez osobnego eksperymentu.
 - [ ] Wykonać niezależny, późniejszy holdout po zamrożeniu selektora i wszystkich progów.
 
 ## Nowy kandydat M15 — status
 - [x] Dodać `mean_reversion_trend_m15_v1` z logiką setup + next-bar confirmation i sesjami Europe/Warsaw.
 - [x] Dodać partial TP1 50%, BE po TP1, TP2, proporcjonalne koszty i konserwatywne rozstrzygnięcie SL/TP1.
 - [x] Dodać M15 snapshot builder i zachowanie rzeczywistego wolumenu z feedu, jeśli istnieje.
-- [ ] Potwierdzić, czy Dukascopy zwraca wiarygodny wolumen dla wszystkich sześciu CFD. Bez niego strategia w trybie domyślnym nie generuje sygnałów.
-- [ ] Pobrać 15m BID/ASK, wykonać porównanie walk-forward i ocenić wynik po kosztach; do tego czasu strategia jest wyłącznie kandydatem badawczym.
+- [x] Potwierdzić obecność provider volume we wszystkich sześciu plikach M15 (100% coverage); pozostaje zastrzeżenie, że nie jest to wolumen XTB ani rzeczywisty wolumen giełdowy.
+- [x] Pobrać 15m BID/ASK i wykonać porównanie walk-forward; wynik: mean-reversion dodatni wyłącznie na S&P500 (+0.192R, PF 1.577), ale tylko 9 transakcji; EUR/USD -0.395R (3), DAX -0.044R (3), GOLD 0 (0), BTC -1.000R (2), ETH -0.399R (2). Za mała próbka, brak aktywacji.
+- [x] Sprawdzić pozostałe strategie na M15: current proxy i trend pullback miały ujemną expectancy na wszystkich sześciu rynkach.
+- [ ] Powtórzyć test po pozyskaniu rzeczywistych kosztów XTB (spread/slippage) i na późniejszym, nietkniętym holdoucie.
+
+| 2026-12-06 | M15 selector + mean reversion candidate | 480,477 M15 BID/ASK bars / 6 markets; 111 OOS folds. Selector `NO_STRATEGY` in all folds. Mean-reversion candidate S&P500 +0.192R / PF1.577, but only 9 trades; not statistically sufficient. Current proxy and trend pullback negative on all six. Costs incomplete; no production activation. | `walk_forward_reports_m15_selector_20261206/RESULTS.md`; `mean_reversion_trend_m15_v1` |

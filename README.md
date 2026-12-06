@@ -478,3 +478,8 @@ python scripts/run_m15_strategy_selector.py --markets 'EUR/USD' 'S&P500' DAX GOL
 ```
 
 The downloader requests the provider volume series and reports/drops unmatched or crossed BID/ASK candles rather than feeding invalid quotes into the simulator. Raw M15 files remain local/Git-ignored. No M15 experiment is claimed until these data are downloaded and the report is generated. This strategy and selector are research-only; neither is wired into the live agent.
+
+
+### M15 experiment results (2026-12-06)
+
+The six-market M15 walk-forward is saved in `walk_forward_reports_m15_selector_20261206/RESULTS.md`. It covers 480,477 BID/ASK bars and 111 non-overlapping OOS folds. The selector returned `NO_STRATEGY` in all 111 folds. The new mean-reversion candidate was positive only on S&P500 (+0.192R, PF 1.577), but had just 9 trades; it is not enough evidence. It produced 3 EUR/USD trades (-0.395R), 3 DAX trades (-0.044R), no GOLD trades, 2 BTC trades (-1.000R), and 2 ETH trades (-0.399R). The current-strategy proxy and trend-pullback candidate had negative expectancy on all six markets. Costs remain incomplete because Dukascopy BID/ASK is not XTB's actual spread and slippage is unknown. No strategy was enabled in production.
