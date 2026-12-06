@@ -18,9 +18,13 @@ class WorkflowStateSecurityTests(unittest.TestCase):
         self.assertNotIn("openssl dgst -sha256 -mac HMAC", workflow)
         self.assertIn("secrets.STATE_ENCRYPTION_KEY", workflow)
         self.assertIn("trading-agent-state-v2-", workflow)
+        self.assertIn("research_experiments strategy_archive", workflow)
         self.assertIn("hexdigest())\' > .runtime-state.mac", workflow)
         self.assertNotIn("XTB_LOGIN", workflow)
         self.assertNotIn("XTB_PASSWORD", workflow)
+        ignore = Path(".gitignore").read_text(encoding="utf-8")
+        self.assertIn("/research_experiments/", ignore)
+        self.assertIn("/strategy_archive/", ignore)
 
 
 if __name__ == "__main__":
