@@ -69,6 +69,14 @@ class ShadowModeTests(unittest.TestCase):
             'quote_source': 'Dukascopy test BID/ASK proxy',
         }
 
+    def test_h1_and_m15_strategy_sets_have_distinct_immutable_ids(self):
+        from scripts.run_strategy_shadow import build_strategies
+        h1_ids = {item.strategy_id for item in build_strategies('DAX', '1h')}
+        m15_ids = {item.strategy_id for item in build_strategies('DAX', '15m')}
+        self.assertEqual(h1_ids, {'current_available_inputs_proxy_v1', 'trend_pullback_v1'})
+        self.assertEqual(m15_ids, {'current_available_inputs_proxy_m15_v1',
+                                   'trend_pullback_m15_v1', 'mean_reversion_trend_m15_v1'})
+
     def test_freeze_selection_requires_three_stable_approved_folds(self):
         selections = [
             {'market_regime': 'TREND', 'oos_strategy_id': 'trend_candidate_v1',
