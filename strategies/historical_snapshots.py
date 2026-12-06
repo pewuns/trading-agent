@@ -10,6 +10,7 @@ from __future__ import annotations
 from bisect import bisect_right
 from collections import defaultdict
 from datetime import datetime, timezone
+from zoneinfo import ZoneInfo
 import math
 
 from strategies.interface import MarketSnapshot
@@ -122,7 +123,7 @@ def _trend_score(close, sma20, sma50):
     return sum(bool(value) for value in votes) / 3.0
 
 
-def _complete_higher_timeframe(closes, timestamps, period_hours):
+def _complete_higher_timeframe(closes, timestamps, period_hours, bar_seconds=HOUR_SECONDS):
     period_seconds = period_hours * HOUR_SECONDS
     groups = defaultdict(list)
     for index, timestamp in enumerate(timestamps):
@@ -133,7 +134,7 @@ def _complete_higher_timeframe(closes, timestamps, period_hours):
         rows = sorted(groups[bucket_start])
         if len(rows) != period_hours:
             continue
-        expected = [bucket_start + hour * HOUR_SECONDS for hour in range(period_hours)]
+        expected = list(range(bucket_start, bucket_start + period_seconds, bar_seconds))
         if [row[0] for row in rows] != expected:
             continue
         completed_closes.append(rows[-1][1])
@@ -171,7 +172,7 @@ def _pattern_bias(opens, highs, lows, closes, index):
     return patterns
 
 
-def build_quote_snapshot_factory(quote_bars, instrument, *, timeframe='1h'):
+def build_quote_snapshot_factory(quote_bars, instrument, *, timeframe='1h', bar_minutes=None, session_timezone='Europe/Warsaw'):
     """Precompute causal MarketSnapshots from hourly BID/ASK OHLC rows.
 
     ``quote_bars`` must contain UTC epoch-second timestamps and executable
@@ -179,6 +180,13 @@ def build_quote_snapshot_factory(quote_bars, instrument, *, timeframe='1h'):
     """
     if not isinstance(quote_bars, (list, tuple)) or len(quote_bars) < 3:
         raise ValueError('at least three BID/ASK bars are required')
+    if bar_minutes is None:
+        normalized = timeframe.lower()
+        bar_minutes = {'15m': 15, 'm15': 15, '1h': 60, 'h1': 60}.get(normalized)
+    if not isinstance(bar_minutes, int) or bar_minutes <= 0 or 1440 % bar_minutes:
+        raise ValueError('bar_minutes must be a positive divisor of 1,440')
+    bar_seconds = bar_minutes * 60
+    tz = ZoneInfo(session_timezone)
     timestamps, opens, highs, lows, closes, volumes = [], [], [], [], [], []
     previous_timestamp = None
     for row in quote_bars:
@@ -205,14 +213,70 @@ def build_quote_snapshot_factory(quote_bars, instrument, *, timeframe='1h'):
     ema20, ema50, ema200 = _ema(closes, 20), _ema(closes, 50), _ema(closes, 200)
     rsi = _rsi(closes)
     atr, adx = _atr_adx(highs, lows, closes)
-    h4 = _complete_higher_timeframe(closes, timestamps, 4)
-    d1 = _complete_higher_timeframe(closes, timestamps, 24)
+    h4 = _complete_higher_timeframe(closes, timestamps, 4, bar_seconds)
+    d1 = _complete_higher_timeframe(closes, timestamps, 24, bar_seconds)
     h4_available, _, _, _, h4_trends = h4
     d1_available, _, _, _, d1_trends = d1
 
+    # Pine-v5 M15 candidate inputs. They are calculated from midpoint OHLC;
+    # volume remains unavailable unless the source CSV explicitly contains it.
+    bb_mid = _sma(closes, 20)
+    bb_std = [None] * len(closes)
+    for i in range(19, len(closes)):
+        window = closes[i - 19:i + 1]
+        mean = bb_mid[i]
+        bb_std[i] = math.sqrt(sum((value - mean) ** 2 for value in window) / 20)
+    bb_upper = [None if bb_mid[i] is None else bb_mid[i] + 2 * bb_std[i] for i in range(len(closes))]
+    bb_lower = [None if bb_mid[i] is None else bb_mid[i] - 2 * bb_std[i] for i in range(len(closes))]
+    rsi7 = _rsi(closes, 7)
+    volume_sma20 = _sma(volumes, 20)
+    highest, lowest = [None] * len(closes), [None] * len(closes)
+    raw_stoch = [None] * len(closes)
+    for i in range(4, len(closes)):
+        highest[i], lowest[i] = max(highs[i - 4:i + 1]), min(lows[i - 4:i + 1])
+        width = highest[i] - lowest[i]
+        raw_stoch[i] = 100 * (closes[i] - lowest[i]) / width if width > 0 else 50.0
+    stoch_k_raw = [None] * len(closes)
+    for i in range(len(closes)):
+        if i >= 2 and all(value is not None for value in raw_stoch[i - 2:i + 1]):
+            stoch_k_raw[i] = sum(raw_stoch[i - 2:i + 1]) / 3
+    stoch_d = [None] * len(closes)
+    for i in range(len(closes)):
+        if i >= 2 and all(value is not None for value in stoch_k_raw[i - 2:i + 1]):
+            stoch_d[i] = sum(stoch_k_raw[i - 2:i + 1]) / 3
+
+    session_allowed, weekdays, raw_long, raw_short = [], [], [], []
+    for i, timestamp in enumerate(timestamps):
+        local = datetime.fromtimestamp(timestamp, timezone.utc).astimezone(tz)
+        minute = local.hour * 60 + local.minute
+        in_eu = 9 * 60 <= minute < 14 * 60 + 30
+        in_us = 15 * 60 + 45 <= minute < 21 * 60 + 30
+        session_allowed.append(in_eu or in_us)
+        weekdays.append(local.weekday() < 5)
+        slope = None
+        if i >= 16 and ema200[i] is not None and ema200[i - 16] not in (None, 0):
+            slope = (ema200[i] - ema200[i - 16]) / ema200[i - 16] * 100
+        atr_pct = atr[i] / closes[i] * 100 if atr[i] is not None and closes[i] else 0.0
+        vol_ok = (volume_sma20[i] is not None and volumes[i] > volume_sma20[i])
+        cross_up = (i > 0 and stoch_k_raw[i] is not None and stoch_d[i] is not None
+                    and stoch_k_raw[i - 1] is not None and stoch_d[i - 1] is not None
+                    and stoch_k_raw[i - 1] <= stoch_d[i - 1] and stoch_k_raw[i] > stoch_d[i])
+        cross_down = (i > 0 and stoch_k_raw[i] is not None and stoch_d[i] is not None
+                      and stoch_k_raw[i - 1] is not None and stoch_d[i - 1] is not None
+                      and stoch_k_raw[i - 1] >= stoch_d[i - 1] and stoch_k_raw[i] < stoch_d[i])
+        base = session_allowed[i] and weekdays[i] and atr_pct > 0.05 and vol_ok
+        raw_long.append(bool(base and bb_lower[i] is not None and closes[i] < bb_lower[i]
+                             and cross_up and stoch_k_raw[i] < 20 and ema200[i] is not None
+                             and closes[i] > ema200[i] and slope is not None and slope > 0.015
+                             and rsi7[i] is not None and rsi7[i] < 30))
+        raw_short.append(bool(base and bb_upper[i] is not None and closes[i] > bb_upper[i]
+                              and cross_down and stoch_k_raw[i] > 80 and ema200[i] is not None
+                              and closes[i] < ema200[i] and slope is not None and slope < -0.015
+                              and rsi7[i] is not None and rsi7[i] > 70))
+
     snapshots = []
     for index, timestamp in enumerate(timestamps):
-        decision_at = timestamp + HOUR_SECONDS
+        decision_at = timestamp + bar_seconds
         score_1h = _trend_score(closes[index], sma20[index], sma50[index])
         h4_index = bisect_right(h4_available, decision_at) - 1
         d1_index = bisect_right(d1_available, decision_at) - 1
@@ -276,6 +340,19 @@ def build_quote_snapshot_factory(quote_bars, instrument, *, timeframe='1h'):
             'rsi': rsi[index] if rsi[index] is not None else 50.0,
             'atr': atr_value if atr_value is not None else 0.0,
             'adx': adx[index] if adx[index] is not None else 0.0,
+            'bb_mid': bb_mid[index], 'bb_upper': bb_upper[index], 'bb_lower': bb_lower[index],
+            'ema_slope_pct': ((ema200[index] - ema200[index - 16]) / ema200[index - 16] * 100)
+            if index >= 16 and ema200[index] is not None and ema200[index - 16] not in (None, 0) else None,
+            'rsi7': rsi7[index], 'stoch_k': stoch_k_raw[index], 'stoch_d': stoch_d[index],
+            'volume': volumes[index] if any(volumes[:index + 1]) else None,
+            'volume_sma20': volume_sma20[index] if any(volumes[:index + 1]) else None,
+            'atr_pct': (atr_value / closes[index] * 100) if atr_value is not None and closes[index] else 0.0,
+            'prev_high': highs[index - 1] if index > 0 else None,
+            'prev_low': lows[index - 1] if index > 0 else None,
+            'prev_raw_long_setup': raw_long[index - 1] if index > 0 else False,
+            'prev_raw_short_setup': raw_short[index - 1] if index > 0 else False,
+            'long_confirmed': bool(index > 0 and raw_long[index - 1] and closes[index] > highs[index - 1] and ema200[index] is not None and closes[index] > ema200[index]),
+            'short_confirmed': bool(index > 0 and raw_short[index - 1] and closes[index] < lows[index - 1] and ema200[index] is not None and closes[index] < ema200[index]),
             'vwap': volume_vwap,
             'candlestick_patterns': _pattern_bias(opens, highs, lows, closes, index),
             'order_flow': order_flow,
@@ -308,6 +385,9 @@ def build_quote_snapshot_factory(quote_bars, instrument, *, timeframe='1h'):
                 },
                 'volume_available': any(volumes[:index + 1]),
                 'historical_research_snapshot': True,
+            'session_allowed': session_allowed[index],
+            'weekday': weekdays[index],
+            'session_end': (not session_allowed[index] and datetime.fromtimestamp(timestamp, timezone.utc).astimezone(tz).hour >= 21),
             },
         ))
 

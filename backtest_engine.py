@@ -266,14 +266,42 @@ def simulate_portfolio(bars, signals, cost_profile, *, max_bars=96,
             day += timedelta(days=1)
         return events
 
+    def partial_close(index, bar, raw_exit, close_ts):
+        """Realize one partial tranche; the remaining tranche keeps its own costs."""
+        position_ref = position
+        direction = position_ref['direction']
+        fraction = min(position_ref['partial_fraction'], position_ref['remaining_fraction'])
+        exit_exec = raw_exit * (1.0 - slip_rate if direction == 'LONG' else 1.0 + slip_rate)
+        gross = ((exit_exec - position_ref['entry_price']) if direction == 'LONG'
+                 else (position_ref['entry_price'] - exit_exec)) * fraction
+        commission = commission_bps / 10000.0 * (position_ref['entry_price'] + exit_exec) * fraction
+        financing = position_ref['financing_cost'] * fraction / position_ref['remaining_fraction']
+        position_ref['partial_gross_pnl'] += gross
+        position_ref['partial_commission_cost'] += commission
+        position_ref['partial_financing_cost'] += financing
+        position_ref['financing_cost'] -= financing
+        position_ref['partial_exits'].append({
+            'index': index, 'price': exit_exec, 'fraction': fraction,
+            'gross_pnl_price': gross, 'commission_cost': commission,
+            'financing_cost': financing,
+        })
+        position_ref['remaining_fraction'] -= fraction
+        position_ref['partial_hit'] = True
+        if position_ref['move_stop_to_entry_after_partial']:
+            position_ref['stop_loss'] = position_ref['entry_price']
+
     def close_position(index, bar, raw_exit, reason, close_ts):
         nonlocal position, equity, peak_equity, max_drawdown_pct
         direction = position['direction']
+        fraction = position['remaining_fraction']
         exit_exec = raw_exit * (1.0 - slip_rate if direction == 'LONG' else 1.0 + slip_rate)
-        commission = commission_bps / 10000.0 * (position['entry_price'] + exit_exec)
-        gross_pnl = ((exit_exec - position['entry_price']) if direction == 'LONG'
-                     else (position['entry_price'] - exit_exec))
-        net_pnl = gross_pnl - commission - position['financing_cost']
+        gross_remaining = ((exit_exec - position['entry_price']) if direction == 'LONG'
+                           else (position['entry_price'] - exit_exec)) * fraction
+        commission_remaining = commission_bps / 10000.0 * (position['entry_price'] + exit_exec) * fraction
+        gross_pnl = position['partial_gross_pnl'] + gross_remaining
+        commission = position['partial_commission_cost'] + commission_remaining
+        financing = position['partial_financing_cost'] + position['financing_cost']
+        net_pnl = gross_pnl - commission - financing
         net_r = net_pnl / position['risk']
         account_pnl = net_r * position['risk_budget']
         equity += account_pnl
@@ -288,12 +316,14 @@ def simulate_portfolio(bars, signals, cost_profile, *, max_bars=96,
             'entry_price': position['entry_price'], 'exit_price': exit_exec,
             'stop_loss': position['stop_loss'], 'take_profit': position['take_profit'],
             'exit_reason': reason, 'gross_pnl_price': gross_pnl,
-            'commission_cost': commission, 'financing_cost': position['financing_cost'],
+            'commission_cost': commission, 'financing_cost': financing,
             'slippage_bps_per_side': slippage_bps_per_side,
             'rollover_count': position['rollover_count'], 'net_pnl_price': net_pnl,
             'net_r': net_r, 'account_pnl': account_pnl, 'risk_budget': position['risk_budget'],
             'equity_after': equity, 'bars_held': index - position['entry_index'] + 1,
             'max_holding_bars': position['max_holding_bars'],
+            'partial_exits': position['partial_exits'],
+            'remaining_fraction_at_final_exit': fraction,
             'costs_complete': costs_complete,
             'quote_source': cost_profile.get('quote_source', 'historical BID/ASK bars'),
         })
@@ -306,7 +336,7 @@ def simulate_portfolio(bars, signals, cost_profile, *, max_bars=96,
         if position is not None:
             for multiplier in rollover_events(position['last_timestamp'], close_ts):
                 rate = float(financing_rates['long' if position['direction'] == 'LONG' else 'short'])
-                position['financing_cost'] += -position['entry_price'] * rate / 100.0 * multiplier
+                position['financing_cost'] += -position['entry_price'] * rate / 100.0 * multiplier * position['remaining_fraction']
                 position['rollover_count'] += multiplier
             position['last_timestamp'] = close_ts
 
@@ -314,15 +344,25 @@ def simulate_portfolio(bars, signals, cost_profile, *, max_bars=96,
             if direction == 'LONG':
                 op, hi, lo = (quote(bar, 'bid', k) for k in ('open', 'high', 'low'))
                 stop_hit, target_hit = lo <= position['stop_loss'], hi >= position['take_profit']
+                partial_hit = (position['partial_take_profit'] is not None
+                               and not position['partial_hit'] and hi >= position['partial_take_profit'])
                 if stop_hit:
                     close_position(index, bar, min(op, position['stop_loss']), 'stop_loss', close_ts)
+                elif partial_hit:
+                    partial_price = max(op, position['partial_take_profit'])
+                    partial_close(index, bar, partial_price, close_ts)
                 elif target_hit:
                     close_position(index, bar, position['take_profit'], 'take_profit', close_ts)
             else:
                 op, hi, lo = (quote(bar, 'ask', k) for k in ('open', 'high', 'low'))
                 stop_hit, target_hit = hi >= position['stop_loss'], lo <= position['take_profit']
+                partial_hit = (position['partial_take_profit'] is not None
+                               and not position['partial_hit'] and lo <= position['partial_take_profit'])
                 if stop_hit:
                     close_position(index, bar, max(op, position['stop_loss']), 'stop_loss', close_ts)
+                elif partial_hit:
+                    partial_price = min(op, position['partial_take_profit'])
+                    partial_close(index, bar, partial_price, close_ts)
                 elif target_hit:
                     close_position(index, bar, position['take_profit'], 'take_profit', close_ts)
 
@@ -372,12 +412,27 @@ def simulate_portfolio(bars, signals, cost_profile, *, max_bars=96,
             signal_max_bars = signal.get('max_holding_bars', max_bars)
             if not isinstance(signal_max_bars, int) or signal_max_bars < 1:
                 raise ValueError('signal max_holding_bars must be a positive integer')
+            partial_target = signal.get('partial_take_profit')
+            partial_fraction = float(signal.get('partial_fraction', 0.5))
+            if partial_target is not None:
+                partial_target = float(partial_target)
+                if not 0 < partial_fraction < 1:
+                    raise ValueError('partial_fraction must be between zero and one')
+                if ((direction == 'LONG' and not entry_price < partial_target < take_profit)
+                        or (direction == 'SHORT' and not take_profit < partial_target < entry_price)):
+                    raise ValueError('partial_take_profit must lie between entry and final take_profit')
             position = {'direction': direction, 'signal_index': index, 'entry_index': index + 1,
                         'entry_price': entry_price, 'stop_loss': stop_loss, 'take_profit': take_profit,
                         'max_holding_bars': min(max_bars, signal_max_bars),
                         'risk': risk, 'risk_budget': equity * risk_per_trade_pct / 100.0,
                         'financing_cost': 0.0, 'rollover_count': 0,
-                        'last_timestamp': entry_ts}
+                        'last_timestamp': entry_ts,
+                        'partial_take_profit': partial_target,
+                        'partial_fraction': partial_fraction,
+                        'remaining_fraction': 1.0, 'partial_hit': False,
+                        'move_stop_to_entry_after_partial': bool(signal.get('move_stop_to_entry_after_partial', False)),
+                        'partial_gross_pnl': 0.0, 'partial_commission_cost': 0.0,
+                        'partial_financing_cost': 0.0, 'partial_exits': []}
             daily_count[day_key] = daily_count.get(day_key, 0) + 1
 
     if position is not None and bars:

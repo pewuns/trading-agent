@@ -103,6 +103,9 @@ def run_multi_strategy_backtest(
                 'max_holding_bars': max_holding or int(options.get('max_bars', 96)),
                 'confidence': signal.confidence,
                 'strategy_id': signal.strategy_id,
+                'partial_take_profit': signal.metadata.get('partial_take_profit'),
+                'partial_fraction': signal.metadata.get('partial_fraction', 0.5),
+                'move_stop_to_entry_after_partial': signal.metadata.get('move_stop_to_entry_after_partial', False),
             }
             last_signal_index = index
 

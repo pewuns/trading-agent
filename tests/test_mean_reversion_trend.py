@@ -43,6 +43,8 @@ class MeanReversionTrendTests(unittest.TestCase):
             prev_stoch_k=92, prev_stoch_d=88, prev_raw_long_setup=False,
             prev_raw_short_setup=True, prev_low=96,
         )
+        snapshot = MarketSnapshot(snapshot.instrument, snapshot.timestamp, snapshot.timeframe,
+                                  95.0, snapshot.indicators, snapshot.features, snapshot.context)
         signal = strategy.generate_signal(snapshot, StrategyContext())
         self.assertIsNotNone(signal)
         self.assertEqual(signal.direction, Direction.SHORT)
