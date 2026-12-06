@@ -234,7 +234,7 @@ def write_report(results, manifest, output_dir):
         lines.append(f"| {row['instrument']} | {row['strategy_id']} | {row['signals']} | {row['n_trades']} | {row['expectancy_r']:.3f} | {pf} | {row['positive_folds']}/{row['folds_with_trades']} | {row['max_drawdown_r']:.2f} | {('n/a' if wfe is None else f'{wfe:.1%}')} [{wfe_n}] | {('n/a' if wfe_pass_ratio is None else f'{wfe_pass_ratio:.1%}')} | {plateau} | {('n/a' if mc_p05 is None else f'{mc_p05:.3f}')} | {('n/a' if mc_dd is None else f'{mc_dd:.2f}')} | {row.get('critic_verdict') or 'n/a'} |")
     lines.extend(['', '## Market Regime Selector', '',
                   '- Reżim wyznaczany deterministycznie na zamkniętym barze: TREND, RANGE, HIGH_VOLATILITY, LOW_VOLATILITY, TRANSITION lub UNKNOWN.',
-                  '- ATR percentile jest liczony krocząco wyłącznie z maksymalnie 200 wcześniejszych i bieżących obserwacji; do klasyfikacji wymagane jest minimum 50 ważnych wartości.',
+                  '- ATR percentile jest liczony krocząco wyłącznie z maksymalnie 200 wcześniejszych i bieżących obserwacji; do klasyfikacji wymagane jest minimum 50 ważnych wartości. Analogicznie Bollinger-width percentile odróżnia RANGE od samej niskiej wartości ADX.',
                   '- Zmiana reżimu wymaga dwóch kolejnych potwierdzeń; TRANSITION/UNKNOWN natychmiast blokuje wybór strategii.',
                   '- Wyniki kandydatów i WFE są filtrowane do tego samego reżimu; selector używa wyłącznie wcześniejszych foldów OOS.',
                   '- Próg WFE: co najmniej 50% eligible foldów z WFE >50%, minimum 3 foldy; pozostałe kryteria selektora są zachowane.',
