@@ -35,7 +35,7 @@ def _timestamp_seconds(value):
     return stamp / 1000.0 if abs(stamp) >= 1e11 else stamp
 
 
-def merge_bid_ask_candles(bid_rows, ask_rows, *, allow_partial=False):
+def merge_bid_ask_candles(bid_rows, ask_rows, *, allow_partial=False, drop_invalid_quotes=False):
     """Join BID/ASK candles by UTC time; optionally drop and report unmatched bars."""
     bid_by_ts = {_timestamp_seconds(row['timestamp']): row for row in bid_rows}
     ask_by_ts = {_timestamp_seconds(row['timestamp']): row for row in ask_rows}
@@ -56,15 +56,26 @@ def merge_bid_ask_candles(bid_rows, ask_rows, *, allow_partial=False):
         raise ValueError('Dukascopy BID and ASK datasets have no matching timestamps')
 
     merged = []
+    dropped_crossed = []
     for ts in sorted(common_timestamps):
         bid, ask = bid_by_ts[ts], ask_by_ts[ts]
+        crossed_fields = []
+        for field in ('open', 'high', 'low', 'close'):
+            bid_price, ask_price = float(bid[field]), float(ask[field])
+            if math.isfinite(bid_price) and math.isfinite(ask_price) and bid_price > 0 and ask_price < bid_price:
+                crossed_fields.append(field)
+        if crossed_fields:
+            if drop_invalid_quotes:
+                dropped_crossed.append((ts, crossed_fields))
+                continue
+            raise ValueError(f'Invalid Dukascopy crossed quote: ask < bid ({", ".join(crossed_fields)}, {ts})')
         bar = {'timestamp': ts}
         for field in ('open', 'high', 'low', 'close'):
             bid_price = float(bid[field])
             ask_price = float(ask[field])
             if not (math.isfinite(bid_price) and math.isfinite(ask_price)
-                    and bid_price > 0 and ask_price >= bid_price):
-                raise ValueError(f'Invalid Dukascopy quote: ask must be >= bid ({field}, {ts})')
+                    and bid_price > 0 and ask_price > 0):
+                raise ValueError(f'Invalid Dukascopy quote price ({field}, {ts})')
             bar[f'bid_{field}'] = bid_price
             bar[f'ask_{field}'] = ask_price
         if bid.get('volume') not in (None, ''):
@@ -77,6 +88,13 @@ def merge_bid_ask_candles(bid_rows, ask_rows, *, allow_partial=False):
                     or bar[f'{side}_low'] > min(bar[f'{side}_open'], bar[f'{side}_close'], bar[f'{side}_high'])):
                 raise ValueError(f'Invalid {side.upper()} OHLC range at {ts}')
         merged.append(bar)
+    if dropped_crossed:
+        warnings.warn(
+            f'Dukascopy contained {len(dropped_crossed)} crossed BID/ASK candles; dropped invalid timestamps.',
+            RuntimeWarning, stacklevel=2,
+        )
+    if not merged:
+        raise ValueError('No valid BID/ASK quote bars remain after filtering')
     return merged
 
 
@@ -122,7 +140,7 @@ def download_market(market, start, end, output_dir, *, timeframe="h1"):
     with tempfile.TemporaryDirectory(prefix='dukascopy_') as temp_dir:
         bid_rows = _download_side(instrument, start, end, 'bid', temp_dir, timeframe)
         ask_rows = _download_side(instrument, start, end, 'ask', temp_dir, timeframe)
-    bars = merge_bid_ask_candles(bid_rows, ask_rows, allow_partial=True)
+    bars = merge_bid_ask_candles(bid_rows, ask_rows, allow_partial=True, drop_invalid_quotes=True)
 
     target = output_dir / filename
     fields = CSV_FIELDS + (['volume'] if any('volume' in bar for bar in bars) else [])

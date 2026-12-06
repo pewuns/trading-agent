@@ -477,4 +477,4 @@ python scripts/dukascopy_data.py --timeframe m15 --markets 'EUR/USD' 'S&P500' DA
 python scripts/run_m15_strategy_selector.py --markets 'EUR/USD' 'S&P500' DAX GOLD BITCOIN ETHEREUM --data-dir data/dukascopy_m15 --output-dir walk_forward_reports_m15_selector
 ```
 
-Raw M15 files remain local/Git-ignored. No M15 experiment is claimed until these data are downloaded and the report is generated. This strategy and selector are research-only; neither is wired into the live agent.
+The downloader requests the provider volume series and reports/drops unmatched or crossed BID/ASK candles rather than feeding invalid quotes into the simulator. Raw M15 files remain local/Git-ignored. No M15 experiment is claimed until these data are downloaded and the report is generated. This strategy and selector are research-only; neither is wired into the live agent.
