@@ -31,6 +31,24 @@ def _canonical_hash(value) -> str:
     return hashlib.sha256(payload.encode('utf-8')).hexdigest()
 
 
+def _json_safe(value):
+    from datetime import datetime
+    from enum import Enum
+    if isinstance(value, Mapping):
+        return {str(key): _json_safe(item) for key, item in value.items()}
+    if isinstance(value, (list, tuple)):
+        return [_json_safe(item) for item in value]
+    if isinstance(value, float) and not math.isfinite(value):
+        return None
+    if isinstance(value, Enum):
+        return value.value
+    if isinstance(value, datetime):
+        return _utc_iso(value)
+    if value is None or isinstance(value, (str, int, float, bool)):
+        return value
+    return str(value)
+
+
 def _utc_iso(value) -> str:
     from datetime import datetime, timezone
     if isinstance(value, datetime):
@@ -123,6 +141,8 @@ class ShadowLedger:
                     raise ValueError(f'corrupt shadow ledger at line {line_number}') from exc
                 if not isinstance(row, dict) or not isinstance(row.get('event_id'), str):
                     raise ValueError(f'corrupt shadow ledger event at line {line_number}')
+                if row.get('execution_enabled') is not False:
+                    raise ValueError(f'unsafe shadow ledger event at line {line_number}')
                 rows.append(row)
         return rows
 
@@ -143,7 +163,7 @@ class ShadowLedger:
             for event in events:
                 if event['event_id'] in known:
                     continue
-                stream.write(json.dumps(event, sort_keys=True, separators=(',', ':')) + '\n')
+                stream.write(json.dumps(_json_safe(event), sort_keys=True, separators=(',', ':'), allow_nan=False) + '\n')
                 known.add(event['event_id'])
                 appended += 1
             stream.flush()
@@ -258,6 +278,8 @@ def run_shadow_cycle(
         raise ValueError('strategies must define strategy_id')
     if len(set(ids)) != len(ids):
         raise ValueError('strategy_id values must be unique')
+    if set(selection_by_regime.get('strategy_ids', [])) != set(ids):
+        raise ValueError('frozen selection manifest strategy_ids do not match supplied strategy set')
     if any(value is not None and value not in ids for value in selection_map.values()):
         raise ValueError('selection map references a strategy not supplied to the shadow runner')
     if not callable(snapshot_factory):
@@ -371,8 +393,10 @@ def run_shadow_cycle(
             trade_row['market_regime'] = trade_regime
             closed_trades.append(trade_row)
             signal_time = _utc_iso(snapshot_factory(signal_index).timestamp)
-            entry_time = _utc_iso(snapshot_factory(entry_index).timestamp)
-            exit_time = _utc_iso(snapshot_factory(exit_index).timestamp)
+            from datetime import datetime, timezone
+            close_offset = datetime.fromisoformat(as_of).astimezone(timezone.utc).timestamp() - float(quote_bars[-1]['timestamp'])
+            entry_time = _utc_iso(float(quote_bars[entry_index]['timestamp']))
+            exit_time = _utc_iso(float(quote_bars[exit_index]['timestamp']) + close_offset)
             events.append(_event(
                 'SHADOW_TRADE_CLOSED',
                 [instrument, timeframe, strategy_id, version, signal_time, entry_time, exit_time],
