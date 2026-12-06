@@ -76,7 +76,7 @@ class ShadowModeTests(unittest.TestCase):
             {'market_regime': 'TREND', 'oos_strategy_id': 'trend_candidate_v1',
              'selection_status': 'RESEARCH_SELECTED', 'costs_complete': True},
             {'market_regime': 'TREND', 'oos_strategy_id': 'trend_candidate_v1',
-             'selection_status': 'RESEARCH_SELECTED'},
+             'selection_status': 'RESEARCH_SELECTED', 'costs_complete': True},
             {'market_regime': 'RANGE', 'oos_strategy_id': 'trend_candidate_v1',
              'selection_status': 'PROVISIONAL_COSTS_INCOMPLETE'},
         ]
@@ -176,6 +176,18 @@ class ShadowModeTests(unittest.TestCase):
                                  {'TREND': 'trend_candidate_v1'},
                                  Path(directory) / 'shadow.jsonl')
 
+    def test_selection_without_explicit_cost_completeness_is_not_frozen(self):
+        rows = [
+            {'market_regime': 'TREND', 'oos_strategy_id': 'trend_candidate_v1',
+             'selection_status': 'RESEARCH_SELECTED', 'costs_complete': True},
+            {'market_regime': 'TREND', 'oos_strategy_id': 'trend_candidate_v1',
+             'selection_status': 'RESEARCH_SELECTED', 'costs_complete': True},
+            {'market_regime': 'TREND', 'oos_strategy_id': 'trend_candidate_v1',
+             'selection_status': 'RESEARCH_SELECTED'},
+        ]
+        manifest = freeze_shadow_selection(rows, ['trend_candidate_v1'])
+        self.assertIsNone(manifest['selection_by_regime']['TREND'])
+
     def test_tampered_frozen_manifest_is_rejected(self):
         with tempfile.TemporaryDirectory() as directory:
             manifest = freeze_shadow_selection([], ['trend_candidate_v1'])
@@ -201,7 +213,7 @@ class ShadowModeTests(unittest.TestCase):
                 execution_options={'slippage_bps_per_side': 0.0,
                                    'eod_close': False, 'weekend_close': False},
             )
-            self.assertGreaterEqual(result['open_position_count'], 0)
+            self.assertEqual(result['open_position_count'], 1)
             self.assertFalse(result['execution_enabled'])
 
 
