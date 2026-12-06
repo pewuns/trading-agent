@@ -151,3 +151,41 @@ class MultiStrategyBacktestTests(unittest.TestCase):
 
 if __name__ == '__main__':
     unittest.main()
+
+class StrategySelectorTests(unittest.TestCase):
+    def test_selector_returns_no_strategy_when_costs_are_incomplete(self):
+        from strategy_selector import select_strategy_for_instrument
+        result = select_strategy_for_instrument('DAX', {
+            'candidate': {'n_trades': 100, 'folds_evaluated': 4, 'folds_with_trades': 4,
+                          'positive_folds': 4, 'expectancy_r': 0.3,
+                          'expectancy_std_r': 0.5, 'max_drawdown_r': 5,
+                          'costs_complete': False},
+        })
+        self.assertIsNone(result['selected_strategy_id'])
+        self.assertEqual(result['decision'], 'NO_STRATEGY')
+        self.assertIn('incomplete_costs', result['rejected_candidates']['candidate'])
+
+    def test_selector_requires_positive_conservative_expectancy_and_stability(self):
+        from strategy_selector import select_strategy_for_instrument
+        result = select_strategy_for_instrument('GOLD', {
+            'weak': {'n_trades': 80, 'folds_evaluated': 4, 'folds_with_trades': 4,
+                     'positive_folds': 3, 'expectancy_r': 0.05,
+                     'expectancy_std_r': 0.8, 'max_drawdown_r': 8,
+                     'costs_complete': True},
+            'robust': {'n_trades': 120, 'folds_evaluated': 4, 'folds_with_trades': 4,
+                       'positive_folds': 4, 'expectancy_r': 0.3,
+                       'expectancy_std_r': 0.4, 'max_drawdown_r': 8,
+                       'costs_complete': True},
+        })
+        self.assertEqual(result['selected_strategy_id'], 'robust')
+
+    def test_selector_requires_minimum_sample_and_fold_coverage(self):
+        from strategy_selector import select_strategy_for_instrument
+        result = select_strategy_for_instrument('BTC', {
+            'small_sample': {'n_trades': 12, 'folds_evaluated': 4, 'folds_with_trades': 2,
+                             'positive_folds': 2, 'expectancy_r': 1.0,
+                             'expectancy_std_r': 0.1, 'max_drawdown_r': 2,
+                             'costs_complete': True},
+        })
+        self.assertIsNone(result['selected_strategy_id'])
+        self.assertIn('insufficient_trades', result['rejected_candidates']['small_sample'])
