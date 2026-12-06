@@ -15,6 +15,11 @@ from datetime import datetime, timezone
 import json
 import math
 from pathlib import Path
+import sys
+
+ROOT = Path(__file__).resolve().parents[1]
+if str(ROOT) not in sys.path:
+    sys.path.insert(0, str(ROOT))
 
 from multi_strategy_backtest import run_multi_strategy_walk_forward
 from strategies.historical_snapshots import build_quote_snapshot_factory
@@ -174,7 +179,7 @@ def write_report(results, manifest, output_dir):
         '- Koszty używają prowizji i finansowania z historycznej tabeli XTB; spread pochodzi z Dukascopy BID/ASK i nie jest spreadem XTB.',
         '- Poślizg XTB jest nieznany; scenariusz używa placeholdera 0 i `costs_complete=false`.',
         '- Brak FX conversion, kalendarza potrójnego swapu i rzeczywistych filli XTB.',
-        '- `current_scoring_proxy_v1` nie ma historycznych newsów, makro, Vision AI, FeatureWeights, wolumenu/POC i pełnych MTF S/R.',
+        '- `current_available_inputs_proxy_v1` nie ma historycznych newsów, makro, Vision AI, FeatureWeights, wolumenu/POC i pełnych MTF S/R; score jest normalizowany do maksymalnej punktacji dostępnych wejść, więc próg 0.60 nie jest skalibrowanym progiem live.',
         '- `trend_pullback_v1` używa tylko zamkniętych 1h oraz kompletnych 4h/1d bucketów; volume-derived inputs are omitted when absent.',
         '- Strategie są zamrożone; train/validation nie służą do strojenia ani wyboru zwycięzcy. Wyniki nie aktywują automatycznie żadnej strategii.',
         '- Kapitał resetuje się na początku każdego foldu; account PnL jest przybliżeniem w R bez konwersji walut.',
@@ -229,7 +234,7 @@ def main():
         'source_type': 'external CFD BID/ASK proxy, not XTB fills',
         'fold_config': fold_config,
         'strategies': [
-            {'strategy_id': 'current_scoring_proxy_v1', 'threshold': 0.60,
+            {'strategy_id': 'current_available_inputs_proxy_v1', 'threshold': 0.60,
              'sl_atr': 1.5, 'tp_atr': 2.5, 'max_holding_bars': 96},
             {'strategy_id': 'trend_pullback_v1', 'min_adx': 22.0,
              'max_pullback_distance_atr': 0.75, 'sl_atr': 1.5,

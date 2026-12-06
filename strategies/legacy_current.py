@@ -2,8 +2,8 @@
 
 The adapter consumes historical snapshots and deliberately disables live-only
 AI/news/macro/FeatureWeights inputs when those point-in-time histories are not
-available. It therefore represents a transparent single-timeframe research
-proxy, not full parity with the production agent.
+available. It therefore represents a transparent available-input-normalized research
+proxy, not full parity with the production agent or the live confidence scale.
 """
 
 from strategies.current import calculate_current_strategy_scores
@@ -14,7 +14,7 @@ from strategies.interface import (
 
 
 class LegacyCurrentStrategy:
-    strategy_id = 'current_scoring_proxy_v1'
+    strategy_id = 'current_available_inputs_proxy_v1'
 
     def __init__(self, threshold=0.60, stop_atr=1.5, target_atr=2.5,
                  max_holding_bars=96):
@@ -32,6 +32,32 @@ class LegacyCurrentStrategy:
         indicators = dict(snapshot.indicators)
         trend_score = float(snapshot.context.get('trend_score', 0.5))
         regime = 'TREND' if float(indicators.get('adx') or 0.0) >= 25.0 else 'RANGE'
+        # The historical Dukascopy feed has no traded volume or archived
+        # news/macro/Vision data. Normalize the score by the maximum points
+        # represented by inputs that are actually present; otherwise the live
+        # 10-point denominator makes a historical proxy mathematically unable
+        # to reach the production 0.60 threshold. This is explicitly NOT the
+        # live confidence scale and is labelled in every signal/report.
+        sr_weight = 1.0 if regime == 'RANGE' else 0.5
+        mtf_bonus = 1.5 if regime != 'RANGE' else 0.75
+        denominator = sum(
+            1.0 for key in ('sma20', 'sma50', 'rsi')
+            if indicators.get(key) is not None
+        )
+        if indicators.get('vwap') is not None:
+            denominator += 1.0
+        if indicators.get('active_sr_direction') is not None:
+            denominator += sr_weight
+        if indicators.get('candlestick_patterns') is not None:
+            denominator += 0.5
+        if indicators.get('order_flow') is not None:
+            denominator += 0.5
+        if indicators.get('volume_profile') is not None:
+            denominator += 0.5
+        denominator += mtf_bonus
+        if denominator <= 0:
+            return None
+
         result = calculate_current_strategy_scores(
             indicators=indicators,
             combined={'trend_score': trend_score},
@@ -43,7 +69,7 @@ class LegacyCurrentStrategy:
             features=dict(snapshot.features),
             feature_weights=None,
             support_resistance_direction=indicators.get('active_sr_direction'),
-            total_score_points=10.0,
+            total_score_points=denominator,
             mtf_bullish_threshold=0.55,
             mtf_bearish_threshold=0.45,
             chart_ai_min_confidence=0.5,
@@ -76,6 +102,9 @@ class LegacyCurrentStrategy:
                 'long_confidence': result['long_confidence'],
                 'short_confidence': result['short_confidence'],
                 'trend_score': trend_score,
+                'score_denominator': denominator,
+                'available_inputs_normalized': True,
+                'confidence_semantics': 'available-input normalized ranking score, not live calibrated probability',
                 'research_proxy': True,
                 'omitted_inputs': ['news', 'macro', 'Vision AI', 'FeatureWeights',
                                    'historical order flow', 'historical POC',

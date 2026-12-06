@@ -39,6 +39,14 @@ class HistoricalSnapshotTests(unittest.TestCase):
         self.assertIn('higher_tf_trend', snapshot.indicators)
         self.assertIn('trend_score', snapshot.context)
 
+    def test_four_hour_snapshot_becomes_available_only_at_its_close(self):
+        factory = build_quote_snapshot_factory(make_bars(1100), 'DAX')
+        before_close = factory(2)
+        at_close = factory(3)
+        self.assertFalse(before_close.context['higher_timeframe_availability']['4h_completed'])
+        self.assertTrue(at_close.context['higher_timeframe_availability']['4h_completed'])
+        self.assertFalse(at_close.context['higher_timeframe_availability']['1d_completed'])
+
     def test_snapshot_is_identical_when_future_bars_are_removed(self):
         bars = make_bars()
         full = build_quote_snapshot_factory(bars, 'DAX')(500)
@@ -73,7 +81,7 @@ class HistoricalSnapshotTests(unittest.TestCase):
                                'weekend_close': False},
         )
         self.assertEqual(set(result['strategies']), {
-            'current_scoring_proxy_v1', 'trend_pullback_v1'
+            'current_available_inputs_proxy_v1', 'trend_pullback_v1'
         })
         for strategy_result in result['strategies'].values():
             self.assertFalse(strategy_result['costs_complete'])
@@ -92,8 +100,28 @@ class HistoricalSnapshotTests(unittest.TestCase):
         )
         self.assertGreater(len(result['folds']), 0)
         self.assertEqual(set(result['summary']), {
-            'current_scoring_proxy_v1', 'trend_pullback_v1'
+            'current_available_inputs_proxy_v1', 'trend_pullback_v1'
         })
+
+    def test_legacy_adapter_normalizes_only_inputs_available_in_historical_feed(self):
+        from datetime import datetime, timezone
+        from strategies.interface import MarketSnapshot
+        strategy = LegacyCurrentStrategy(threshold=0.60)
+        snapshot = MarketSnapshot(
+            'DAX', datetime(2026, 12, 6, 12, tzinfo=timezone.utc), '1h', 105.0,
+            indicators={
+                'price': 105.0, 'sma20': 103.0, 'sma50': 101.0,
+                'rsi': 62.0, 'vwap': None, 'atr': 2.0, 'adx': 30.0,
+                'candlestick_patterns': ['MŁOT (byczy)'],
+                'order_flow': None, 'volume_profile': None,
+                'active_sr_direction': None,
+            },
+            context={'trend_score': 0.9},
+        )
+        signal = strategy.generate_signal(snapshot, StrategyContext())
+        self.assertIsNotNone(signal)
+        self.assertTrue(signal.metadata['available_inputs_normalized'])
+        self.assertAlmostEqual(signal.metadata['score_denominator'], 5.0)
 
     def test_legacy_strategy_adapter_uses_extracted_current_scoring_core(self):
         strategy = LegacyCurrentStrategy(threshold=0.1)
