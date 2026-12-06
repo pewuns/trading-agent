@@ -54,8 +54,9 @@ class PostBacktestCritic:
             raise ValueError('max_drawdown_r must be non-negative')
         if 'positive_fold_ratio' in metrics and not 0 <= metrics['positive_fold_ratio'] <= 1:
             raise ValueError('positive_fold_ratio must be between 0 and 1')
-        if 'wfe' in metrics and not 0 <= metrics['wfe'] <= 10:
-            raise ValueError('wfe must be between 0 and 10')
+        # WFE is a diagnostic ratio: negative OOS expectancy or a small positive
+        # IS denominator can legitimately produce values below 0 or above 10.
+        # Finiteness is enforced above; the PASS threshold remains > min_wfe.
 
         hard_reasons = []
         if metrics.get('max_drawdown_r', 0) > self.thresholds['hard_drawdown_r']:

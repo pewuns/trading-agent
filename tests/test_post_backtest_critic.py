@@ -25,6 +25,18 @@ class PostBacktestCriticTests(unittest.TestCase):
         self.assertEqual(soft['verdict'], 'REVISE')
         self.assertEqual(hard['verdict'], 'REJECT')
 
+    def test_wfe_accepts_negative_or_large_finite_ratios_as_diagnostics(self):
+        critic = PostBacktestCritic()
+        negative = critic.evaluate({'expectancy_r': -0.1, 'profit_factor': 0.9,
+                                    'max_drawdown_r': 4, 'wfe': -2.5,
+                                    'positive_fold_ratio': 0.25})
+        large = critic.evaluate({'expectancy_r': 0.2, 'profit_factor': 1.2,
+                                 'max_drawdown_r': 4, 'wfe': 12.0,
+                                 'positive_fold_ratio': 0.75})
+        self.assertEqual(negative['verdict'], 'REVISE')
+        self.assertEqual(negative['observed_metrics']['wfe'], -2.5)
+        self.assertEqual(large['observed_metrics']['wfe'], 12.0)
+
     def test_missing_or_non_numeric_metrics_cannot_pass(self):
         result = PostBacktestCritic().evaluate({'expectancy_r': 0.2})
         self.assertNotEqual(result['verdict'], 'PASS')

@@ -12,7 +12,8 @@ from typing import Any
 def instrument_slug(instrument: str) -> str:
     if not isinstance(instrument, str) or not instrument.strip():
         raise ValueError('instrument is required')
-    value = instrument.strip().upper().replace('/', '_').replace(' ', '_')
+    value = (instrument.strip().upper().replace('/', '_')
+             .replace('&', '_AND_').replace(' ', '_'))
     if not re.fullmatch(r'[A-Z0-9][A-Z0-9_.-]{0,63}', value):
         raise ValueError('instrument contains unsupported path characters')
     return value
