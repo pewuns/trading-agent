@@ -1,3 +1,0 @@
-instrument,strategy_id,n_trades,folds_evaluated,positive_folds,negative_folds,expectancy_r,profit_factor,max_drawdown_r,win_rate,costs_complete
-DAX,current_available_inputs_proxy_v1,285,4,3,1,0.0469015835228555,1.0888961983157044,25.780832148770276,0.4280701754385965,False
-DAX,trend_pullback_v1,30,4,3,1,0.3046646852034607,1.64208697041541,3.0,0.5,False

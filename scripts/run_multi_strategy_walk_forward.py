@@ -182,7 +182,7 @@ def write_report(results, manifest, output_dir):
         '- `current_available_inputs_proxy_v1` nie ma historycznych newsów, makro, Vision AI, FeatureWeights, wolumenu/POC i pełnych MTF S/R; score jest normalizowany do maksymalnej punktacji dostępnych wejść, więc próg 0.60 nie jest skalibrowanym progiem live.',
         '- `trend_pullback_v1` używa tylko zamkniętych 1h oraz kompletnych 4h/1d bucketów; volume-derived inputs are omitted when absent.',
         '- Strategie są zamrożone; train/validation nie służą do strojenia ani wyboru zwycięzcy. Wyniki nie aktywują automatycznie żadnej strategii.',
-        '- Kapitał resetuje się na początku każdego foldu; account PnL jest przybliżeniem w R bez konwersji walut.',
+        '- Kapitał resetuje się na początku każdego foldu; account PnL jest przybliżeniem w R bez konwersji walut. Strategie i instrumenty są symulowane niezależnie; nie ma wspólnej alokacji kapitału ani limitu korelacji między rynkami.',
         '', '## Artefakty', '',
         '- `summary.csv` — porównanie metryk per instrument i strategia.',
         '- `summary.json` — pełne wyniki foldów i transakcji.',

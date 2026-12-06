@@ -76,3 +76,14 @@ Confidence jest wyłącznie ranking score, a nie skalibrowanym prawdopodobieńst
 `strategies/historical_snapshots.py` rekonstruuje 4h i 1d wyłącznie z kompletnych bucketów, dostępnych najpóźniej na timestampie decyzji. Test porównujący snapshot przy pełnej historii i historii uciętej po świecy decyzji chroni przed look-ahead. `strategies/legacy_current.py` używa wydzielonego scoring core jako proxy z normalizacją do maksymalnej punktacji dostępnych wejść (próg 0.60 nie jest progiem live); brak historycznych news/makro/Vision/FeatureWeights, pełnych S/R i danych wolumenowych jest raportowany, a nie uzupełniany fikcyjnymi wartościami.
 
 Uruchomienie na sześciu rynkach: `python scripts/run_multi_strategy_walk_forward.py`. Wymagane są pliki Dukascopy `data/dukascopy/*.csv`; runner nie pobiera ich automatycznie. Raport zawiera transakcje, expectancy, PF, drawdown i rozrzut foldów. Koszty pozostają niekompletne: spread Dukascopy nie jest spreadem XTB, a poślizg jest nieznany. Framework nie wybiera zwycięzcy i nie wpływa na live trading.
+
+### Wynik pierwszego porównania sześciu rynków (2026-12-06)
+
+Dane Dukascopy 1h BID/ASK obejmują 2024-01-01–2026-12-03: 153 032 świece w sześciu instrumentach. Zastosowano cztery expanding folds na instrument, 6 000 train / 250 validation / 1 000 OOS, krok 6 000 i embargo 24 świece. Obie strategie były zamrożone; train/validation nie służyły do strojenia.
+
+- `trend_pullback_v1`: EUR/USD +0,117R (46 transakcji), S&P500 -0,052R (37), DAX +0,305R (30), GOLD +0,111R (46), BITCOIN -0,003R (47), ETHEREUM -0,133R (62).
+- `current_available_inputs_proxy_v1`: EUR/USD -0,065R (272), S&P500 -0,120R (264), DAX +0,047R (285), GOLD +0,043R (276), BITCOIN -0,022R (259), ETHEREUM -0,123R (254).
+
+Nie uznajemy tego za dowód przewagi: próby trend-pullback są małe w poszczególnych foldach, wyniki różnią się między rynkami, a koszty pozostają niekompletne (`costs_complete=false`). Dodatkowo baseline jest proxy z normalizacją dostępnych wejść, nie pełną repliką live confidence. Nie aktywować strategii ani nie stroić selektora na tych wynikach. Pełny raport: `walk_forward_reports_multi_strategy_20261206/RESULTS.md`.
+
+Symulacje są niezależne per instrument i strategię; nie agregują jednego wspólnego rachunku, korelacji ani limitów łącznej ekspozycji. To pozostaje do rozbudowy/oceny przed użyciem Strategy Selector.
