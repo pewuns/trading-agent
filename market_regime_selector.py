@@ -108,6 +108,10 @@ class RegimeHysteresis:
         if candidate_regime in ('UNKNOWN', 'TRANSITION'):
             state.update(active=candidate_regime, pending=None, pending_count=0)
             return str(state['active'])
+        # Volatility spikes are risk overrides: do not wait for a second bar.
+        if candidate_regime == 'HIGH_VOLATILITY':
+            state.update(active=candidate_regime, pending=None, pending_count=0)
+            return str(state['active'])
         if candidate_regime == state['active']:
             state.update(pending=None, pending_count=0)
             return str(state['active'])
