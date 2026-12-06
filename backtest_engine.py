@@ -458,7 +458,9 @@ def simulate_portfolio(bars, signals, cost_profile, *, max_bars=96,
     gross_wins = sum(max(0.0, t['net_r']) for t in trades)
     gross_losses = -sum(min(0.0, t['net_r']) for t in trades)
     return {
-        'trades': trades, 'n_trades': len(trades), 'total_r': sum(returns),
+        'trades': trades, 'n_trades': len(trades),
+        'open_position': dict(position) if position is not None else None,
+        'total_r': sum(returns),
         'expectancy_r': sum(returns) / len(returns) if returns else 0.0,
         'profit_factor': gross_wins / gross_losses if gross_losses else (float('inf') if gross_wins else 0.0),
         'max_drawdown_r': max_dd, 'daily_pnl_r': daily_pnl,
