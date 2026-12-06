@@ -206,6 +206,16 @@ class ShadowModeTests(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, 'corrupt'):
                 ShadowLedger(path).append_events([])
 
+    def test_shadow_refuses_end_of_data_liquidation_override(self):
+        with tempfile.TemporaryDirectory() as directory:
+            with self.assertRaisesRegex(ValueError, 'must preserve open positions'):
+                run_shadow_cycle(
+                    self.bars, 'DAX', [FixedStrategy()], snapshot_factory(self.bars),
+                    self.costs, freeze_shadow_selection([], ['trend_candidate_v1']),
+                    Path(directory) / 'shadow.jsonl',
+                    execution_options={'close_at_end_of_data': True},
+                )
+
     def test_raw_unfrozen_selection_map_is_rejected(self):
         with tempfile.TemporaryDirectory() as directory:
             with self.assertRaisesRegex(ValueError, 'frozen selection manifest'):
