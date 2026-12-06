@@ -1,0 +1,54 @@
+{
+  "provider": "Dukascopy",
+  "source_type": "external CFD BID/ASK quote proxy, not XTB fills",
+  "timeframe": "1h",
+  "period_utc": [
+    "2024-01-01",
+    "2026-12-03T23:00:00Z"
+  ],
+  "folds": {
+    "train_rows": 6000,
+    "validation_rows": 250,
+    "oos_rows": 1000,
+    "step_rows": 6000,
+    "embargo_bars": 24,
+    "folds_per_market": 4
+  },
+  "strategy": {
+    "scorer": "backtest._score_at_index deterministic single-timeframe proxy",
+    "threshold": 0.6,
+    "lookback": 60,
+    "baseline": "no pullback gate",
+    "new": "validate_pullback_entry gate",
+    "atr_stop": 1.5,
+    "atr_target": 2.5,
+    "cooldown_bars": 5
+  },
+  "portfolio": {
+    "entry": "next bar open",
+    "long": "ASK entry, BID exit; executable BID/ASK OHLC for SL/TP",
+    "short": "BID entry, ASK exit; executable BID/ASK OHLC for SL/TP",
+    "max_holding_bars": 96,
+    "risk_per_trade_pct": 1.0,
+    "initial_equity_per_fold": 1000,
+    "daily_loss_limit_r": 2.0,
+    "max_trades_per_day": 3,
+    "eod_close": "22:30 Europe/Warsaw for non-crypto",
+    "friday_close": "21:30 Europe/Warsaw for non-crypto",
+    "crypto_eod_weekend_close": false,
+    "rollover": "22:00 UTC proxy",
+    "ambiguous_SL_TP": "stop wins",
+    "gap_stop": "worse open"
+  },
+  "costs": {
+    "source": "cost_assumptions.json XTB Standard static snapshot",
+    "commission_bps_per_side": 0.0,
+    "financing": "instrument-specific daily financing rates; accrued on UTC rollover proxy",
+    "spread": "embedded in Dukascopy executable BID/ASK quotes; not actual XTB spread",
+    "slippage_bps_per_side": null,
+    "slippage_treatment": "zero placeholder only; costs_complete=false",
+    "fx_conversion": false,
+    "triple_swap_calendar": false
+  },
+  "important": "Single-timeframe deterministic research scorer; not full production AI/MTF/news/Vision strategy. Fixed threshold, no OOS tuning. Fold equity resets."
+}
