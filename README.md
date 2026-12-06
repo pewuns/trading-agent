@@ -576,3 +576,36 @@ revision. A `PASS` is a research gate only (`deployment_eligible=false`); a
 separate untouched sealed-holdout evaluation and explicit approval are still
 required. No LLM is currently wired as a builder and no live execution is
 triggered by this module; future builders must implement the protocol.
+
+
+### Strategy Selector + Market Regime Selector (Stage 5, research-only)
+
+The regime-aware selector is implemented in `market_regime_selector.py` and
+integrated into `run_strategy_selector_walk_forward` in
+`multi_strategy_backtest.py`. It classifies each instrument independently into
+`TREND`, `RANGE`, `HIGH_VOLATILITY`, `LOW_VOLATILITY`, `TRANSITION` or
+`UNKNOWN`. Classification is deterministic and uses closed-bar ADX, EMA200
+slope, multi-timeframe trend score, trailing ATR percentile and trailing
+Bollinger-width percentile. Percentile ranks use at most the prior 200 bars plus
+the current closed bar, with 50 valid observations required; they do not use
+future data. A high-volatility spike is an immediate risk override. Other
+selectable regime changes require two consecutive confirmations. TRANSITION and
+UNKNOWN immediately produce `NO_STRATEGY`.
+
+Each backtest trade is tagged with the regime at its signal timestamp. Fold
+reports contain per-strategy, per-regime IS/OOS trade counts, expectancy and WFE.
+At each WFO fold, the selector uses only earlier OOS folds and only trade/WFE
+statistics for the regime active at the first OOS decision bar. It requires at
+least 30 trades, 3 regime-active folds, at least 60% positive folds, positive
+one-sided Student-t expectancy lower bound, max drawdown no greater than 20R,
+complete costs, and WFE >50% in strictly more than 50% of at least 3 eligible
+regime folds. If no candidate satisfies every gate, the decision is
+`NO_STRATEGY`. It never falls back to a strategy tested in another regime.
+
+The standalone `MarketRegimeSelector` maintains hysteresis state separately per
+instrument and routes only to candidate metrics for the matching regime. Any
+selected result is research-only; `deployment_eligible` remains false. Current
+Dukascopy spread is a proxy, slippage is not empirically calibrated and XTB
+financing is a static assumption, so incomplete execution costs continue to
+block selection. The M15 report runner records each fold's regime and decision.
+This stage does not activate a live strategy and is not Shadow Mode.
