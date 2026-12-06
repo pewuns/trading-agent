@@ -491,5 +491,15 @@ Każdy uruchomiony walk-forward runner (1H i M15) zapisuje per instrument: agreg
 - `research_experiments/<INSTRUMENT>/experiment_log.jsonl` — historia prób, wyników, odrzuceń i foldów.
 - `strategy_archive/<INSTRUMENT>/versions.jsonl` — niezmienne konfiguracje strategii, skrót konfiguracji, źródłowy eksperyment i commit. Instrument jest częścią klucza; ten sam `strategy_id` może mieć niezależne parametry dla różnych rynków.
 - Zmiana parametrów pod istniejącą wersją jest odrzucana; należy podnieść wersję strategii (`_v2` itd.).
-- `sealed_holdout` jest celowo niedozwolony w agent-visible Experiment Log. Wynik hold-out będzie wymagał osobnego, odseparowanego mechanizmu w kolejnym etapie.
+- `sealed_holdout` jest celowo niedozwolony w agent-visible Experiment Log. Wyniki z niezależnego vault są szyfrowane i dostępne wyłącznie w ręcznie uruchamianym evaluatorze z osobnym kluczem.
 - Oba katalogi runtime są uwzględnione w zaszyfrowanym archiwum GitHub Actions i ignorowane przez Git. Nie commitujemy mutable ledgers do repozytorium.
+
+## Sealed hold-out — etap 2
+
+Dodano odseparowany mechanizm jednorazowej oceny zamrożonej paczki strategii. `sealed_holdout.py` szyfruje dane AES-256-CBC z uwierzytelnieniem HMAC-SHA256; klucze szyfrowania i uwierzytelniania są wyprowadzane osobno przez PBKDF2-HMAC-SHA256 (600 000 iteracji). Odszyfrowanie następuje w pamięci, a szczegółowe wyniki są ponownie szyfrowane. Publiczny receipt i ledger zawierają wyłącznie identyfikatory, fingerprint i status — bez expectancy, Sharpe ani trade-level danych. Jeden fingerprint zbioru może być oceniony tylko raz, w jednej zamrożonej paczce 1–50 kandydatów.
+
+- Użyj `scripts/seal_holdout_dataset.py` wyłącznie dla danych z okresu, którego nie widziały strategie, agenci ani wcześniejsze eksperymenty. Źródłowy plik trzymaj poza repozytorium.
+- `SEALED_HOLDOUT_KEY` musi być niezależny od `STATE_ENCRYPTION_KEY`. Nie dodawaj go do `.github/workflows/agent.yml`, zwykłego workflow ani runtime cache.
+- Vault i zaszyfrowane wyniki są ignorowane przez Git oraz celowo pominięte w szyfrowanym cache agenta. Ocena ma działać w osobnym, ręcznie autoryzowanym procesie.
+- Evaluator przyjmuje wyłącznie kandydatów z `frozen=true`, wersją, config hash i source revision. Każda zmiana kandydata po zamrożeniu wymaga nowego, przyszłego hold-outu — nie wolno ponownie testować wariantów na tym samym zbiorze.
+- Obecne historyczne dane Dukascopy kończą się 2026-12-03 i były już wykorzystywane w badaniach. **Nie zostały i nie mogą zostać oznaczone jako sealed hold-out.** Mechanizm jest gotowy, ale nie ma jeszcze świeżego, nietkniętego zbioru danych do zapieczętowania.
