@@ -55,6 +55,14 @@ class HistoricalSnapshotTests(unittest.TestCase):
         self.assertEqual(full.indicators, truncated.indicators)
         self.assertEqual(full.context, truncated.context)
 
+    def test_atr_percentile_is_trailing_and_future_invariant(self):
+        bars = make_bars(900)
+        full = build_quote_snapshot_factory(bars, 'DAX')(700)
+        truncated = build_quote_snapshot_factory(bars[:701], 'DAX')(700)
+        self.assertIsNotNone(full.indicators['atr_pct_percentile'])
+        self.assertEqual(full.indicators['atr_pct_percentile'], truncated.indicators['atr_pct_percentile'])
+        self.assertEqual(full.indicators['bb_width_pct'], truncated.indicators['bb_width_pct'])
+
     def test_snapshot_rejects_negative_provider_volume(self):
         bars = make_bars(300)
         bars[100]['volume'] = -1

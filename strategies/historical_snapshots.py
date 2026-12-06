@@ -116,6 +116,19 @@ def _atr_adx(highs, lows, closes, period=14):
     return atr, adx
 
 
+def _rolling_percentile_rank(values, window=200, min_periods=50):
+    """Trailing empirical percentile rank, including only observations <= current index."""
+    result = [None] * len(values)
+    for index, value in enumerate(values):
+        if value is None or not math.isfinite(float(value)):
+            continue
+        sample = [float(item) for item in values[max(0, index - window + 1):index + 1]
+                  if item is not None and math.isfinite(float(item))]
+        if len(sample) >= min_periods:
+            result[index] = sum(item <= float(value) for item in sample) / len(sample)
+    return result
+
+
 def _trend_score(close, sma20, sma50):
     if sma20 is None or sma50 is None:
         return 0.5
@@ -220,6 +233,11 @@ def build_quote_snapshot_factory(quote_bars, instrument, *, timeframe='1h', bar_
     ema20, ema50, ema200 = _ema(closes, 20), _ema(closes, 50), _ema(closes, 200)
     rsi = _rsi(closes)
     atr, adx = _atr_adx(highs, lows, closes)
+    atr_pct_series = [
+        (atr[index] / closes[index] * 100.0) if atr[index] is not None and closes[index] else None
+        for index in range(len(closes))
+    ]
+    atr_pct_percentile = _rolling_percentile_rank(atr_pct_series, window=200, min_periods=50)
     h4 = _complete_higher_timeframe(closes, timestamps, 4, bar_seconds)
     d1 = _complete_higher_timeframe(closes, timestamps, 24, bar_seconds)
     h4_available, _, _, _, h4_trends = h4
@@ -356,6 +374,9 @@ def build_quote_snapshot_factory(quote_bars, instrument, *, timeframe='1h', bar_
             'volume': volumes[index] if volume_present[index] else None,
             'volume_sma20': volume_sma20[index] if index >= 19 and all(volume_present[index - 19:index + 1]) else None,
             'atr_pct': (atr_value / closes[index] * 100) if atr_value is not None and closes[index] else 0.0,
+            'atr_pct_percentile': atr_pct_percentile[index],
+            'bb_width_pct': ((bb_upper[index] - bb_lower[index]) / closes[index] * 100)
+            if bb_upper[index] is not None and closes[index] else None,
             'prev_high': highs[index - 1] if index > 0 else None,
             'prev_low': lows[index - 1] if index > 0 else None,
             'prev_raw_long_setup': raw_long[index - 1] if index > 0 else False,
@@ -374,6 +395,7 @@ def build_quote_snapshot_factory(quote_bars, instrument, *, timeframe='1h', bar_
         features = {
             'rsi_centered': (indicators['rsi'] - 50.0) / 50.0,
             'atr_pct': indicators['atr'] / closes[index] if closes[index] else 0.0,
+            'atr_pct_percentile': atr_pct_percentile[index],
             'ema20_distance_atr': (closes[index] - ema20[index]) / atr_value
             if ema20[index] is not None and atr_value else 0.0,
             'trend_score': trend_score,

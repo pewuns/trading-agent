@@ -97,6 +97,26 @@ class MultiStrategyBacktestTests(unittest.TestCase):
         self.assertEqual(result['strategies']['one_trade_day']['n_trades'], 1)
         self.assertGreater(result['strategies']['one_trade_day']['blocked_entries_trade_limit'], 0)
 
+    def test_backtest_trades_are_attributed_to_point_in_time_market_regime(self):
+        def regime_snapshots(index):
+            base = snapshots_for(self.bars, signal_indices=(0,))(index)
+            indicators = {'adx': 30.0, 'atr_pct': 0.5, 'atr_pct_percentile': 0.5,
+                          'ema_slope_pct': 0.1}
+            from strategies.interface import MarketSnapshot
+            return MarketSnapshot(base.instrument, base.timestamp, base.timeframe, base.price,
+                                  indicators=indicators, features={'trend_score': 0.9},
+                                  context=base.context)
+        result = run_multi_strategy_backtest(
+            self.bars, 'DAX', [FixedStrategy('regime_attributed', max_hold=1)],
+            regime_snapshots, self.profile,
+            execution_options={'slippage_bps_per_side': 0.0, 'eod_close': False,
+                               'weekend_close': False},
+        )
+        trade = result['strategies']['regime_attributed']['trades'][0]
+        self.assertEqual(trade['market_regime'], 'TREND')
+        self.assertEqual(result['strategies']['regime_attributed']['market_regime_trade_counts'],
+                         {'TREND': 1})
+
     def test_strategy_specific_max_holding_period_is_respected(self):
         strategy = FixedStrategy('short_hold', max_hold=1)
         results = run_multi_strategy_backtest(
@@ -204,6 +224,32 @@ class StrategySelectorTests(unittest.TestCase):
         self.assertEqual(result['decision'], 'NO_STRATEGY')
         self.assertIn('incomplete_costs', result['rejected_candidates']['candidate'])
 
+    def test_selector_can_require_regime_specific_wfe_robustness(self):
+        from strategy_selector import select_strategy_for_instrument
+        strong = {'n_trades': 100, 'folds_evaluated': 4, 'folds_with_trades': 4,
+                  'positive_folds': 4, 'expectancy_r': 0.6,
+                  'fold_expectancy_std_r': 0.1, 'max_drawdown_r': 8,
+                  'costs_complete': True, 'wfe_pass_ratio': 0.25,
+                  'wfe_eligible_folds': 4}
+        result = select_strategy_for_instrument('DAX', {'candidate': strong},
+                                                min_wfe_pass_ratio=0.50)
+        self.assertEqual(result['decision'], 'NO_STRATEGY')
+        self.assertIn('wfe_robustness_below_threshold',
+                      result['rejected_candidates']['candidate'])
+
+    def test_selector_requires_enough_regime_specific_wfe_folds(self):
+        from strategy_selector import select_strategy_for_instrument
+        strong = {'n_trades': 100, 'folds_evaluated': 4, 'folds_with_trades': 4,
+                  'positive_folds': 4, 'expectancy_r': 0.6,
+                  'fold_expectancy_std_r': 0.1, 'max_drawdown_r': 8,
+                  'costs_complete': True, 'wfe_pass_ratio': 1.0,
+                  'wfe_eligible_folds': 2}
+        result = select_strategy_for_instrument('DAX', {'candidate': strong},
+                                                min_wfe_pass_ratio=0.50)
+        self.assertEqual(result['decision'], 'NO_STRATEGY')
+        self.assertIn('insufficient_wfe_coverage',
+                      result['rejected_candidates']['candidate'])
+
     def test_selector_uses_student_t_critical_value_for_small_fold_counts(self):
         from strategy_selector import _confidence_multiplier
         self.assertAlmostEqual(_confidence_multiplier(3, None), 2.920)
@@ -247,6 +293,29 @@ class StrategySelectorTests(unittest.TestCase):
         result = _summarize_strategy_folds([])
         self.assertFalse(result['costs_complete'])
         self.assertEqual(result['n_trades'], 0)
+
+    def test_walk_forward_records_regime_specific_is_oos_metrics_and_prior_wfe(self):
+        from multi_strategy_backtest import run_strategy_selector_walk_forward
+        def regime_snapshots(index):
+            base = snapshots_for(self.bars, signal_indices=(0, 3, 6, 9))(index)
+            from strategies.interface import MarketSnapshot
+            return MarketSnapshot(base.instrument, base.timestamp, base.timeframe, base.price,
+                                  indicators={'adx': 32.0, 'atr_pct': 0.5,
+                                              'atr_pct_percentile': 0.5,
+                                              'ema_slope_pct': 0.1},
+                                  features={'trend_score': 0.9}, context=base.context)
+        result = run_strategy_selector_walk_forward(
+            self.bars, 'DAX', [FixedStrategy('candidate')], regime_snapshots, self.profile,
+            train_size=6, validation_size=3, test_size=4, step=4, embargo_bars=1,
+            execution_options={'slippage_bps_per_side': 0.0, 'eod_close': False,
+                               'weekend_close': False},
+            selector_options={'require_complete_costs': False},
+        )
+        self.assertIn('regime_metrics', result['candidate_report']['folds'][0])
+        self.assertIn('TREND', result['candidate_report']['folds'][0]['regime_metrics']['candidate'])
+        self.assertEqual(result['regime_history'][0]['market_regime'], 'TREND')
+        self.assertTrue(result['methodology']['prior_candidate_trades_filtered_to_same_regime'])
+        self.assertFalse(result['methodology']['deployment_eligible'])
 
     def test_sequential_selector_has_no_strategy_on_first_fold_and_uses_prior_folds_only(self):
         from multi_strategy_backtest import run_strategy_selector_walk_forward

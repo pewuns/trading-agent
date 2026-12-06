@@ -16,6 +16,9 @@ from robustness_suite import (
     calculate_wfe, summarize_wfe, monte_carlo_stress, validate_timestamp_integrity, session_window_utc, plateau_test,
 )
 from post_backtest_critic import PostBacktestCritic
+from market_regime_selector import (
+    RegimeHysteresis, SELECTABLE_REGIMES, classify_market_regime,
+)
 from strategies.interface import (
     Direction, ExitAction, ExitDecision, MarketSnapshot, PositionState,
     StrategyContext, StrategySignal,
@@ -142,7 +145,15 @@ def run_multi_strategy_backtest(
             quote_bars[:stop_index], signals, dict(cost_profile),
             position_manager=position_manager, **strategy_execution_options,
         )
+        regime_trade_counts = {}
+        for trade in result.get('trades', []):
+            signal_index = int(trade['signal_index'])
+            signal_snapshot = snapshot_factory(signal_index)
+            regime = classify_market_regime(signal_snapshot)
+            trade['market_regime'] = regime
+            regime_trade_counts[regime] = regime_trade_counts.get(regime, 0) + 1
         result.update({
+            'market_regime_trade_counts': regime_trade_counts,
             'strategy_id': strategy.strategy_id,
             'signal_count': len(signals),
             'evaluated_start_index': start_index,
@@ -322,6 +333,26 @@ def run_multi_strategy_walk_forward(
             per_strategy[strategy_id].append((fold_number, strategy_result))
         first_ts = _as_utc_timestamp(quote_bars[test_start]['timestamp']).isoformat()
         last_ts = _as_utc_timestamp(quote_bars[test_stop - 1]['timestamp']).isoformat()
+        fold_regime_metrics = {}
+        regime_names = ('TREND', 'RANGE', 'HIGH_VOLATILITY', 'LOW_VOLATILITY',
+                        'TRANSITION', 'UNKNOWN')
+        for strategy_id, oos_strategy_result in fold_strategies.items():
+            is_strategy_result = is_result['strategies'][strategy_id]
+            fold_regime_metrics[strategy_id] = {}
+            for regime in regime_names:
+                is_values = [float(trade['net_r']) for trade in is_strategy_result.get('trades', [])
+                             if trade.get('market_regime') == regime]
+                oos_values = [float(trade['net_r']) for trade in oos_strategy_result.get('trades', [])
+                              if trade.get('market_regime') == regime]
+                is_expectancy = sum(is_values) / len(is_values) if is_values else None
+                oos_expectancy = sum(oos_values) / len(oos_values) if oos_values else None
+                wfe = (calculate_wfe(is_expectancy, oos_expectancy)
+                       if is_expectancy is not None and oos_expectancy is not None else None)
+                fold_regime_metrics[strategy_id][regime] = {
+                    'is_n_trades': len(is_values), 'is_expectancy_r': is_expectancy,
+                    'oos_n_trades': len(oos_values), 'oos_expectancy_r': oos_expectancy,
+                    'wfe': wfe,
+                }
         fold_rows.append({
             'fold': fold_number,
             'train': {'start': train.start, 'stop': train.stop},
@@ -329,6 +360,7 @@ def run_multi_strategy_walk_forward(
             'test': {'start': test_start, 'stop': test_stop,
                      'first_timestamp': first_ts, 'last_timestamp': last_ts},
             'strategies': fold_strategies,
+            'regime_metrics': fold_regime_metrics,
         })
 
     robustness = {}
@@ -430,10 +462,11 @@ def run_strategy_selector_walk_forward(
     train_size, validation_size, test_size, step=None, embargo_bars=0,
     cooldown_bars=0, context=None, execution_options=None, selector_options=None,
 ):
-    """Select per instrument using only earlier OOS folds, then report next-fold OOS.
+    """Select a frozen strategy for the current market regime using prior OOS only.
 
-    Candidate outcomes from fold N can influence fold N+1, never fold N itself.
-    The first fold has no selection history and therefore returns NO_STRATEGY.
+    The current fold's regime is read at the first OOS decision bar. Candidate
+    statistics are filtered to that same regime and strictly earlier OOS folds.
+    No current-fold result participates in its own selection.
     """
     from strategy_selector import select_strategy_for_instrument
 
@@ -446,38 +479,111 @@ def run_strategy_selector_walk_forward(
         step=step, embargo_bars=embargo_bars, cooldown_bars=cooldown_bars,
         context=context, execution_options=execution_options,
     )
-    selections, selected_oos = [], []
+    selections, selected_oos, regime_history = [], [], []
     strategy_ids = [strategy.strategy_id for strategy in strategies]
+    regime_tracker = RegimeHysteresis(confirm_bars=2)
+    processed_regime_index = -1
     for index, fold in enumerate(candidate_report['folds']):
+        test_start = int(fold['test']['start'])
+        # Advance regime state using only snapshots available up to this fold's
+        # first OOS decision point. This includes historical warm-up bars only.
+        for bar_index in range(processed_regime_index + 1, test_start + 1):
+            snapshot = snapshot_factory(bar_index)
+            regime_tracker.update(instrument, classify_market_regime(snapshot))
+        processed_regime_index = max(processed_regime_index, test_start)
+        active_regime = regime_tracker.active_regime(instrument)
+
         prior = candidate_report['folds'][:index]
         prior_metrics = {}
         for strategy_id in strategy_ids:
-            prior_rows = [(row['fold'], row['strategies'][strategy_id]) for row in prior]
-            prior_metrics[strategy_id] = _summarize_strategy_folds(prior_rows)
-        decision = select_strategy_for_instrument(
-            instrument, prior_metrics, **dict(selector_options or {}),
-        )
+            regime_rows = []
+            for prior_fold in prior:
+                prior_result = prior_fold['strategies'][strategy_id]
+                matching_trades = [trade for trade in prior_result.get('trades', [])
+                                   if trade.get('market_regime') == active_regime]
+                regime_result = dict(prior_result)
+                regime_result['trades'] = matching_trades
+                regime_rows.append((prior_fold['fold'], regime_result))
+            candidate_summary = _summarize_strategy_folds(regime_rows)
+            regime_wfe = []
+            for prior_fold in prior:
+                item = (prior_fold.get('regime_metrics', {}).get(strategy_id, {})
+                        .get(active_regime, {}).get('wfe'))
+                if item and item.get('eligible') and item.get('wfe') is not None:
+                    regime_wfe.append(float(item['wfe']))
+            candidate_summary['wfe_eligible_folds'] = len(regime_wfe)
+            candidate_summary['wfe_pass_ratio'] = (
+                sum(value > 0.50 for value in regime_wfe) / len(regime_wfe)
+                if regime_wfe else None)
+            prior_metrics[strategy_id] = candidate_summary
+
+        if active_regime in SELECTABLE_REGIMES:
+            decision = select_strategy_for_instrument(
+                instrument, prior_metrics, **dict(selector_options or {}),
+            )
+        else:
+            decision = {
+                'instrument': instrument, 'decision': 'NO_STRATEGY',
+                'selected_strategy_id': None, 'rejected_candidates': {},
+                'selection_policy': {'reason': f'non_selectable_regime:{active_regime}'},
+            }
         chosen = decision['selected_strategy_id']
         selected_result = fold['strategies'].get(chosen) if chosen else None
+        matching_oos_trades = ([trade for trade in selected_result.get('trades', [])
+                                if trade.get('market_regime') == active_regime]
+                               if selected_result else [])
+        regime_oos_result = None
+        if selected_result is not None:
+            regime_oos_result = dict(selected_result)
+            regime_oos_result['trades'] = matching_oos_trades
+            regime_oos_result['n_trades'] = len(matching_oos_trades)
+            regime_oos_result['market_regime'] = active_regime
+            if matching_oos_trades:
+                regime_oos_result['expectancy_r'] = sum(float(t['net_r']) for t in matching_oos_trades) / len(matching_oos_trades)
+            else:
+                regime_oos_result['expectancy_r'] = 0.0
+            selected_oos.append((fold['fold'], regime_oos_result))
+        selected_metrics = prior_metrics.get(chosen, {}) if chosen else {}
+        costs_complete = bool(selected_metrics.get('costs_complete', False)) if chosen else False
+        selection_status = 'NO_STRATEGY'
+        if chosen:
+            selection_status = 'RESEARCH_SELECTED' if costs_complete else 'PROVISIONAL_COSTS_INCOMPLETE'
         selections.append({
-            'fold': fold['fold'], 'selection_history_folds': [row['fold'] for row in prior],
+            'fold': fold['fold'],
+            'market_regime': active_regime,
+            'selection_history_folds': [row['fold'] for row in prior],
+            'selection_history_regime_trade_count': sum(
+                len([t for t in row['strategies'][strategy_ids[0]].get('trades', [])
+                     if t.get('market_regime') == active_regime]) for row in prior
+            ) if strategy_ids else 0,
             'selection': decision,
+            'selection_status': selection_status,
+            'costs_complete': costs_complete,
+            'deployment_eligible': False,
             'oos_strategy_id': chosen,
             'oos_result': selected_result,
+            'oos_regime_result': regime_oos_result,
         })
-        if selected_result is not None:
-            selected_oos.append((fold['fold'], selected_result))
+        regime_history.append({'fold': fold['fold'], 'market_regime': active_regime,
+                               'selected_strategy_id': chosen})
     return {
         'instrument': instrument,
         'candidate_report': candidate_report,
         'methodology': {
-            'type': 'sequential_prior_oos_strategy_selection',
+            'type': 'sequential_prior_oos_regime_aware_strategy_selection',
             'selection_uses_only_strictly_prior_oos_folds': True,
             'current_oos_fold_used_for_its_own_selection': False,
             'per_instrument': True,
+            'per_market_regime': True,
+            'regime_selection_point': 'first OOS decision bar of each fold',
+            'regime_hysteresis_confirm_bars': 2,
+            'prior_candidate_trades_filtered_to_same_regime': True,
+            'oos_summary_scope': 'selected_strategy_trades_in_fold_start_regime_only',
             'no_strategy_allowed': True,
+            'deployment_eligible': False,
             'candidate_report': candidate_report['methodology'],
         },
+        'regime_history': regime_history,
         'selections': selections,
         'selected_oos_summary': _summarize_strategy_folds(selected_oos),
         'no_strategy_folds': sum(row['oos_strategy_id'] is None for row in selections),

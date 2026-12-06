@@ -26,11 +26,15 @@ def _confidence_multiplier(folds, override):
 def select_strategy_for_instrument(instrument, candidate_metrics, *, min_trades=30,
                                    min_folds=3, min_positive_fold_ratio=0.60,
                                    max_drawdown_r=20.0, confidence_z=None,
-                                   require_complete_costs=True):
+                                   require_complete_costs=True, min_wfe_pass_ratio=None):
     if not isinstance(instrument, str) or not instrument.strip():
         raise ValueError('instrument is required')
     if not isinstance(candidate_metrics, dict):
         raise TypeError('candidate_metrics must be a mapping')
+    if min_wfe_pass_ratio is not None:
+        min_wfe_pass_ratio = float(min_wfe_pass_ratio)
+        if not math.isfinite(min_wfe_pass_ratio) or not 0 <= min_wfe_pass_ratio <= 1:
+            raise ValueError('min_wfe_pass_ratio must be between zero and one')
     rejected, eligible = {}, []
     for strategy_id, metrics in candidate_metrics.items():
         reasons = []
@@ -41,6 +45,8 @@ def select_strategy_for_instrument(instrument, candidate_metrics, *, min_trades=
         std = float(metrics.get('fold_expectancy_std_r', metrics.get('expectancy_std_r', 0.0)))
         drawdown = float(metrics.get('max_drawdown_r', math.inf))
         costs_complete = bool(metrics.get('costs_complete', False))
+        wfe_pass_ratio = metrics.get('wfe_pass_ratio')
+        wfe_eligible_folds = int(metrics.get('wfe_eligible_folds', 0))
         if n < min_trades:
             reasons.append('insufficient_trades')
         if folds < min_folds:
@@ -57,6 +63,13 @@ def select_strategy_for_instrument(instrument, candidate_metrics, *, min_trades=
                 reasons.append('non_positive_expectancy_lower_bound')
         if not math.isfinite(drawdown) or drawdown > max_drawdown_r:
             reasons.append('drawdown_limit_exceeded')
+        if min_wfe_pass_ratio is not None:
+            if wfe_eligible_folds < min_folds or wfe_pass_ratio is None:
+                reasons.append('insufficient_wfe_coverage')
+            elif (not math.isfinite(float(wfe_pass_ratio))
+                  or not 0 <= float(wfe_pass_ratio) <= 1
+                  or float(wfe_pass_ratio) < min_wfe_pass_ratio):
+                reasons.append('wfe_robustness_below_threshold')
         if require_complete_costs and not costs_complete:
             reasons.append('incomplete_costs')
         if reasons:
@@ -74,6 +87,8 @@ def select_strategy_for_instrument(instrument, candidate_metrics, *, min_trades=
                 'confidence_level': 0.95,
                 'confidence_method': 'one_sided_student_t_by_fold_count',
                 'require_complete_costs': require_complete_costs,
+            'min_wfe_pass_ratio': min_wfe_pass_ratio,
+                'min_wfe_pass_ratio': min_wfe_pass_ratio,
             },
         }
     eligible.sort(reverse=True)
@@ -89,5 +104,6 @@ def select_strategy_for_instrument(instrument, candidate_metrics, *, min_trades=
             'confidence_level': 0.95,
             'confidence_method': 'one_sided_student_t_by_fold_count',
             'require_complete_costs': require_complete_costs,
+            'min_wfe_pass_ratio': min_wfe_pass_ratio,
         },
     }
