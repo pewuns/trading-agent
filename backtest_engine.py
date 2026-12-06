@@ -169,3 +169,224 @@ def chronological_walk_forward_splits(n_rows, *, train_size, validation_size,
                        IndexSplit(val_end, test_end)))
         train_end += step
     return splits
+
+
+def simulate_portfolio(bars, signals, cost_profile, *, max_bars=96,
+                       slippage_bps_per_side=None, daily_loss_limit_r=2.0,
+                       max_trades_per_day=3, eod_close=True, weekend_close=True,
+                       session_timezone='Europe/Warsaw', eod_close_hour=22,
+                       eod_close_minute=30, friday_close_hour=21,
+                       friday_close_minute=30, rollover_hour_utc=22,
+                       triple_rollover_weekday=None, bar_seconds=3600,
+                       initial_equity=1000.0, risk_per_trade_pct=1.0):
+    """Simulate one instrument with executable BID/ASK fills and account guardrails.
+
+    ``signals`` maps a bar index to {direction, stop_loss, take_profit}. Entries
+    occur at the next bar open. Stops/targets are evaluated on executable-side
+    OHLC; stop wins ambiguous bars and gaps fill at the worse open. The XTB
+    snapshot supplies commission and daily financing; variable spread is taken
+    from the historical BID/ASK bars. XTB does not publish a slippage estimate,
+    so None means apply a zero placeholder but mark every trade/report incomplete.
+    PnL is reported in R, not account currency; FX conversion is not modeled.
+    """
+    from datetime import timedelta
+    from zoneinfo import ZoneInfo
+
+    if not isinstance(cost_profile, dict) or not isinstance(cost_profile.get('financing_daily_pct'), dict):
+        raise ValueError('cost_profile must contain financing_daily_pct for long and short')
+    commission_bps = float(cost_profile.get('commission_bps_per_side', 0.0))
+    if commission_bps < 0 or not math.isfinite(commission_bps):
+        raise ValueError('commission_bps_per_side must be finite and non-negative')
+    if slippage_bps_per_side is not None:
+        slippage_bps_per_side = float(slippage_bps_per_side)
+        if slippage_bps_per_side < 0 or not math.isfinite(slippage_bps_per_side):
+            raise ValueError('slippage_bps_per_side must be finite and non-negative')
+    if daily_loss_limit_r is not None and daily_loss_limit_r <= 0:
+        raise ValueError('daily_loss_limit_r must be positive or None')
+    if max_trades_per_day is not None and max_trades_per_day < 1:
+        raise ValueError('max_trades_per_day must be positive or None')
+
+    initial_equity, risk_per_trade_pct = float(initial_equity), float(risk_per_trade_pct)
+    if not math.isfinite(initial_equity) or initial_equity <= 0 or not math.isfinite(risk_per_trade_pct) or not 0 < risk_per_trade_pct <= 100:
+        raise ValueError('initial_equity must be positive and risk_per_trade_pct in (0, 100]')
+    equity, peak_equity, max_drawdown_pct = initial_equity, initial_equity, 0.0
+    equity_curve = [{'trade': 0, 'equity': initial_equity}]
+    tz = ZoneInfo(session_timezone)
+    financing_rates = cost_profile['financing_daily_pct']
+    trades, position = [], None
+    daily_pnl, daily_count = {}, {}
+    blocked_loss = blocked_count = 0
+    slip_rate = (slippage_bps_per_side or 0.0) / 10000.0
+    spread_is_broker_actual = bool(cost_profile.get('spread_is_broker_actual', False))
+    costs_complete = slippage_bps_per_side is not None and spread_is_broker_actual
+
+    def quote(bar, side, field):
+        key = f'{side}_{field}'
+        if key not in bar:
+            raise ValueError(f'BID/ASK data required; missing {key}')
+        value = float(bar[key])
+        if not math.isfinite(value) or value <= 0:
+            raise ValueError(f'invalid executable quote {key}')
+        return value
+
+    def local_close_reason(close_ts):
+        local = datetime.fromtimestamp(close_ts, timezone.utc).astimezone(tz)
+        if weekend_close and local.weekday() == 4 and (local.hour, local.minute) >= (friday_close_hour, friday_close_minute):
+            return 'weekend'
+        if eod_close and local.weekday() < 5 and (local.hour, local.minute) >= (eod_close_hour, eod_close_minute):
+            return 'eod'
+        return None
+
+    def rollover_events(start_ts, end_ts):
+        if end_ts <= start_ts:
+            return []
+        first = datetime.fromtimestamp(start_ts, timezone.utc).date() - timedelta(days=1)
+        last = datetime.fromtimestamp(end_ts, timezone.utc).date() + timedelta(days=1)
+        events = []
+        day = first
+        while day <= last:
+            boundary = datetime(day.year, day.month, day.day, rollover_hour_utc, tzinfo=timezone.utc).timestamp()
+            if start_ts < boundary <= end_ts:
+                multiplier = 3 if triple_rollover_weekday is not None and day.weekday() == int(triple_rollover_weekday) else 1
+                events.append(multiplier)
+            day += timedelta(days=1)
+        return events
+
+    def close_position(index, bar, raw_exit, reason, close_ts):
+        nonlocal position, equity, peak_equity, max_drawdown_pct
+        direction = position['direction']
+        exit_exec = raw_exit * (1.0 - slip_rate if direction == 'LONG' else 1.0 + slip_rate)
+        commission = commission_bps / 10000.0 * (position['entry_price'] + exit_exec)
+        gross_pnl = ((exit_exec - position['entry_price']) if direction == 'LONG'
+                     else (position['entry_price'] - exit_exec))
+        net_pnl = gross_pnl - commission - position['financing_cost']
+        net_r = net_pnl / position['risk']
+        account_pnl = net_r * position['risk_budget']
+        equity += account_pnl
+        peak_equity = max(peak_equity, equity)
+        max_drawdown_pct = max(max_drawdown_pct, (peak_equity - equity) / peak_equity * 100.0 if peak_equity else 0.0)
+        equity_curve.append({'trade': len(trades) + 1, 'equity': equity})
+        day_key = datetime.fromtimestamp(close_ts, timezone.utc).astimezone(tz).date().isoformat()
+        daily_pnl[day_key] = daily_pnl.get(day_key, 0.0) + net_r
+        trades.append({
+            'direction': direction, 'signal_index': position['signal_index'],
+            'entry_index': position['entry_index'], 'exit_index': index,
+            'entry_price': position['entry_price'], 'exit_price': exit_exec,
+            'stop_loss': position['stop_loss'], 'take_profit': position['take_profit'],
+            'exit_reason': reason, 'gross_pnl_price': gross_pnl,
+            'commission_cost': commission, 'financing_cost': position['financing_cost'],
+            'slippage_bps_per_side': slippage_bps_per_side,
+            'rollover_count': position['rollover_count'], 'net_pnl_price': net_pnl,
+            'net_r': net_r, 'account_pnl': account_pnl, 'risk_budget': position['risk_budget'],
+            'equity_after': equity, 'bars_held': index - position['entry_index'] + 1,
+            'costs_complete': costs_complete,
+            'quote_source': cost_profile.get('quote_source', 'historical BID/ASK bars'),
+        })
+        position = None
+
+    for index, bar in enumerate(bars):
+        ts = float(bar['timestamp'])
+        close_ts = ts + bar_seconds
+        # First accrue financing at each broker rollover crossed while position is open.
+        if position is not None:
+            for multiplier in rollover_events(position['last_timestamp'], close_ts):
+                rate = float(financing_rates['long' if position['direction'] == 'LONG' else 'short'])
+                position['financing_cost'] += -position['entry_price'] * rate / 100.0 * multiplier
+                position['rollover_count'] += multiplier
+            position['last_timestamp'] = close_ts
+
+            direction = position['direction']
+            if direction == 'LONG':
+                op, hi, lo = (quote(bar, 'bid', k) for k in ('open', 'high', 'low'))
+                stop_hit, target_hit = lo <= position['stop_loss'], hi >= position['take_profit']
+                if stop_hit:
+                    close_position(index, bar, min(op, position['stop_loss']), 'stop_loss', close_ts)
+                elif target_hit:
+                    close_position(index, bar, position['take_profit'], 'take_profit', close_ts)
+            else:
+                op, hi, lo = (quote(bar, 'ask', k) for k in ('open', 'high', 'low'))
+                stop_hit, target_hit = hi >= position['stop_loss'], lo <= position['take_profit']
+                if stop_hit:
+                    close_position(index, bar, max(op, position['stop_loss']), 'stop_loss', close_ts)
+                elif target_hit:
+                    close_position(index, bar, position['take_profit'], 'take_profit', close_ts)
+
+            if position is not None and index - position['entry_index'] + 1 >= max_bars:
+                raw_exit = quote(bar, 'bid' if direction == 'LONG' else 'ask', 'close')
+                close_position(index, bar, raw_exit, 'max_holding', close_ts)
+            if position is not None:
+                forced_reason = local_close_reason(close_ts)
+                if forced_reason:
+                    raw_exit = quote(bar, 'bid' if direction == 'LONG' else 'ask', 'close')
+                    close_position(index, bar, raw_exit, forced_reason, close_ts)
+
+        # Entries are evaluated at signal close and executed at the next bar open.
+        signal = signals.get(index)
+        if signal and position is None and index + 1 < len(bars):
+            entry_bar = bars[index + 1]
+            entry_ts = float(entry_bar['timestamp'])
+            entry_close_ts = entry_ts + bar_seconds
+            local_entry = datetime.fromtimestamp(entry_ts, timezone.utc).astimezone(tz)
+            day_key = local_entry.date().isoformat()
+            if local_close_reason(entry_ts) or local_entry.weekday() >= 5 and weekend_close:
+                continue
+            if daily_loss_limit_r is not None and daily_pnl.get(day_key, 0.0) <= -daily_loss_limit_r:
+                blocked_loss += 1
+                continue
+            if max_trades_per_day is not None and daily_count.get(day_key, 0) >= max_trades_per_day:
+                blocked_count += 1
+                continue
+            direction = str(signal.get('direction', '')).upper()
+            if direction not in ('LONG', 'SHORT'):
+                raise ValueError('signal direction must be LONG or SHORT')
+            entry_side = 'ask' if direction == 'LONG' else 'bid'
+            raw_entry = quote(entry_bar, entry_side, 'open')
+            entry_price = raw_entry * (1.0 + slip_rate if direction == 'LONG' else 1.0 - slip_rate)
+            stop_loss, take_profit = float(signal['stop_loss']), float(signal['take_profit'])
+            risk = abs(raw_entry - stop_loss)
+            if risk <= 0 or not math.isfinite(risk):
+                continue
+            if (direction == 'LONG' and not stop_loss < entry_price < take_profit) or (direction == 'SHORT' and not take_profit < entry_price < stop_loss):
+                continue
+            position = {'direction': direction, 'signal_index': index, 'entry_index': index + 1,
+                        'entry_price': entry_price, 'stop_loss': stop_loss, 'take_profit': take_profit,
+                        'risk': risk, 'risk_budget': equity * risk_per_trade_pct / 100.0,
+                        'financing_cost': 0.0, 'rollover_count': 0,
+                        'last_timestamp': entry_ts}
+            daily_count[day_key] = daily_count.get(day_key, 0) + 1
+
+    if position is not None and bars:
+        last_index = len(bars) - 1
+        last = bars[-1]
+        side = 'bid' if position['direction'] == 'LONG' else 'ask'
+        close_position(last_index, last, quote(last, side, 'close'), 'end_of_data',
+                       float(last['timestamp']) + bar_seconds)
+
+    returns = [trade['net_r'] for trade in trades]
+    equity_r, peak, max_dd = 0.0, 0.0, 0.0
+    for value in returns:
+        equity_r += value
+        peak = max(peak, equity_r)
+        max_dd = max(max_dd, peak - equity_r)
+    gross_wins = sum(max(0.0, t['net_r']) for t in trades)
+    gross_losses = -sum(min(0.0, t['net_r']) for t in trades)
+    return {
+        'trades': trades, 'n_trades': len(trades), 'total_r': sum(returns),
+        'expectancy_r': sum(returns) / len(returns) if returns else 0.0,
+        'profit_factor': gross_wins / gross_losses if gross_losses else (float('inf') if gross_wins else 0.0),
+        'max_drawdown_r': max_dd, 'daily_pnl_r': daily_pnl,
+        'equity_start': initial_equity, 'equity_end': equity,
+        'net_pnl_account': equity - initial_equity, 'max_drawdown_pct': max_drawdown_pct,
+        'equity_curve': equity_curve, 'risk_per_trade_pct': risk_per_trade_pct,
+        'blocked_entries_daily_loss': blocked_loss,
+        'blocked_entries_trade_limit': blocked_count,
+        'costs_complete': costs_complete,
+        'cost_assumptions': {'commission_bps_per_side': commission_bps,
+                             'slippage_bps_per_side': slippage_bps_per_side,
+                             'slippage_note': 'XTB snapshot does not publish slippage; None applies zero placeholder and marks costs incomplete.',
+                             'spread_source': cost_profile.get('spread_source', 'embedded in executable historical BID/ASK prices'),
+                             'spread_is_broker_actual': spread_is_broker_actual,
+                             'financing_source': 'XTB Standard cost_assumptions.json',
+                             'rollover_timezone': 'UTC proxy at configured hour',
+                             'currency_conversion_included': False},
+    }

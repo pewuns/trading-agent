@@ -336,3 +336,109 @@ if __name__ == "__main__":
         "    from backtest import fetch_and_backtest_yahoo\n"
         "    results, bars = fetch_and_backtest_yahoo('APPLE', interval='60m', range_period='2y')"
     )
+
+
+def load_xtb_cost_profile(market, path='cost_assumptions.json'):
+    """Load the static XTB Standard cost snapshot without inventing unknown costs."""
+    import json
+    with open(path, encoding='utf-8') as handle:
+        snapshot = json.load(handle)
+    profile = snapshot.get('instruments', {}).get(market)
+    if profile is None:
+        raise ValueError(f'No XTB cost snapshot for instrument: {market}')
+    return {
+        'broker': snapshot.get('broker'),
+        'account_type': snapshot.get('account_type'),
+        'snapshot_date': snapshot.get('snapshot_date'),
+        'instrument': market,
+        'commission_bps_per_side': float(profile.get('commission_bps_per_side', 0.0)),
+        'spread_bps': profile.get('spread_bps'),
+        'slippage_bps_per_side': profile.get('slippage_bps_per_side'),
+        'financing_daily_pct': dict(profile['financing_daily_pct']),
+        'spread_source': 'Dukascopy historical BID/ASK proxy; XTB publishes variable spread only',
+        'costs_complete': False,
+    }
+
+
+def run_portfolio_backtest(quote_bars, market, *, threshold=0.60, lookback=60,
+                           atr_sl_mult=1.5, atr_tp_mult=2.5, max_bars=96,
+                           cooldown_bars=5, pullback_gate=False,
+                           cost_snapshot_path='cost_assumptions.json',
+                           slippage_bps_per_side=None, initial_equity=1000.0,
+                           risk_per_trade_pct=1.0, daily_loss_limit_r=2.0,
+                           max_trades_per_day=3, eod_close=True,
+                           weekend_close=True, session_timezone='Europe/Warsaw'):
+    """Run the deterministic scorer through the executable-quote portfolio engine.
+
+    This is still a single-timeframe historical scorer (not the full live AI/MTF
+    stack). BID/ASK quotes are used for fills; XTB snapshot provides commission
+    and financing. The snapshot leaves spread/slippage numeric values unknown.
+    """
+    from backtest_engine import simulate_portfolio
+    from strategy_rules import validate_pullback_entry
+
+    if not quote_bars:
+        raise ValueError('quote_bars must not be empty')
+    mids = []
+    for bar in quote_bars:
+        bid_open, ask_open = float(bar['bid_open']), float(bar['ask_open'])
+        bid_high, ask_high = float(bar['bid_high']), float(bar['ask_high'])
+        bid_low, ask_low = float(bar['bid_low']), float(bar['ask_low'])
+        bid_close, ask_close = float(bar['bid_close']), float(bar['ask_close'])
+        mids.append({
+            'open': (bid_open + ask_open) / 2.0,
+            'high': (bid_high + ask_high) / 2.0,
+            'low': (bid_low + ask_low) / 2.0,
+            'close': (bid_close + ask_close) / 2.0,
+            'volume': float(bar.get('volume', 0.0)),
+        })
+
+    profile = load_xtb_cost_profile(market, cost_snapshot_path)
+    signals, last_signal_index = {}, -cooldown_bars - 1
+    for index in range(lookback, len(mids) - 1):
+        if index - last_signal_index < cooldown_bars:
+            continue
+        scored = _score_at_index(mids, index, lookback)
+        if not scored:
+            continue
+        long_conf, short_conf, indicators = scored
+        if max(long_conf, short_conf) < threshold:
+            continue
+        direction = 'LONG' if long_conf >= short_conf else 'SHORT'
+        if pullback_gate:
+            history = mids[max(0, index - 1):index + 1]
+            if not validate_pullback_entry(
+                direction, price=indicators['price'], sma20=indicators.get('sma20'),
+                atr=indicators.get('atr'), rsi=indicators.get('rsi'),
+                opens=[bar['open'] for bar in history],
+                closes=[bar['close'] for bar in history],
+            ):
+                continue
+        atr = float(indicators.get('atr') or 0.0)
+        if atr <= 0 or not np.isfinite(atr):
+            continue
+        entry_reference = float(indicators['price'])
+        signals[index] = {
+            'direction': direction,
+            'stop_loss': entry_reference - atr_sl_mult * atr if direction == 'LONG' else entry_reference + atr_sl_mult * atr,
+            'take_profit': entry_reference + atr_tp_mult * atr if direction == 'LONG' else entry_reference - atr_tp_mult * atr,
+            'confidence': max(long_conf, short_conf),
+        }
+        last_signal_index = index
+
+    result = simulate_portfolio(
+        quote_bars, signals, profile, max_bars=max_bars,
+        slippage_bps_per_side=slippage_bps_per_side,
+        daily_loss_limit_r=daily_loss_limit_r,
+        max_trades_per_day=max_trades_per_day,
+        eod_close=eod_close, weekend_close=weekend_close,
+        session_timezone=session_timezone, initial_equity=initial_equity,
+        risk_per_trade_pct=risk_per_trade_pct,
+    )
+    result.update({
+        'market': market, 'signal_count': len(signals), 'threshold': threshold,
+        'pullback_gate': pullback_gate, 'cost_profile': profile,
+        'slippage_status': 'unavailable_from_XTB_snapshot' if slippage_bps_per_side is None else 'explicit_scenario',
+        'quote_source': 'Dukascopy BID/ASK proxy; not actual XTB fills',
+    })
+    return result
