@@ -447,3 +447,10 @@ The GitHub Actions workflow no longer commits or uploads plaintext runtime files
 - Zmiana logiki wejścia resetuje stare `TimeframeWeights`, `FeatureWeights` i historię `AdaptiveThreshold`; historyczne `PerformanceStats` bez `costs_verified=true` są ignorowane.
 
 `ACCOUNT_SIZE` nadal konfiguruje budżet do szacowania ryzyka. Dla przykładowego rachunku 1 000 PLN ustaw `ACCOUNT_SIZE=1000`; wyliczona liczba jednostek pozostaje szacunkiem, nie wolumenem lotów brokera ani zleceniem.
+
+### Strategy engine refactor
+
+- `BACKLOG_LATER.md` tracks deferred validation, execution-cost, risk, selector and shadow-mode checks.
+- `strategies/current.py` contains the extracted, deterministic scoring core of the existing live strategy. `agent.analyze_market()` remains the orchestrator and retains data/AI integrations, entry gates, sizing and signal lifecycle.
+- `strategies/interface.py` defines the common `Strategy` protocol and typed market snapshot, signal, position plan/state and exit-decision contracts. Strategies must be side-effect-free; execution and persistence stay outside strategy implementations.
+- `docs/STRATEGY_ENGINE_AUDIT.md` records current responsibility boundaries, parity constraints and the six-stage migration plan. The new interface is not yet wired into live order/signal lifecycle; this is intentional until adapter parity tests are complete.

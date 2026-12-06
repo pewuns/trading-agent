@@ -41,3 +41,17 @@ Celowo NIE przeniesiono jeszcze `SignalManager`, pobierania danych, news/AI, siz
 ## Kryterium braku zmiany zachowania
 
 Przed i po każdym refaktorze muszą być identyczne dla tych samych wejść: score long/short, confidence, direction, threshold result, entry filter result, SL/TP, position size, sizing method oraz finalny payload sygnału. Dodatkowo pełny dotychczasowy zestaw testów musi przechodzić.
+
+## Wspólny kontrakt strategii — etap 2
+
+`strategies/interface.py` definiuje neutralne wobec konkretnej strategii modele:
+
+- `MarketSnapshot` — punktowy, oznaczony czasem obraz rynku i cechy wejściowe;
+- `StrategySignal` — kierunek, confidence, entry, identyfikator strategii i metadane;
+- `PositionPlan` — SL, TP, ryzyko i opcjonalny maksymalny czas trzymania;
+- `PositionState` — pozycja przekazywana do logiki zarządzania;
+- `ExitDecision` — HOLD/CLOSE z powodem i opcjonalną ceną referencyjną;
+- `StrategyContext` — parametry i kontekst kapitału bez globalnego stanu;
+- `Strategy` — protokół `generate_signal()` + `manage_position()`.
+
+Kontrakt waliduje m.in. strefę czasową timestampów, confidence 0–1, dodatnie ceny, poprawną stronę SL/TP oraz zakres ryzyka. Strategie mają być deterministyczne i pozbawione I/O: nie pobierają danych, nie zapisują stanu, nie wysyłają Telegrama i nie składają zleceń. Integracja legacy z pełnym `SignalManager` zostanie wykonana w kolejnym etapie po testach parytetu.

@@ -34,7 +34,7 @@ class StrategyInterfaceTests(unittest.TestCase):
             StrategySignal(
                 instrument='EUR/USD', strategy_id='alternative', timestamp=self.now,
                 direction=Direction.SHORT, confidence=0.8, entry=1.1,
-                position_plan=PositionPlan(stop_loss=1.12, take_profit=1.08),
+                position_plan=PositionPlan(stop_loss=1.08, take_profit=1.12),
             )
 
     def test_confidence_and_risk_fraction_are_bounded(self):
