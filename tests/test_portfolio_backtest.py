@@ -52,15 +52,15 @@ class PortfolioBacktestTests(unittest.TestCase):
         self.assertGreaterEqual(result['blocked_entries_trade_limit'], 1)
 
     def test_eod_and_weekend_forced_closes(self):
-        bars = [bar('2026-01-09T20:00:00'), bar('2026-01-09T21:00:00'),
-                bar('2026-01-09T22:00:00'), bar('2026-01-12T08:00:00')]
+        bars = [bar('2026-01-09T19:00:00'), bar('2026-01-09T20:00:00'),
+                bar('2026-01-09T21:00:00'), bar('2026-01-12T08:00:00')]
         result = simulate_portfolio(bars, {0: {'direction': 'LONG', 'stop_loss': 90, 'take_profit': 120}},
                                     self.profile(), slippage_bps_per_side=0.0,
                                     eod_close=True, weekend_close=True,
                                     eod_close_hour=22, eod_close_minute=30,
                                     friday_close_hour=23, friday_close_minute=30)
         self.assertEqual(result['trades'][0]['exit_reason'], 'eod')
-        self.assertEqual(result['trades'][0]['bars_held'], 1)
+        self.assertEqual(result['trades'][0]['bars_held'], 2)
 
     def test_financing_is_applied_only_when_rollover_boundary_is_crossed(self):
         bars = [bar('2026-01-05T20:00:00', bid=100, ask=100.2),
@@ -110,3 +110,15 @@ class XtbProfileTests(unittest.TestCase):
         self.assertIsNone(profile['slippage_bps_per_side'])
         self.assertEqual(profile['commission_bps_per_side'], 0.0)
         self.assertIn('long', profile['financing_daily_pct'])
+
+class QuoteValidationTests(unittest.TestCase):
+    def test_crossed_bid_ask_quotes_are_rejected(self):
+        bars = [bar('2026-01-05T10:00:00'), bar('2026-01-05T11:00:00')]
+        bars[0]['bid_open'] = 101.0
+        with self.assertRaisesRegex(ValueError, 'crossed BID/ASK'):
+            simulate_portfolio(bars, {}, PortfolioBacktestTests().profile())
+
+    def test_non_monotonic_quote_timestamps_are_rejected(self):
+        bars = [bar('2026-01-05T11:00:00'), bar('2026-01-05T10:00:00')]
+        with self.assertRaisesRegex(ValueError, 'strictly increasing'):
+            simulate_portfolio(bars, {}, PortfolioBacktestTests().profile())

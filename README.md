@@ -383,6 +383,32 @@ python3 walk_forward_experiment.py --markets 'EUR/USD' 'S&P500' DAX GOLD BITCOIN
 
 In this hybrid research mode, long trades enter at ASK and exit at BID; short trades enter at BID and exit at ASK. financing assumptions from the retained cost table and commission are applied separately. **Slippage and currency conversion are excluded**, so reports explicitly mark transaction costs as incomplete. This is a Dukascopy execution-price proxy with financing assumptions from the retained cost table, not a broker-specific historical execution backtest. The raw `/data/dukascopy/` download directory is ignored by Git and should be retained as a local data artifact rather than committed to source control.
 
+### Executable-quote portfolio backtest engine
+
+The new portfolio simulator is available as `backtest.run_portfolio_backtest()` and `backtest_engine.simulate_portfolio()`. It accepts chronological BID/ASK OHLC bars and signal decisions indexed at the signal candle close; entries are filled at the next candle open. Longs enter ASK/exit BID, shorts enter BID/exit ASK. SL/TP are evaluated on executable-side OHLC, stop wins an ambiguous candle, and gaps through stops fill at the worse open.
+
+The simulator adds one-position-per-instrument handling, configurable 1% equity risk per trade (default nominal account equity 1,000 units; PLN conversion is not modeled), compounding equity curve, daily realized-loss guard (default 2R), max three entries per Warsaw-local day, forced weekday EOD close (default 22:30 Europe/Warsaw), Friday/weekend close (default 21:30 Europe/Warsaw), maximum holding period, and financing at a configurable UTC rollover proxy. Crypto callers should set `weekend_close=False`; EOD remains configurable.
+
+The XTB Standard snapshot is loaded from `cost_assumptions.json`: commission and long/short daily financing rates are applied. XTB's published specification only identifies spreads as variable and the snapshot has no numeric spread or slippage values. Consequently, executable spread comes from the historical Dukascopy BID/ASK proxy, not actual XTB fills. `slippage_bps_per_side=None` means zero is used only as a lower-bound placeholder and costs remain marked incomplete; an explicit value enables slippage sensitivity but does not make Dukascopy spread an actual XTB spread. The UTC rollover time is a proxy; instrument-specific triple-swap calendars and FX conversion are not modeled.
+
+Example:
+
+```python
+from pathlib import Path
+from walk_forward_experiment import load_bid_ask_csv
+from backtest import run_portfolio_backtest
+
+bars = load_bid_ask_csv(Path('data/dukascopy/EUR_USD.csv'))
+result = run_portfolio_backtest(
+    bars, 'EUR/USD', threshold=0.60, initial_equity=1000,
+    risk_per_trade_pct=1.0, daily_loss_limit_r=2.0,
+    max_trades_per_day=3, eod_close=True, weekend_close=True,
+    slippage_bps_per_side=None,
+)
+```
+
+This produces account-currency equity only as a compounded R-based estimate; instrument PnL conversion into PLN and broker-specific contract/lot sizing still require the instrument's contract specification and FX conversion. The signal scorer remains a single-timeframe research approximation, not the complete live AI/MTF strategy. Intrabar order is unknown on 1H bars, so ambiguous SL/TP bars resolve conservatively to SL.
+
 ### Old vs new entry-gate walk-forward (2026-12-06)
 
 The paired entry-gate experiment uses the same Dukascopy BID/ASK bars and four expanding OOS folds for both variants. It freezes confidence at 0.60 and compares the deterministic baseline scorer against the same scorer with the production `validate_pullback_entry` gate. Reproduce it with:

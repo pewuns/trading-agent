@@ -212,6 +212,16 @@ def simulate_portfolio(bars, signals, cost_profile, *, max_bars=96,
     equity, peak_equity, max_drawdown_pct = initial_equity, initial_equity, 0.0
     equity_curve = [{'trade': 0, 'equity': initial_equity}]
     tz = ZoneInfo(session_timezone)
+    previous_ts = None
+    for quote_bar in bars:
+        quote_ts = float(quote_bar['timestamp'])
+        if not math.isfinite(quote_ts) or (previous_ts is not None and quote_ts <= previous_ts):
+            raise ValueError('BID/ASK bars must have strictly increasing finite timestamps')
+        previous_ts = quote_ts
+        for field in ('open', 'high', 'low', 'close'):
+            bid_value, ask_value = float(quote_bar[f'bid_{field}']), float(quote_bar[f'ask_{field}'])
+            if not (math.isfinite(bid_value) and math.isfinite(ask_value) and 0 < bid_value <= ask_value):
+                raise ValueError(f'invalid or crossed BID/ASK {field} quote')
     financing_rates = cost_profile['financing_daily_pct']
     trades, position = [], None
     daily_pnl, daily_count = {}, {}
@@ -328,7 +338,7 @@ def simulate_portfolio(bars, signals, cost_profile, *, max_bars=96,
             entry_close_ts = entry_ts + bar_seconds
             local_entry = datetime.fromtimestamp(entry_ts, timezone.utc).astimezone(tz)
             day_key = local_entry.date().isoformat()
-            if local_close_reason(entry_ts) or local_entry.weekday() >= 5 and weekend_close:
+            if local_close_reason(entry_close_ts) or local_entry.weekday() >= 5 and weekend_close:
                 continue
             if daily_loss_limit_r is not None and daily_pnl.get(day_key, 0.0) <= -daily_loss_limit_r:
                 blocked_loss += 1
