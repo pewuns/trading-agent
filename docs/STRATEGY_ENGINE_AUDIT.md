@@ -55,3 +55,16 @@ Przed i po każdym refaktorze muszą być identyczne dla tych samych wejść: sc
 - `Strategy` — protokół `generate_signal()` + `manage_position()`.
 
 Kontrakt waliduje m.in. strefę czasową timestampów, confidence 0–1, dodatnie ceny, poprawną stronę SL/TP oraz zakres ryzyka. Strategie mają być deterministyczne i pozbawione I/O: nie pobierają danych, nie zapisują stanu, nie wysyłają Telegrama i nie składają zleceń. Integracja legacy z pełnym `SignalManager` zostanie wykonana w kolejnym etapie po testach parytetu.
+
+## Druga strategia — etap 3
+
+`strategies/trend_pullback.py` implementuje niezależny kandydat `trend_pullback_v1`:
+
+- zgodność EMA20/EMA50/EMA200 i kierunku wyższego interwału;
+- minimalny ADX (domyślnie 22);
+- RSI w zakresie 50–68 dla LONG i 32–50 dla SHORT;
+- potwierdzony pullback w stronę EMA20 oraz odległość nie większa niż 0,75 ATR;
+- SL 1,5 ATR, TP 3 ATR i limit trzymania 72 świec;
+- jawny `manage_position()` z konserwatywnym rozstrzyganiem świecy dotykającej jednocześnie SL i TP (SL wygrywa), obsługą gapu i limitem czasu.
+
+Confidence jest wyłącznie ranking score, a nie skalibrowanym prawdopodobieństwem. Strategia nie pobiera danych, nie zapisuje stanu i nie składa zleceń. Nie jest podłączona do live trading.
