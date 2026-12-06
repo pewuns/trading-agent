@@ -159,12 +159,18 @@ class ShadowLedger:
         with self.path.open('a+', encoding='utf-8') as stream:
             fcntl.flock(stream.fileno(), fcntl.LOCK_EX)
             existing = self._read_existing()
-            known = {row['event_id'] for row in existing}
+            existing_by_id = {row['event_id']: row for row in existing}
+            known = set(existing_by_id)
             for event in events:
-                if event['event_id'] in known:
+                safe_event = _json_safe(event)
+                event_id = safe_event['event_id']
+                if event_id in known:
+                    if existing_by_id.get(event_id) != safe_event:
+                        raise ValueError('conflicting shadow event id; refusing to mutate append-only history')
                     continue
-                stream.write(json.dumps(_json_safe(event), sort_keys=True, separators=(',', ':'), allow_nan=False) + '\n')
-                known.add(event['event_id'])
+                stream.write(json.dumps(safe_event, sort_keys=True, separators=(',', ':'), allow_nan=False) + '\n')
+                known.add(event_id)
+                existing_by_id[event_id] = safe_event
                 appended += 1
             stream.flush()
             os.fsync(stream.fileno())
@@ -172,7 +178,8 @@ class ShadowLedger:
         return appended, len(known)
 
     def validate_cycle_identity(self, instrument, timeframe, bars, timestamps_by_index,
-                                selector_sha256, strategy_versions):
+                                selector_sha256, execution_sha256,
+                                regime_classifier_sha256, strategy_versions):
         previous = [
             row for row in self._read_existing()
             if row.get('event_type') == 'SHADOW_CYCLE'
@@ -185,6 +192,10 @@ class ShadowLedger:
         latest = previous[-1]
         if latest.get('selector_sha256') != selector_sha256:
             raise ValueError('shadow selector changed; start a new ledger for a new frozen selection')
+        if latest.get('execution_sha256') != execution_sha256:
+            raise ValueError('shadow execution/cost assumptions changed; start a new ledger')
+        if latest.get('regime_classifier_sha256') != regime_classifier_sha256:
+            raise ValueError('shadow regime classifier changed; start a new ledger')
         if latest.get('strategy_versions') != strategy_versions:
             raise ValueError('shadow strategy version changed; start a new ledger for a new frozen version')
         previous_as_of = latest.get('as_of')
@@ -339,18 +350,35 @@ def run_shadow_cycle(
     data_hash = _canonical_hash([
         {key: bar[key] for key in sorted(bar)} for bar in quote_bars
     ])
+    execution_hash = _canonical_hash({
+        'cost_profile': cost_profile,
+        'execution_options': dict(execution_options or {}),
+        'context': {'parameters': dict(context.parameters),
+                    'account_equity': context.account_equity,
+                    'risk_fraction': context.risk_fraction},
+    })
+    regime_classifier_hash = hashlib.sha256((
+        inspect.getsource(classify_market_regime)
+        + inspect.getsource(RegimeHysteresis)
+    ).encode('utf-8')).hexdigest()
     ledger = ShadowLedger(ledger_path)
     ledger.validate_cycle_identity(
         instrument, timeframe, quote_bars, timestamps_by_index,
-        selector_hash, strategy_version_map,
+        selector_hash, execution_hash, regime_classifier_hash,
+        strategy_version_map,
     )
     cycle_id = cycle_id or _canonical_hash([
         instrument, timeframe, as_of, selector_hash, data_hash,
     ])[:24]
-    base_fields = {
-        'cycle_id': cycle_id, 'instrument': instrument, 'timeframe': timeframe,
-        'as_of': as_of, 'selector_sha256': selector_hash,
-        'data_sha256': data_hash, 'deployment_eligible': False,
+    identity_fields = {
+        'instrument': instrument, 'timeframe': timeframe,
+        'selector_sha256': selector_hash, 'execution_sha256': execution_hash,
+        'regime_classifier_sha256': regime_classifier_hash,
+        'deployment_eligible': False,
+    }
+    cycle_fields = {
+        **identity_fields, 'cycle_id': cycle_id, 'as_of': as_of,
+        'data_sha256': data_hash,
     }
     events = []
     latest_regime = regimes_by_index[len(quote_bars) - 1]
@@ -370,7 +398,7 @@ def run_shadow_cycle(
             'SHADOW_SIGNAL',
             [instrument, timeframe, strategy_id, strategy_version_map[strategy_id],
              signal_time, signal.direction.value],
-            **base_fields, strategy_id=strategy_id,
+            **identity_fields, strategy_id=strategy_id,
             strategy_version=strategy_version_map[strategy_id],
             market_regime=captured['regime'], signal_timestamp=signal_time,
             direction=signal.direction.value, confidence=signal.confidence,
@@ -399,8 +427,8 @@ def run_shadow_cycle(
             exit_time = _utc_iso(float(quote_bars[exit_index]['timestamp']) + close_offset)
             events.append(_event(
                 'SHADOW_TRADE_CLOSED',
-                [instrument, timeframe, strategy_id, version, signal_time, entry_time, exit_time],
-                **base_fields, strategy_id=strategy_id, strategy_version=version,
+                [instrument, timeframe, strategy_id, version, regime_classifier_hash, signal_time, entry_time, exit_time],
+                **identity_fields, strategy_id=strategy_id, strategy_version=version,
                 market_regime=trade_regime, signal_timestamp=signal_time,
                 entry_timestamp=entry_time, exit_timestamp=exit_time,
                 direction=trade['direction'], entry_price=trade['entry_price'],
@@ -421,9 +449,9 @@ def run_shadow_cycle(
             })
             events.append(_event(
                 'SHADOW_POSITION_SNAPSHOT',
-                [instrument, timeframe, strategy_id, version, as_of,
+                [instrument, timeframe, strategy_id, version, regime_classifier_hash, as_of,
                  int(open_position['signal_index'])],
-                **base_fields, strategy_id=strategy_id, strategy_version=version,
+                **identity_fields, as_of=as_of, strategy_id=strategy_id, strategy_version=version,
                 market_regime=regimes_by_index[int(open_position['signal_index'])],
                 direction=open_position['direction'],
                 entry_price=open_position['entry_price'],
@@ -438,7 +466,7 @@ def run_shadow_cycle(
     cycle_event = _event(
         'SHADOW_CYCLE',
         [instrument, timeframe, cycle_id, selector_hash, data_hash],
-        **base_fields, selection_by_regime=selection_map,
+        **cycle_fields, selection_by_regime=selection_map,
         strategy_versions=strategy_version_map,
         signal_count=signal_count, closed_trade_count=len(closed_trades),
         open_position_count=len(open_positions),
@@ -451,6 +479,8 @@ def run_shadow_cycle(
         'mode': 'STRATEGY_SHADOW',
         'instrument': instrument, 'timeframe': timeframe, 'as_of': as_of,
         'cycle_id': cycle_id, 'latest_regime': latest_regime,
+        'execution_sha256': execution_hash,
+        'regime_classifier_sha256': regime_classifier_hash,
         'selection_by_regime': selection_map,
         'signal_count': signal_count, 'trade_count': len(closed_trades),
         'open_position_count': len(open_positions),
