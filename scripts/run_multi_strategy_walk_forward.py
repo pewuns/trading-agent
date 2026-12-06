@@ -47,6 +47,8 @@ def load_quote_csv(path):
             try:
                 item = {'timestamp': float(row['timestamp'])}
                 item.update({field: float(row[field]) for field in REQUIRED_FIELDS[1:]})
+                if row.get('volume') not in (None, ''):
+                    item['volume'] = float(row['volume'])
             except (TypeError, ValueError) as exc:
                 raise ValueError(f'invalid numeric quote in {path}:{line_number}') from exc
             rows.append(item)

@@ -1,0 +1,202 @@
+"""Run three strategy candidates and sequential per-instrument selector on M15 BID/ASK data.
+
+Download data first with scripts/dukascopy_data.py --timeframe m15.
+This research command does not change live strategy configuration.
+"""
+from __future__ import annotations
+
+import argparse
+import csv
+from datetime import datetime, timezone
+import json
+import math
+from pathlib import Path
+import sys
+
+ROOT = Path(__file__).resolve().parents[1]
+if str(ROOT) not in sys.path:
+    sys.path.insert(0, str(ROOT))
+
+from multi_strategy_backtest import run_strategy_selector_walk_forward
+from strategies.historical_snapshots import build_quote_snapshot_factory
+from strategies.legacy_current import LegacyCurrentStrategy
+from strategies.trend_pullback import TrendPullbackStrategy
+from strategies.mean_reversion_trend import MeanReversionTrendM15Strategy
+from scripts.run_multi_strategy_walk_forward import (
+    MARKETS, REQUIRED_FIELDS, load_cost_profile, market_filename,
+)
+
+
+def load_m15_quote_csv(path):
+    rows = []
+    with Path(path).open('r', newline='', encoding='utf-8-sig') as handle:
+        reader = csv.DictReader(handle)
+        if not set(REQUIRED_FIELDS).issubset(reader.fieldnames or []):
+            raise ValueError(f'{path} must contain columns: {", ".join(REQUIRED_FIELDS)}')
+        for line_number, row in enumerate(reader, 2):
+            try:
+                item = {'timestamp': float(row['timestamp'])}
+                item.update({field: float(row[field]) for field in REQUIRED_FIELDS[1:]})
+                if row.get('volume') not in (None, ''):
+                    item['volume'] = float(row['volume'])
+            except (TypeError, ValueError) as exc:
+                raise ValueError(f'invalid numeric quote in {path}:{line_number}') from exc
+            rows.append(item)
+    if len(rows) < 1200:
+        raise ValueError(f'{path} has only {len(rows)} bars; at least 1,200 are required')
+    return rows
+
+
+def run_market(market, bars, cost_profile, *, fold_config, require_volume=True):
+    snapshot_factory = build_quote_snapshot_factory(
+        bars, market, timeframe='15m', bar_minutes=15,
+    )
+    strategies = [
+        LegacyCurrentStrategy(threshold=0.60, stop_atr=1.5, target_atr=2.5,
+                              max_holding_bars=128),
+        TrendPullbackStrategy(min_adx=22.0, max_pullback_distance_atr=0.75,
+                              stop_atr=1.5, target_atr=3.0, max_holding_bars=96),
+        MeanReversionTrendM15Strategy(
+            asset_group='commodities' if market == 'GOLD' else 'indices_forex',
+            require_volume=require_volume, max_daily_trades=2,
+            max_holding_bars=64,
+        ),
+    ]
+    is_crypto = market in ('BITCOIN', 'ETHEREUM')
+    execution_options = {
+        'bar_seconds': 900,
+        'max_bars': 128,
+        'slippage_bps_per_side': None,
+        'daily_loss_limit_r': 2.0,
+        'max_trades_per_day': 2,
+        'eod_close': not is_crypto,
+        'weekend_close': not is_crypto,
+        'eod_close_hour': 21, 'eod_close_minute': 30,
+        'friday_close_hour': 21, 'friday_close_minute': 30,
+        'session_timezone': 'Europe/Warsaw',
+        'initial_equity': 1000.0,
+        'risk_per_trade_pct': 1.0,
+        'rollover_hour_utc': 22,
+    }
+    selector = run_strategy_selector_walk_forward(
+        bars, market, strategies, snapshot_factory, cost_profile,
+        train_size=fold_config['train_size'],
+        validation_size=fold_config['validation_size'],
+        test_size=fold_config['test_size'],
+        step=fold_config['step'],
+        embargo_bars=fold_config['embargo_bars'],
+        cooldown_bars=2,
+        execution_options=execution_options,
+        selector_options={
+            'min_trades': 30, 'min_folds': 3,
+            'min_positive_fold_ratio': 0.60, 'max_drawdown_r': 20.0,
+            'confidence_z': 1.96, 'require_complete_costs': True,
+        },
+    )
+    selector['data'] = {
+        'bars': len(bars),
+        'first_timestamp_utc': datetime.fromtimestamp(bars[0]['timestamp'], timezone.utc).isoformat(),
+        'last_timestamp_utc': datetime.fromtimestamp(bars[-1]['timestamp'], timezone.utc).isoformat(),
+        'timeframe': '15m', 'bar_seconds': 900,
+        'volume_available': any(float(row.get('volume', 0) or 0) > 0 for row in bars),
+        'source': 'Dukascopy external BID/ASK CFD proxy',
+    }
+    selector['execution_options'] = execution_options
+    return selector
+
+
+def json_safe(value):
+    if isinstance(value, dict):
+        return {key: json_safe(item) for key, item in value.items()}
+    if isinstance(value, list):
+        return [json_safe(item) for item in value]
+    if isinstance(value, float) and not math.isfinite(value):
+        return None
+    return value
+
+
+def write_report(results, manifest, output_dir):
+    output_dir = Path(output_dir)
+    output_dir.mkdir(parents=True, exist_ok=True)
+    rows = []
+    for market, result in results.items():
+        candidate_summary = result['candidate_report']['summary']
+        for strategy_id, metrics in candidate_summary.items():
+            rows.append({
+                'instrument': market, 'strategy_id': strategy_id,
+                'n_trades': metrics['n_trades'], 'expectancy_r': metrics['expectancy_r'],
+                'profit_factor': metrics['profit_factor'] if math.isfinite(metrics['profit_factor']) else None,
+                'positive_folds': metrics['positive_folds'],
+                'folds_with_trades': metrics['folds_with_trades'],
+                'max_drawdown_r': metrics['max_drawdown_r'],
+                'costs_complete': metrics['costs_complete'],
+            })
+        rows.append({
+            'instrument': market, 'strategy_id': 'SELECTOR_OOS',
+            'n_trades': result['selected_oos_summary']['n_trades'],
+            'expectancy_r': result['selected_oos_summary']['expectancy_r'],
+            'profit_factor': result['selected_oos_summary']['profit_factor'],
+            'positive_folds': result['selected_oos_summary']['positive_folds'],
+            'folds_with_trades': result['selected_oos_summary']['folds_with_trades'],
+            'max_drawdown_r': result['selected_oos_summary']['max_drawdown_r'],
+            'costs_complete': result['selected_oos_summary']['costs_complete'],
+        })
+    with (output_dir / 'summary.csv').open('w', newline='', encoding='utf-8') as handle:
+        writer = csv.DictWriter(handle, fieldnames=list(rows[0]) if rows else [])
+        writer.writeheader(); writer.writerows(rows)
+    (output_dir / 'summary.json').write_text(json.dumps(json_safe(results), indent=2, allow_nan=False), encoding='utf-8')
+    (output_dir / 'data_manifest.json').write_text(json.dumps(json_safe(manifest), indent=2, allow_nan=False), encoding='utf-8')
+    lines = [
+        '# M15 Multi-Strategy + Sequential Selector', '',
+        'Wybór dla foldu używa wyłącznie wcześniejszych foldów OOS; bieżący fold nie wpływa na własny wybór.', '',
+        '| Instrument | Strategia | Transakcje | Expectancy R | PF | Dodatnie foldy | Max DD R | Koszty kompletne |',
+        '|---|---|---:|---:|---:|---:|---:|---|',
+    ]
+    for row in rows:
+        pf = 'n/a' if row['profit_factor'] is None else f"{row['profit_factor']:.3f}"
+        lines.append(f"| {row['instrument']} | {row['strategy_id']} | {row['n_trades']} | {row['expectancy_r']:.3f} | {pf} | {row['positive_folds']}/{row['folds_with_trades']} | {row['max_drawdown_r']:.2f} | {row['costs_complete']} |")
+    lines.extend([
+        '', '## Ograniczenia', '',
+        '- Wymagany jest rzeczywisty wolumen z feedu. Jeśli go brak, domyślna strategia M15 nie generuje sygnałów; nie tworzymy syntetycznego wolumenu.',
+        '- XTB prowizja i finansowanie pochodzą z przyjętej tabeli; spread to proxy BID/ASK Dukascopy, a poślizg ma placeholder 0. Koszty pozostają niekompletne.',
+        '- Selector domyślnie wymaga kompletnych kosztów, co przy obecnym źródle powinno skutkować NO_STRATEGY. Nie obniżamy progu tylko po to, aby wybrać strategię.',
+        '- Wyniki kandydatów to niezależne symulacje per instrument; brak wspólnego kapitału/limitu korelacji.',
+        '- Strategia Pine miała warunek EOD `not inSession`, który zamykałby pozycję również w przerwie między sesjami. Port używa zamknięcia po ostatnim oknie, nie powiela tego błędu.',
+        '- TP1 realizuje 50%; dopiero od kolejnej świecy oceniany jest TP2, aby nie zakładać nieznanej kolejności ruchu wewnątrz świecy. SL ma pierwszeństwo, jeśli SL i TP1 wystąpią w tym samym barze.',
+    ])
+    (output_dir / 'RESULTS.md').write_text('\n'.join(lines) + '\n', encoding='utf-8')
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument('--markets', nargs='+', choices=sorted(MARKETS), default=list(MARKETS))
+    parser.add_argument('--data-dir', default='data/dukascopy_m15')
+    parser.add_argument('--cost-config', default='cost_assumptions.json')
+    parser.add_argument('--output-dir', default='walk_forward_reports_m15_selector')
+    parser.add_argument('--train-size', type=int, default=20000)
+    parser.add_argument('--validation-size', type=int, default=3000)
+    parser.add_argument('--test-size', type=int, default=3000)
+    parser.add_argument('--step', type=int, default=3000)
+    parser.add_argument('--embargo-bars', type=int, default=96)
+    parser.add_argument('--disable-volume-filter', action='store_true',
+                        help='Research-only relaxed variant; no longer exact Pine filter parity.')
+    args = parser.parse_args()
+    fold_config = {'train_size': args.train_size, 'validation_size': args.validation_size,
+                   'test_size': args.test_size, 'step': args.step,
+                   'embargo_bars': args.embargo_bars}
+    results, manifest = {}, {'timeframe': '15m', 'fold_config': fold_config, 'markets': {}}
+    for market in args.markets:
+        path = Path(args.data_dir) / market_filename(market)
+        bars = load_m15_quote_csv(path)
+        cost = load_cost_profile(market, args.cost_config)
+        result = run_market(market, bars, cost, fold_config=fold_config,
+                            require_volume=not args.disable_volume_filter)
+        results[market] = result
+        manifest['markets'][market] = result['data']
+        print(f"{market}: bars={len(bars)}, selector_NO_STRATEGY_folds={result['no_strategy_folds']}/{len(result['selections'])}")
+    write_report(results, manifest, args.output_dir)
+    print(f"Report saved to {args.output_dir}")
+
+
+if __name__ == '__main__':
+    main()

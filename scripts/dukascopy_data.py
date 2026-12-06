@@ -1,4 +1,4 @@
-"""Download Dukascopy hourly BID/ASK candles into the walk-forward CSV schema."""
+"""Download Dukascopy h1 or m15 BID/ASK candles into the walk-forward CSV schema."""
 
 import argparse
 import csv

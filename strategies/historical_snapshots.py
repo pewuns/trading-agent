@@ -187,7 +187,7 @@ def build_quote_snapshot_factory(quote_bars, instrument, *, timeframe='1h', bar_
         raise ValueError('bar_minutes must be a positive divisor of 1,440')
     bar_seconds = bar_minutes * 60
     tz = ZoneInfo(session_timezone)
-    timestamps, opens, highs, lows, closes, volumes = [], [], [], [], [], []
+    timestamps, opens, highs, lows, closes, volumes, volume_present = [], [], [], [], [], [], []
     previous_timestamp = None
     for row in quote_bars:
         timestamp = float(row['timestamp'])
@@ -207,7 +207,12 @@ def build_quote_snapshot_factory(quote_bars, instrument, *, timeframe='1h', bar_
         highs.append(values['high'])
         lows.append(values['low'])
         closes.append(values['close'])
-        volumes.append(max(0.0, float(row.get('volume', 0.0) or 0.0)))
+        has_volume = row.get('volume') not in (None, '')
+        volume_value = max(0.0, float(row.get('volume', 0.0) or 0.0)) if has_volume else 0.0
+        if not math.isfinite(volume_value):
+            raise ValueError('volume values must be finite')
+        volumes.append(volume_value)
+        volume_present.append(has_volume)
 
     sma20, sma50 = _sma(closes, 20), _sma(closes, 50)
     ema20, ema50, ema200 = _ema(closes, 20), _ema(closes, 50), _ema(closes, 200)
@@ -257,7 +262,8 @@ def build_quote_snapshot_factory(quote_bars, instrument, *, timeframe='1h', bar_
         if i >= 16 and ema200[i] is not None and ema200[i - 16] not in (None, 0):
             slope = (ema200[i] - ema200[i - 16]) / ema200[i - 16] * 100
         atr_pct = atr[i] / closes[i] * 100 if atr[i] is not None and closes[i] else 0.0
-        vol_ok = (volume_sma20[i] is not None and volumes[i] > volume_sma20[i])
+        vol_window_ok = i >= 19 and all(volume_present[i - 19:i + 1])
+        vol_ok = (vol_window_ok and volume_sma20[i] is not None and volumes[i] > volume_sma20[i])
         cross_up = (i > 0 and stoch_k_raw[i] is not None and stoch_d[i] is not None
                     and stoch_k_raw[i - 1] is not None and stoch_d[i - 1] is not None
                     and stoch_k_raw[i - 1] <= stoch_d[i - 1] and stoch_k_raw[i] > stoch_d[i])
@@ -305,7 +311,7 @@ def build_quote_snapshot_factory(quote_bars, instrument, *, timeframe='1h', bar_
             )
 
         volume_vwap = None
-        if index >= 19 and sum(volumes[index - 19:index + 1]) > 0:
+        if index >= 19 and all(volume_present[index - 19:index + 1]) and sum(volumes[index - 19:index + 1]) > 0:
             volume_window = volumes[index - 19:index + 1]
             volume_vwap = sum(price * volume for price, volume in zip(closes[index - 19:index + 1], volume_window)) / sum(volume_window)
         order_flow = None
@@ -344,8 +350,8 @@ def build_quote_snapshot_factory(quote_bars, instrument, *, timeframe='1h', bar_
             'ema_slope_pct': ((ema200[index] - ema200[index - 16]) / ema200[index - 16] * 100)
             if index >= 16 and ema200[index] is not None and ema200[index - 16] not in (None, 0) else None,
             'rsi7': rsi7[index], 'stoch_k': stoch_k_raw[index], 'stoch_d': stoch_d[index],
-            'volume': volumes[index] if any(volumes[:index + 1]) else None,
-            'volume_sma20': volume_sma20[index] if any(volumes[:index + 1]) else None,
+            'volume': volumes[index] if volume_present[index] else None,
+            'volume_sma20': volume_sma20[index] if index >= 19 and all(volume_present[index - 19:index + 1]) else None,
             'atr_pct': (atr_value / closes[index] * 100) if atr_value is not None and closes[index] else 0.0,
             'prev_high': highs[index - 1] if index > 0 else None,
             'prev_low': lows[index - 1] if index > 0 else None,
@@ -383,7 +389,7 @@ def build_quote_snapshot_factory(quote_bars, instrument, *, timeframe='1h', bar_
                     '4h_completed': h4_index >= 0,
                     '1d_completed': d1_index >= 0,
                 },
-                'volume_available': any(volumes[:index + 1]),
+                'volume_available': index >= 19 and all(volume_present[index - 19:index + 1]),
                 'historical_research_snapshot': True,
             'session_allowed': session_allowed[index],
             'weekday': weekdays[index],

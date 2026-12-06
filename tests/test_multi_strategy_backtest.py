@@ -179,8 +179,8 @@ class StrategySelectorTests(unittest.TestCase):
                      'expectancy_std_r': 0.8, 'max_drawdown_r': 8,
                      'costs_complete': True},
             'robust': {'n_trades': 120, 'folds_evaluated': 4, 'folds_with_trades': 4,
-                       'positive_folds': 4, 'expectancy_r': 0.3,
-                       'expectancy_std_r': 0.4, 'max_drawdown_r': 8,
+                       'positive_folds': 4, 'expectancy_r': 0.6,
+                       'expectancy_std_r': 0.2, 'max_drawdown_r': 8,
                        'costs_complete': True},
         })
         self.assertEqual(result['selected_strategy_id'], 'robust')

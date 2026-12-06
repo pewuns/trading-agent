@@ -186,6 +186,8 @@ def _summarize_strategy_folds(fold_results):
         peak = max(peak, cumulative)
         max_dd = max(max_dd, peak - cumulative)
     fold_count = len(fold_results)
+    fold_mean = sum(fold_expectancies) / len(fold_expectancies) if fold_expectancies else 0.0
+    fold_std = (sum((value - fold_mean) ** 2 for value in fold_expectancies) / (len(fold_expectancies) - 1)) ** 0.5 if len(fold_expectancies) > 1 else 0.0
     return {
         'n_trades': len(returns),
         'folds_evaluated': fold_count,
@@ -194,6 +196,7 @@ def _summarize_strategy_folds(fold_results):
         'negative_folds': sum(value < 0 for value in fold_expectancies),
         'expectancy_r': mean_return,
         'expectancy_std_r': std_return,
+        'fold_expectancy_std_r': fold_std,
         'total_r': sum(returns),
         'profit_factor': gross_wins / gross_losses if gross_losses else (float('inf') if gross_wins else 0.0),
         'win_rate': wins / len(returns) if returns else 0.0,
@@ -317,6 +320,7 @@ def run_strategy_selector_walk_forward(
             selected_oos.append((fold['fold'], selected_result))
     return {
         'instrument': instrument,
+        'candidate_report': candidate_report,
         'methodology': {
             'type': 'sequential_prior_oos_strategy_selection',
             'selection_uses_only_strictly_prior_oos_folds': True,

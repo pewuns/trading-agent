@@ -19,7 +19,7 @@ def select_strategy_for_instrument(instrument, candidate_metrics, *, min_trades=
         folds = int(metrics.get('folds_with_trades', metrics.get('folds_evaluated', 0)))
         positives = int(metrics.get('positive_folds', 0))
         expectancy = float(metrics.get('expectancy_r', 0.0))
-        std = float(metrics.get('expectancy_std_r', 0.0))
+        std = float(metrics.get('fold_expectancy_std_r', metrics.get('expectancy_std_r', 0.0)))
         drawdown = float(metrics.get('max_drawdown_r', math.inf))
         costs_complete = bool(metrics.get('costs_complete', False))
         if n < min_trades:
@@ -32,7 +32,7 @@ def select_strategy_for_instrument(instrument, candidate_metrics, *, min_trades=
             reasons.append('invalid_expectancy_statistics')
             lower_bound = -math.inf
         else:
-            lower_bound = expectancy - confidence_z * std / math.sqrt(max(1, n))
+            lower_bound = expectancy - confidence_z * std / math.sqrt(max(1, folds))
             if lower_bound <= 0:
                 reasons.append('non_positive_expectancy_lower_bound')
         if not math.isfinite(drawdown) or drawdown > max_drawdown_r:
