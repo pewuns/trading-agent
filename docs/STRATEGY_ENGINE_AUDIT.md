@@ -113,6 +113,15 @@ Pobrano 480,477 świec M15 BID/ASK dla sześciu rynków (2024-01-01–2026-12-03
 
 - Dodano append-only Experiment Log per instrument. Każdy agregat strategii i każdy fold z runnerów 1H/M15 jest osobną próbą; log przechowuje fingerprint danych, split, parametry, metryki i source revision.
 - Dodano immutable Strategy Archive per instrument. Parametry i config hash są archiwizowane razem ze strategią i eksperymentem źródłowym; zmiana parametrów bez zmiany wersji jest blokowana.
-- `sealed_holdout` jest odrzucany przez log dostępny agentom. Osobny sealed evaluator i magazyn hold-out pozostają etapem 2.
+- `sealed_holdout` jest odrzucany przez log dostępny agentom. Dedykowany vault/evaluator został wdrożony w etapie 2; brak jeszcze świeżego, nietkniętego zbioru danych.
 - Katalogi `research_experiments/` i `strategy_archive/` są zapisywane wyłącznie w zaszyfrowanym runtime cache Actions, nie w Git.
 - Runner zapisuje agregat oraz wszystkie foldy walk-forward. Agentowe hipotezy/odrzucenia przed backtestem zostaną podłączone wraz z Research Swarm; API logu już obsługuje statusy `rejected` i `failed`.
+
+
+## Sealed hold-out — etap 2 (2026-12-06)
+
+- Dodano szyfrowany vault z AES-256-CBC + HMAC-SHA256; PBKDF2-HMAC-SHA256 600k iteracji wyprowadza osobne klucze enc/mac. HMAC jest weryfikowany przed odszyfrowaniem.
+- Hold-out jest odszyfrowywany wyłącznie do pamięci; szczegółowy wynik jest szyfrowany osobno. Publiczny receipt/ledger nie ujawnia metryk.
+- Jeden fingerprint datasetu może być oceniony tylko raz, w jednej paczce zamrożonych kandydatów (maks. 50). `consumed.json` zabezpiecza przed powtórzeniem również po częściowym błędzie zapisu ledgera.
+- Klucz `SEALED_HOLDOUT_KEY` jest niezależny od `STATE_ENCRYPTION_KEY` i celowo nie występuje w scheduled `agent.yml`. Vault nie jest w Git ani w runtime cache agenta.
+- Nie zapieczętowano istniejących danych Dukascopy, ponieważ były już używane w eksperymentach. Potrzebny jest nowy, późniejszy okres danych po zamrożeniu strategii, progów, kosztów i batcha kandydatów.
