@@ -16,7 +16,9 @@ import shutil
 from learning import LearningLedger
 from support_resistance import analyze_mtf_support_resistance
 from market_intelligence import (is_market_open, should_run_hourly, score_trend_candidates,
-                                 should_run_morning_report, should_send_alert)
+                                 should_run_morning_report, should_send_alert,
+                                 should_force_session_exit, warsaw_day_bounds)
+from strategy_rules import classify_support_resistance_reaction, validate_pullback_entry
 
 from config import (
     AGENT_MODE, RunMode, is_feature_enabled, get_mode_prefix,
@@ -845,7 +847,7 @@ class FeatureWeights:
     żeby nie uczyć się (i nie ufać) garści przypadkowych wyników.
     """
     FEATURE_NAMES = [
-        'sma20', 'sma50', 'rsi', 'vwap', 'support_resistance',
+        'sma20', 'sma50', 'rsi', 'vwap', 'support_resistance_reaction',
         'pattern', 'order_flow', 'poc', 'mtf_trend', 'news_sentiment',
         'macro_sentiment', 'chart_ai_sentiment',
     ]
@@ -938,11 +940,8 @@ def build_feature_vector(ind, combined, news_analysis, divergences, macro_analys
     bias_pattern = patterns_directional_bias(ind.get('candlestick_patterns', []))
     pattern_val = 1.0 if bias_pattern == 'bull' else (-1.0 if bias_pattern == 'bear' else 0.0)
 
-    sr_val = 0.0
-    if ind.get('nearest_level') == 'SUPPORT':
-        sr_val = 0.5  # blisko wsparcia = raczej byczo (odbicie w górę)
-    elif ind.get('nearest_level') == 'RESISTANCE':
-        sr_val = -0.5
+    sr_val = 0.5 if ind.get('active_sr_direction') == 'LONG' else (
+        -0.5 if ind.get('active_sr_direction') == 'SHORT' else 0.0)
 
     order_flow_val = 0.0
     if ind.get('order_flow'):
@@ -970,7 +969,7 @@ def build_feature_vector(ind, combined, news_analysis, divergences, macro_analys
         'rsi': (ind.get('rsi', 50) - 50) / 50.0,
         'vwap': 1.0 if (ind.get('vwap') and ind['price'] > ind['vwap']) else (
             -1.0 if ind.get('vwap') else 0.0),
-        'support_resistance': sr_val,
+        'support_resistance_reaction': sr_val,
         'pattern': pattern_val,
         'order_flow': order_flow_val,
         'poc': 1.0 if (ind.get('volume_profile') and ind['price'] > ind['volume_profile']['poc']) else (
@@ -1169,10 +1168,9 @@ class CircuitBreaker:
                 continue
         return total
 
-    def is_tripped(self):
-        now = datetime.now(pytz.utc)
-        day_start = now.replace(hour=0, minute=0, second=0, microsecond=0)
-        week_start = day_start - timedelta(days=now.weekday())
+    def is_tripped(self, now=None):
+        now = _as_utc_datetime(now or datetime.now(pytz.utc))
+        day_start, week_start = warsaw_day_bounds(now)
         daily_r = self._sum_r_since(day_start)
         weekly_r = self._sum_r_since(week_start)
         if daily_r <= DAILY_LOSS_LIMIT_R:
@@ -1415,6 +1413,7 @@ class SignalManager:
 
                 if hit_sl or hit_tp:
                     outcome = 'loss' if hit_sl else 'win'
+                    sig['exit_reason'] = 'stop_loss' if hit_sl else 'take_profit'
                     if hit_sl and direction == 'LONG':
                         exit_price = min(bar['open'], sig['stop_loss'])
                     elif hit_sl:
@@ -1425,6 +1424,17 @@ class SignalManager:
                     exit_at = bar_close_time
                     break
 
+            if outcome is None and should_force_session_exit(market_info, now) and current_price is not None:
+                move_percent = ((current_price - entry) / entry * 100 if direction == 'LONG'
+                                else (entry - current_price) / entry * 100)
+                sig['mae_percent'] = min(sig.get('mae_percent', 0.0), move_percent)
+                sig['mfe_percent'] = max(sig.get('mfe_percent', 0.0), move_percent)
+                outcome = 'timeout'
+                exit_price = current_price
+                exit_at = bars_since_signal[-1][1] if bars_since_signal else now
+                sig['exit_reason'] = 'session_end'
+                any_update = True
+
             if outcome is None and age_hours >= max_age_hours and current_price is not None:
                 move_percent = ((current_price - entry) / entry * 100 if direction == 'LONG'
                                 else (entry - current_price) / entry * 100)
@@ -1433,6 +1443,7 @@ class SignalManager:
                 outcome = 'timeout'
                 exit_price = current_price
                 exit_at = now
+                sig['exit_reason'] = 'max_age'
                 any_update = True
 
             if outcome is None:
@@ -1452,14 +1463,16 @@ class SignalManager:
                 if risk_distance else 0.0
             )
             sig['spread_cost_r'] = spread_cost_r
+            sig['costs_verified'] = bool(sig.get('costs_verified', False))
             sig['r_multiple'] = sig['gross_r_multiple'] - spread_cost_r
+            sig['net_r_multiple'] = sig['r_multiple'] if sig['costs_verified'] else None
 
             ledger_path = SHADOW_LEARNING_EVENTS_FILE if AGENT_MODE == RunMode.SHADOW else LEARNING_EVENTS_FILE
             ledger = LearningLedger(ledger_path)
             ledger.record('outcome_resolved', signal_id, {
                 'signal_id': signal_id, 'market': name, 'direction': direction,
                 'outcome': outcome, 'gross_r': sig['gross_r_multiple'],
-                'net_r': sig['r_multiple'], 'exit_price': exit_price,
+                'net_r': sig.get('net_r_multiple'), 'exit_price': exit_price,
                 'exit_at': sig['closed_at'], 'features': sig.get('features', {}),
                 'timeframe_trends': sig.get('timeframe_trends', {}),
             })
@@ -1472,7 +1485,7 @@ class SignalManager:
                     })
 
             if outcome in ('win', 'loss', 'timeout') and feature_weights is not None \
-                    and sig.get('features') and should_update_weights():
+                    and sig.get('features') and sig.get('costs_verified') and should_update_weights():
                 target = derive_learning_target(direction, sig.get('r_multiple'))
                 if target is not None:
                     went_up, sample_weight = target
@@ -1487,17 +1500,19 @@ class SignalManager:
                             'target_went_up': went_up,
                         })
 
-            if adaptive_threshold is not None and should_update_threshold():
+            if adaptive_threshold is not None and sig.get('costs_verified') and should_update_threshold():
                 adaptive_threshold.record_outcome(
                     name, sig.get('confidence', 0), sig['r_multiple'], update_id=signal_id
                 )
 
             if outcome in ('win', 'loss', 'timeout') and performance_stats is not None \
-                    and should_record_stats():
+                    and sig.get('costs_verified') and should_record_stats():
                 performance_stats.record(outcome, sig['r_multiple'], signal_id=signal_id, market=name)
 
-            if outcome in ('win', 'loss') and circuit_breaker is not None and should_record_stats():
-                circuit_breaker.record_trade(sig['r_multiple'], timestamp=sig['closed_at'])
+            if (outcome in ('win', 'loss') or sig.get('exit_reason') == 'session_end') \
+                    and circuit_breaker is not None and should_record_stats():
+                # Daily circuit breaker uses gross paper R until execution costs are verified.
+                circuit_breaker.record_trade(sig['gross_r_multiple'], timestamp=sig['closed_at'])
 
             self._append_archive('closed', sig)
             log_trade_outcome(signal_id, outcome, sig.get('r_multiple', 0.0))
@@ -3722,7 +3737,10 @@ def analyze_market(name, market_info, ai_memory, timeframe_weights,
     avg_volume = ind['avg_volume']
 
     # FILTRY BEZPIECZEŃSTWA
-    spread_source, spread_value = 'volatility_proxy', ind['spread_proxy']
+    spread_source, spread_value = 'unavailable', None
+    observed_spread = market_info.get('observed_spread_fraction')
+    if isinstance(observed_spread, (int, float)) and np.isfinite(observed_spread) and observed_spread > 0:
+        spread_source, spread_value = 'bid_ask', float(observed_spread)
     if not check_extreme_volatility(atr_percent, market_type):
         logger.info(f"❌ {name}: ekstremalna zmienność (ATR: {atr_percent:.2f}%)")
         log_near_miss(name, stage='filtered_volatility', reason=f'ATR% {atr_percent:.2f}',
@@ -3828,9 +3846,10 @@ def analyze_market(name, market_info, ai_memory, timeframe_weights,
     # --- Wsparcia/opory. W reżimie RANGE wzmacniamy tę wagę (mean-reversion
     # sprawdza się lepiej niż podążanie za trendem, gdy rynek się konsoliduje). ---
     sr_weight = 1.0 if regime == 'RANGE' else 0.5
-    if ind['nearest_level'] == 'SUPPORT':
+    ind['active_sr_direction'] = classify_support_resistance_reaction(ind)
+    if ind['active_sr_direction'] == 'LONG':
         long_score += sr_weight
-    elif ind['nearest_level'] == 'RESISTANCE':
+    elif ind['active_sr_direction'] == 'SHORT':
         short_score += sr_weight
 
     # --- Formacje świecowe (liczone RAZ, nie per formacja) ---
@@ -3952,10 +3971,26 @@ def analyze_market(name, market_info, ai_memory, timeframe_weights,
 
     direction = 'LONG' if long_conf >= short_conf else 'SHORT'
     confidence = max(long_conf, short_conf)
+    entry_opens = entry_data.get('opens', []) if entry_data else []
+    entry_closes = entry_data.get('prices', []) if entry_data else []
+    if not validate_pullback_entry(
+        direction, p, ind.get('sma20'), ind.get('atr'), ind.get('rsi'),
+        entry_opens, entry_closes,
+    ):
+        log_near_miss(
+            name, stage='filtered_entry',
+            reason='brak potwierdzonego retestu/korekty lub cena zbyt daleko od SMA20',
+            direction=direction, confidence=confidence, threshold=threshold,
+            entry=p, atr=ind['atr'], features=features,
+            price_source=price_source, regime=regime,
+            tracker=near_miss_tracker,
+        )
+        return None
+
     stop_distance = STOP_ATR_MULTIPLIER * ind['atr']
     target_distance = TAKE_PROFIT_ATR_MULTIPLIER * ind['atr']
-    spread_abs = (spread_value or 0.0) * p
-    if not passes_spread_cost_filters(stop_distance, target_distance, spread_abs):
+    spread_abs = spread_value * p if spread_value is not None else None
+    if spread_abs is not None and not passes_spread_cost_filters(stop_distance, target_distance, spread_abs):
         log_near_miss(
             name, stage='filtered_cost',
             reason=(
@@ -4028,6 +4063,8 @@ def analyze_market(name, market_info, ai_memory, timeframe_weights,
         'spread_source': spread_source,
         'spread_value': spread_value,
         'spread_abs_estimate': spread_abs,
+        'costs_verified': False,  # feed nie zapewnia pełnego BID/ASK + slippage + financing
+        'bar_range_volatility_proxy': ind.get('spread_proxy'),
         'price_source': price_source,
         'macro_sentiment': macro_sentiment,
         'macro_impact': macro_analysis.get('impact', 'low') if macro_analysis else 'low',

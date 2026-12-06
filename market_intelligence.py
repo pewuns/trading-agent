@@ -38,6 +38,51 @@ def is_market_open(info, now):
     return True
 
 
+
+
+def warsaw_day_bounds(now):
+    """Return Warsaw calendar-day and week starts as UTC-aware datetimes."""
+    local = _local(now, WARSAW)
+    day = datetime.combine(local.date(), time.min, tzinfo=WARSAW)
+    week = datetime.combine((local - timedelta(days=local.weekday())).date(), time.min, tzinfo=WARSAW)
+    return day.astimezone(ZoneInfo('UTC')), week.astimezone(ZoneInfo('UTC'))
+
+
+def should_force_session_exit(info, now, buffer_minutes=10):
+    """Whether a tracked non-crypto position must be flattened before close.
+
+    The bot tracks analytical/paper signals; this is a simulated time exit,
+    not a broker order. Crypto remains 24/7 and is not force-closed by session.
+    """
+    session = info.get('session', '24_7')
+    market_type = info.get('type', '')
+    if session == '24_7' or market_type == 'crypto':
+        return False
+
+    local = _local(now)
+    ny = _local(now, NEW_YORK)
+    if session == 'EU':
+        if local.weekday() >= 5:
+            return True
+        cutoff = time(17, 30)
+        return local.time() >= (datetime.combine(local.date(), cutoff) - timedelta(minutes=buffer_minutes)).time()
+    if session == 'US':
+        if ny.weekday() >= 5:
+            return True
+        cutoff = time(16, 0)
+        return ny.time() >= (datetime.combine(ny.date(), cutoff) - timedelta(minutes=buffer_minutes)).time()
+    if session in ('EU_US', 'FUTURES'):
+        if session == 'EU_US':
+            if ny.weekday() == 5 or (ny.weekday() == 6 and ny.time() < time(17, 0)):
+                return True
+            if ny.weekday() > 4:
+                return True
+        elif ny.weekday() >= 5:
+            return True
+        cutoff = time(17, 0)
+        return ny.time() >= (datetime.combine(ny.date(), cutoff) - timedelta(minutes=buffer_minutes)).time()
+    return False
+
 def should_run_hourly(now, last_run_hour=None):
     local = _local(now)
     hour_key = local.strftime('%Y-%m-%d %H')
