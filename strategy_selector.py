@@ -87,7 +87,6 @@ def select_strategy_for_instrument(instrument, candidate_metrics, *, min_trades=
                 'confidence_level': 0.95,
                 'confidence_method': 'one_sided_student_t_by_fold_count',
                 'require_complete_costs': require_complete_costs,
-            'min_wfe_pass_ratio': min_wfe_pass_ratio,
                 'min_wfe_pass_ratio': min_wfe_pass_ratio,
             },
         }

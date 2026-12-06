@@ -110,6 +110,7 @@ def run_market(market, bars, cost_profile, *, fold_config, require_volume=True):
             'min_trades': 30, 'min_folds': 3,
             'min_positive_fold_ratio': 0.60, 'max_drawdown_r': 20.0,
             'confidence_z': None, 'require_complete_costs': True,
+            'min_wfe_pass_ratio': 0.50,
         },
     )
     deltas = [float(bars[i]['timestamp']) - float(bars[i - 1]['timestamp'])
@@ -180,6 +181,8 @@ def write_report(results, manifest, output_dir):
                 'mc_expectancy_p05_r': result['candidate_report'].get('robustness', {}).get(strategy_id, {}).get('monte_carlo', {}).get('expectancy_p05_r'),
                 'mc_max_dd_p95_r': result['candidate_report'].get('robustness', {}).get(strategy_id, {}).get('monte_carlo', {}).get('max_drawdown_p95_r'),
                 'critic_verdict': result['candidate_report'].get('robustness', {}).get(strategy_id, {}).get('critic', {}).get('verdict'),
+                'market_regime': 'ALL', 'selected_strategy_id': '',
+                'selection_status': 'CANDIDATE_ONLY', 'deployment_eligible': False,
             })
         rows.append({
             'instrument': market, 'strategy_id': 'SELECTOR_OOS',
@@ -193,7 +196,23 @@ def write_report(results, manifest, output_dir):
             'folds_with_trades': result['selected_oos_summary']['folds_with_trades'],
             'max_drawdown_r': result['selected_oos_summary']['max_drawdown_r'],
             'costs_complete': result['selected_oos_summary']['costs_complete'],
+            'market_regime': 'MIXED_BY_FOLD', 'selected_strategy_id': '',
+            'selection_status': 'REGIME_SELECTOR_OOS_PROXY', 'deployment_eligible': False,
         })
+        for selection in result['selections']:
+            regime_result = selection.get('oos_regime_result') or {}
+            rows.append({
+                'instrument': market, 'strategy_id': 'REGIME_SELECTION',
+                'signals': 0, 'n_trades': regime_result.get('n_trades', 0),
+                'expectancy_r': regime_result.get('expectancy_r', 0.0),
+                'profit_factor': None, 'positive_folds': 0, 'folds_with_trades': 0,
+                'max_drawdown_r': regime_result.get('max_drawdown_r', 0.0),
+                'costs_complete': selection.get('costs_complete', False),
+                'market_regime': selection.get('market_regime'),
+                'selected_strategy_id': selection.get('oos_strategy_id') or 'NO_STRATEGY',
+                'selection_status': selection.get('selection_status'),
+                'deployment_eligible': False,
+            })
     with (output_dir / 'summary.csv').open('w', newline='', encoding='utf-8') as handle:
         writer = csv.DictWriter(handle, fieldnames=list(rows[0]) if rows else [], lineterminator='\n')
         writer.writeheader(); writer.writerows(rows)
@@ -213,7 +232,14 @@ def write_report(results, manifest, output_dir):
         plateau = f"{row.get('plateau_pass_folds', 'n/a')}/{row.get('plateau_evaluated_folds', 'n/a')}"
         mc_p05, mc_dd = row.get('mc_expectancy_p05_r'), row.get('mc_max_dd_p95_r')
         lines.append(f"| {row['instrument']} | {row['strategy_id']} | {row['signals']} | {row['n_trades']} | {row['expectancy_r']:.3f} | {pf} | {row['positive_folds']}/{row['folds_with_trades']} | {row['max_drawdown_r']:.2f} | {('n/a' if wfe is None else f'{wfe:.1%}')} [{wfe_n}] | {('n/a' if wfe_pass_ratio is None else f'{wfe_pass_ratio:.1%}')} | {plateau} | {('n/a' if mc_p05 is None else f'{mc_p05:.3f}')} | {('n/a' if mc_dd is None else f'{mc_dd:.2f}')} | {row.get('critic_verdict') or 'n/a'} |")
-    lines.extend(['', '## Robustness / Data integrity', '',
+    lines.extend(['', '## Market Regime Selector', '',
+                  '- Reżim wyznaczany deterministycznie na zamkniętym barze: TREND, RANGE, HIGH_VOLATILITY, LOW_VOLATILITY, TRANSITION lub UNKNOWN.',
+                  '- ATR percentile jest liczony krocząco wyłącznie z maksymalnie 200 wcześniejszych i bieżących obserwacji; do klasyfikacji wymagane jest minimum 50 ważnych wartości.',
+                  '- Zmiana reżimu wymaga dwóch kolejnych potwierdzeń; TRANSITION/UNKNOWN natychmiast blokuje wybór strategii.',
+                  '- Wyniki kandydatów i WFE są filtrowane do tego samego reżimu; selector używa wyłącznie wcześniejszych foldów OOS.',
+                  '- Próg WFE: co najmniej 50% eligible foldów z WFE >50%, minimum 3 foldy; pozostałe kryteria selektora są zachowane.',
+                  '- Wybór w raporcie WFO jest ustalany na pierwszym barze OOS foldu; to test selekcji foldowej, nie ciągłe przełączanie strategii wewnątrz pozycji.',
+                  '', '## Robustness / Data integrity', '',
                   '- WFE: tabela pokazuje medianę OOS/IS i liczbę eligible folds; WFE pass ratio oznacza udział foldów z WFE >50%. Critic wymaga pass ratio >50%, a nie wysokiej średniej ilorazów, która bywa zawyżona przez bliskie zeru IS expectancy.',
                   '- Plateau (+/-10% na validation), Monte Carlo 1,000 iteracji z ATR slippage oraz Post-backtest Critic są zapisane per kandydat w summary.json/CSV.',
                   '- Timestamp UTC, prefix-based look-ahead check i DST Europe/Warsaw są sprawdzane dla każdego instrumentu.',
@@ -222,11 +248,13 @@ def write_report(results, manifest, output_dir):
     for market, result in results.items():
         selected = sum(selection['oos_strategy_id'] is not None for selection in result['selections'])
         lines.append(f"- {market}: NO_STRATEGY w {result['no_strategy_folds']}/{len(result['selections'])} foldach; wybrana strategia w {selected} foldach.")
+        for selection in result['selections']:
+            lines.append(f"  - Fold {selection['fold']}: {selection['market_regime']} → {selection['oos_strategy_id'] or 'NO_STRATEGY'} ({selection['selection_status']}).")
     lines.extend([
         '', '## Ograniczenia', '',
         '- Wymagany jest rzeczywisty wolumen z feedu. Jeśli go brak, domyślna strategia M15 nie generuje sygnałów; nie tworzymy syntetycznego wolumenu.',
         '- XTB prowizja i finansowanie pochodzą z przyjętej tabeli; spread to proxy BID/ASK Dukascopy, a poślizg ma placeholder 0. Koszty pozostają niekompletne.',
-        '- Selector domyślnie wymaga kompletnych kosztów, co przy obecnym źródle powinno skutkować NO_STRATEGY. Nie obniżamy progu tylko po to, aby wybrać strategię.',
+        '- Selector wymaga kompletnych kosztów, minimum 30 transakcji, 3 foldów, stabilności dodatnich foldów, dodatniej konserwatywnej granicy expectancy, DD <=20R oraz WFE >50% w co najmniej połowie eligible foldów. Przy obecnym źródle niekompletne koszty powinny skutkować NO_STRATEGY.',
         '- Wolumen pochodzi z pola Dukascopy (provider volume/tick-volume proxy), nie z rachunku ani wykresu XTB; skala dostawcy nie jest porównywalna z rzeczywistym wolumenem giełdowym.',
         '- Wskaźniki są liczone na BID OHLC, zgodnie z bazą wykresu xStation; egzekucja pozostaje po ASK/BID zależnie od strony pozycji.',
         '- Wspólny silnik stosuje 1% equity risk na transakcję, a nie Pine 10% notional exposure. Prowizja i finansowanie pochodzą z przyjętej tabeli XTB; nie odtwarzamy Pine 0.005% prowizji/1 tick slippage, ponieważ nie są to przyjęte koszty XTB.',
