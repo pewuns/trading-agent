@@ -503,3 +503,14 @@ Dodano odseparowany mechanizm jednorazowej oceny zamrożonej paczki strategii. `
 - Vault i zaszyfrowane wyniki są ignorowane przez Git oraz celowo pominięte w szyfrowanym cache agenta. Ocena ma działać w osobnym, ręcznie autoryzowanym procesie.
 - Evaluator przyjmuje wyłącznie kandydatów z `frozen=true`, wersją, config hash i source revision. Każda zmiana kandydata po zamrożeniu wymaga nowego, przyszłego hold-outu — nie wolno ponownie testować wariantów na tym samym zbiorze.
 - Obecne historyczne dane Dukascopy kończą się 2026-12-03 i były już wykorzystywane w badaniach. **Nie zostały i nie mogą zostać oznaczone jako sealed hold-out.** Mechanizm jest gotowy, ale nie ma jeszcze świeżego, nietkniętego zbioru danych do zapieczętowania.
+
+## Robustness Suite (research only)
+
+`robustness_suite.py` exposes deterministic diagnostics for frozen strategy candidates:
+
+- **WFE**: `OOS expectancy / IS expectancy`; eligible only when IS expectancy is positive, and passes only above 50%. This ratio is reported as a diagnostic, not treated as proof of edge.
+- **Plateau test**: evaluates neighbouring one-parameter variants and requires at least two stable neighbours within 75% of the best observed expectancy by default. Parameter variants must be generated on research/validation data, never on sealed hold-out.
+- **Monte Carlo**: 1,000 bootstrap/order permutations by default, reporting expectancy and drawdown percentiles. Trade dictionaries can include ATR, price and risk distance; per-side slippage stress rises with ATR/price and is charged on both sides.
+- **Data integrity**: strict timezone-aware, increasing UTC timestamps; a truncation-based look-ahead check; and local session-window conversion using the IANA timezone database so DST changes are applied per calendar date.
+
+Example APIs: `calculate_wfe`, `plateau_test`, `monte_carlo_stress`, `atr_dynamic_slippage_bps`, `validate_timestamp_integrity`, `validate_no_lookahead`, and `session_window_utc`. These are research diagnostics only. Dynamic ATR slippage is a configurable stress assumption, not empirical broker calibration. Existing WFO reports still use the explicitly recorded purge/embargo configuration; the robustness functions do not silently rewrite historical results.

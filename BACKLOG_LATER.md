@@ -100,3 +100,8 @@ Lista kontrolna rzeczy celowo odłożonych na późniejszy etap. Nie traktować 
 - [x] Niezależny `SEALED_HOLDOUT_KEY`, brak sekretu w scheduled agent workflow i brak vault w runtime cache.
 - [ ] Dostarczyć świeże dane z okresu po zamrożeniu modelu/strategii. Dane Dukascopy do 2026-12-03 były już badane i nie nadają się na sealed hold-out.
 - [ ] Dodać dedykowany, ręcznie zatwierdzany workflow evaluator po przygotowaniu nowego holdout i ochrony środowiska GitHub.
+
+## Robustness Suite follow-up
+- Wire per-candidate IS/OOS trade streams from the WFO runner into `evaluate_strategy_robustness` and persist WFE/plateau/Monte Carlo diagnostics in every strategy report.
+- Calibrate ATR-slippage coefficients from real fills when available; current model is a stress assumption, not observed execution quality.
+- Ensure each WFO runner explicitly reports its label-horizon purge and post-validation embargo separately; do not infer one from the other.
