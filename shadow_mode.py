@@ -1,0 +1,392 @@
+"""Isolated, append-only shadow evaluation for frozen regime-selected strategies.
+
+This module is deliberately separate from agent.py's legacy SHADOW mode. It
+never imports broker clients, sends notifications, changes live configuration,
+or creates real orders. It replays closed BID/ASK bars through the shared
+portfolio simulator and persists idempotent hypothetical events only.
+"""
+from __future__ import annotations
+
+import fcntl
+import hashlib
+import json
+import math
+import os
+from pathlib import Path
+from typing import Iterable, Mapping
+
+from market_regime_selector import (
+    REGIMES, SELECTABLE_REGIMES, RegimeHysteresis, classify_market_regime,
+)
+from multi_strategy_backtest import run_multi_strategy_backtest
+from strategies.interface import MarketSnapshot, StrategyContext
+
+
+_APPROVED_SELECTION_STATUSES = frozenset({'RESEARCH_SELECTED'})
+
+
+def _canonical_hash(value) -> str:
+    payload = json.dumps(value, sort_keys=True, separators=(',', ':'), default=str)
+    return hashlib.sha256(payload.encode('utf-8')).hexdigest()
+
+
+def _utc_iso(value) -> str:
+    from datetime import datetime, timezone
+    if isinstance(value, datetime):
+        if value.tzinfo is None or value.utcoffset() is None:
+            raise ValueError('timestamp must be timezone-aware')
+        return value.astimezone(timezone.utc).isoformat()
+    return datetime.fromtimestamp(float(value), timezone.utc).isoformat()
+
+
+def freeze_shadow_selection(
+    selections: Iterable[Mapping], strategy_ids: Iterable[str], *,
+    min_folds: int = 3, min_selection_ratio: float = 0.75,
+) -> dict:
+    """Freeze a regime map only from repeated, cost-complete Stage-5 selections.
+
+    A strategy must be marked RESEARCH_SELECTED in at least 75% of all
+    observed folds for that regime, with at least three observed folds.
+    NO_STRATEGY and provisional/incomplete-cost folds remain in the denominator.
+    """
+    if not isinstance(min_folds, int) or min_folds < 3:
+        raise ValueError('min_folds must be at least three')
+    ratio = float(min_selection_ratio)
+    if not math.isfinite(ratio) or not 0.5 < ratio <= 1:
+        raise ValueError('min_selection_ratio must be greater than 0.5 and at most 1')
+    known_ids = set(strategy_ids)
+    if not known_ids or any(not isinstance(item, str) or not item for item in known_ids):
+        raise ValueError('strategy_ids must contain non-empty identifiers')
+    rows = list(selections)
+    if any(not isinstance(row, Mapping) for row in rows):
+        raise TypeError('every selection must be a mapping')
+
+    selection_by_regime = {}
+    diagnostics = {}
+    for regime in sorted(SELECTABLE_REGIMES):
+        observed = [row for row in rows if row.get('market_regime') == regime]
+        counts = {}
+        for row in observed:
+            strategy_id = row.get('oos_strategy_id')
+            if (strategy_id in known_ids
+                    and row.get('selection_status') in _APPROVED_SELECTION_STATUSES
+                    and row.get('costs_complete', True) is not False):
+                counts[strategy_id] = counts.get(strategy_id, 0) + 1
+        winner = max(counts, key=counts.get) if counts else None
+        winner_count = counts.get(winner, 0) if winner else 0
+        observed_count = len(observed)
+        winner_ratio = winner_count / observed_count if observed_count else 0.0
+        accepted = observed_count >= min_folds and winner is not None and winner_ratio >= ratio
+        selection_by_regime[regime] = winner if accepted else None
+        diagnostics[regime] = {
+            'observed_folds': observed_count,
+            'approved_strategy_counts': counts,
+            'selected_strategy_id': winner if accepted else None,
+            'selection_ratio': winner_ratio,
+            'required_selection_ratio': ratio,
+            'min_folds': min_folds,
+            'reason': ('stable_prior_oos_selection' if accepted else
+                       'insufficient_regime_folds' if observed_count < min_folds else
+                       'no_stable_cost_complete_selection'),
+        }
+    manifest = {
+        'schema_version': 1,
+        'selection_by_regime': selection_by_regime,
+        'diagnostics': diagnostics,
+        'source_fold_count': len(rows),
+        'strategy_ids': sorted(known_ids),
+        'deployment_eligible': False,
+        'execution_enabled': False,
+    }
+    manifest['manifest_sha256'] = _canonical_hash(manifest)
+    return manifest
+
+
+class ShadowLedger:
+    """Append-only JSONL ledger with process locking and event-id deduplication."""
+
+    def __init__(self, path):
+        self.path = Path(path)
+
+    def _read_existing(self):
+        if not self.path.exists():
+            return []
+        rows = []
+        with self.path.open('r', encoding='utf-8') as stream:
+            for line_number, line in enumerate(stream, 1):
+                if not line.strip():
+                    continue
+                try:
+                    row = json.loads(line)
+                except json.JSONDecodeError as exc:
+                    raise ValueError(f'corrupt shadow ledger at line {line_number}') from exc
+                if not isinstance(row, dict) or not isinstance(row.get('event_id'), str):
+                    raise ValueError(f'corrupt shadow ledger event at line {line_number}')
+                rows.append(row)
+        return rows
+
+    def append_events(self, events):
+        events = list(events)
+        for event in events:
+            if not isinstance(event, dict) or not event.get('event_id'):
+                raise ValueError('every shadow event must have an event_id')
+            if event.get('execution_enabled') is not False:
+                raise ValueError('shadow ledger refuses events with execution enabled')
+        self.path.parent.mkdir(parents=True, exist_ok=True)
+        self.path.touch(exist_ok=True)
+        appended = 0
+        with self.path.open('a+', encoding='utf-8') as stream:
+            fcntl.flock(stream.fileno(), fcntl.LOCK_EX)
+            existing = self._read_existing()
+            known = {row['event_id'] for row in existing}
+            for event in events:
+                if event['event_id'] in known:
+                    continue
+                stream.write(json.dumps(event, sort_keys=True, separators=(',', ':')) + '\n')
+                known.add(event['event_id'])
+                appended += 1
+            stream.flush()
+            os.fsync(stream.fileno())
+            fcntl.flock(stream.fileno(), fcntl.LOCK_UN)
+        return appended, len(known)
+
+    def read(self):
+        return self._read_existing()
+
+
+class _RegimeRoutedStrategy:
+    def __init__(self, strategy, regimes_by_index, index_by_timestamp, selection_by_regime,
+                 captured_signals):
+        self.strategy = strategy
+        self.strategy_id = strategy.strategy_id
+        self.regimes_by_index = regimes_by_index
+        self.index_by_timestamp = index_by_timestamp
+        self.selection_by_regime = selection_by_regime
+        self.captured_signals = captured_signals
+
+    def __getattr__(self, name):
+        return getattr(self.strategy, name)
+
+    def generate_signal(self, snapshot, context):
+        timestamp = _utc_iso(snapshot.timestamp)
+        index = self.index_by_timestamp[timestamp]
+        regime = self.regimes_by_index[index]
+        if self.selection_by_regime.get(regime) != self.strategy_id:
+            return None
+        signal = self.strategy.generate_signal(snapshot, context)
+        if signal is not None:
+            self.captured_signals.append({
+                'index': index, 'regime': regime, 'signal': signal,
+            })
+        return signal
+
+    def manage_position(self, position, snapshot, context):
+        return self.strategy.manage_position(position, snapshot, context)
+
+
+def _event(event_type, identity_parts, **fields):
+    return {
+        'schema_version': 1,
+        'event_id': _canonical_hash([event_type, *identity_parts]),
+        'event_type': event_type,
+        'execution_enabled': False,
+        **fields,
+    }
+
+
+def run_shadow_cycle(
+    quote_bars, instrument, strategies, snapshot_factory, cost_profile,
+    selection_by_regime, ledger_path, *, cycle_id=None, strategy_versions=None,
+    context=None, execution_options=None, hysteresis_confirm_bars=2,
+):
+    """Replay one instrument's closed bars and append hypothetical shadow events.
+
+    Strategy positions are maintained in independent shadow books. New entries
+    are gated by the frozen regime map; open positions continue to be managed
+    by their originating strategy. No broker or notification API is called.
+    """
+    strategies = list(strategies)
+    if not quote_bars:
+        raise ValueError('quote_bars cannot be empty')
+    if not isinstance(instrument, str) or not instrument.strip():
+        raise ValueError('instrument is required')
+    if not isinstance(selection_by_regime, Mapping):
+        raise TypeError('selection_by_regime must be a mapping')
+    selection_map = dict(selection_by_regime.get('selection_by_regime', selection_by_regime))
+    if set(selection_map) - set(SELECTABLE_REGIMES):
+        raise ValueError('selection map contains unsupported regimes')
+    ids = [getattr(strategy, 'strategy_id', None) for strategy in strategies]
+    if not ids or any(not isinstance(value, str) or not value for value in ids):
+        raise ValueError('strategies must define strategy_id')
+    if len(set(ids)) != len(ids):
+        raise ValueError('strategy_id values must be unique')
+    if any(value is not None and value not in ids for value in selection_map.values()):
+        raise ValueError('selection map references a strategy not supplied to the shadow runner')
+    if not callable(snapshot_factory):
+        raise TypeError('snapshot_factory must be callable')
+    if not isinstance(cost_profile, dict):
+        raise TypeError('cost_profile must be a dict')
+
+    context = context or StrategyContext()
+    if not isinstance(context, StrategyContext):
+        raise TypeError('context must be StrategyContext')
+    versions = dict(strategy_versions or {})
+    strategy_version_map = {}
+    for strategy in strategies:
+        config = {
+            'class': f'{strategy.__class__.__module__}.{strategy.__class__.__qualname__}',
+            'parameters': vars(strategy),
+        }
+        strategy_version_map[strategy.strategy_id] = versions.get(
+            strategy.strategy_id, _canonical_hash(config)[:16])
+    if any(not isinstance(value, str) or not value for value in strategy_version_map.values()):
+        raise ValueError('strategy versions must be non-empty strings')
+
+    tracker = RegimeHysteresis(confirm_bars=hysteresis_confirm_bars)
+    regimes_by_index = {}
+    index_by_timestamp = {}
+    for index in range(len(quote_bars)):
+        snapshot = snapshot_factory(index)
+        if not isinstance(snapshot, MarketSnapshot) or snapshot.instrument != instrument:
+            raise ValueError('snapshot_factory must return a matching MarketSnapshot')
+        timestamp = _utc_iso(snapshot.timestamp)
+        if timestamp in index_by_timestamp:
+            raise ValueError('snapshot timestamps must be unique')
+        index_by_timestamp[timestamp] = index
+        regimes_by_index[index] = tracker.update(instrument, classify_market_regime(snapshot))
+
+    captured_signals = []
+    routed = [
+        _RegimeRoutedStrategy(strategy, regimes_by_index, index_by_timestamp,
+                              selection_map, captured_signals)
+        for strategy in strategies
+    ]
+    backtest = run_multi_strategy_backtest(
+        quote_bars, instrument, routed, snapshot_factory, cost_profile,
+        context=context, execution_options=execution_options,
+    )
+
+    as_of = _utc_iso(snapshot_factory(len(quote_bars) - 1).timestamp)
+    timeframe = snapshot_factory(len(quote_bars) - 1).timeframe
+    selector_hash = _canonical_hash(selection_map)
+    data_hash = _canonical_hash([
+        {key: bar[key] for key in sorted(bar)} for bar in quote_bars
+    ])
+    cycle_id = cycle_id or _canonical_hash([
+        instrument, timeframe, as_of, selector_hash, data_hash,
+    ])[:24]
+    base_fields = {
+        'cycle_id': cycle_id, 'instrument': instrument, 'timeframe': timeframe,
+        'as_of': as_of, 'selector_sha256': selector_hash,
+        'data_sha256': data_hash, 'deployment_eligible': False,
+    }
+    events = []
+    latest_regime = regimes_by_index[len(quote_bars) - 1]
+    events.append(_event(
+        'MARKET_REGIME', [instrument, timeframe, as_of],
+        **base_fields, market_regime=latest_regime,
+        selected_strategy_id=selection_map.get(latest_regime),
+    ))
+
+    signal_count = 0
+    for captured in captured_signals:
+        signal = captured['signal']
+        signal_count += 1
+        signal_time = _utc_iso(signal.timestamp)
+        strategy_id = signal.strategy_id
+        events.append(_event(
+            'SHADOW_SIGNAL',
+            [instrument, timeframe, strategy_id, strategy_version_map[strategy_id],
+             signal_time, signal.direction.value],
+            **base_fields, strategy_id=strategy_id,
+            strategy_version=strategy_version_map[strategy_id],
+            market_regime=captured['regime'], signal_timestamp=signal_time,
+            direction=signal.direction.value, confidence=signal.confidence,
+            reference_entry=signal.entry,
+            stop_loss=signal.position_plan.stop_loss,
+            take_profit=signal.position_plan.take_profit,
+            metadata=dict(signal.metadata),
+        ))
+
+    closed_trades = []
+    open_positions = []
+    for strategy_id, result in backtest['strategies'].items():
+        version = strategy_version_map[strategy_id]
+        for trade in result.get('trades', []):
+            signal_index = int(trade['signal_index'])
+            entry_index = int(trade['entry_index'])
+            exit_index = int(trade['exit_index'])
+            trade_regime = regimes_by_index[signal_index]
+            trade_row = dict(trade)
+            trade_row['market_regime'] = trade_regime
+            closed_trades.append(trade_row)
+            signal_time = _utc_iso(snapshot_factory(signal_index).timestamp)
+            entry_time = _utc_iso(snapshot_factory(entry_index).timestamp)
+            exit_time = _utc_iso(snapshot_factory(exit_index).timestamp)
+            events.append(_event(
+                'SHADOW_TRADE_CLOSED',
+                [instrument, timeframe, strategy_id, version, signal_time, entry_time, exit_time],
+                **base_fields, strategy_id=strategy_id, strategy_version=version,
+                market_regime=trade_regime, signal_timestamp=signal_time,
+                entry_timestamp=entry_time, exit_timestamp=exit_time,
+                direction=trade['direction'], entry_price=trade['entry_price'],
+                exit_price=trade['exit_price'], exit_reason=trade['exit_reason'],
+                net_r=trade['net_r'], gross_pnl_price=trade['gross_pnl_price'],
+                commission_cost=trade['commission_cost'],
+                financing_cost=trade['financing_cost'],
+                slippage_bps_per_side=trade['slippage_bps_per_side'],
+                costs_complete=trade['costs_complete'],
+                rollover_count=trade['rollover_count'],
+            ))
+        open_position = result.get('open_position')
+        if open_position:
+            open_positions.append({
+                'strategy_id': strategy_id, 'strategy_version': version,
+                'market_regime_at_signal': regimes_by_index[int(open_position['signal_index'])],
+                **open_position,
+            })
+            events.append(_event(
+                'SHADOW_POSITION_SNAPSHOT',
+                [instrument, timeframe, strategy_id, version, as_of,
+                 int(open_position['signal_index'])],
+                **base_fields, strategy_id=strategy_id, strategy_version=version,
+                market_regime=regimes_by_index[int(open_position['signal_index'])],
+                direction=open_position['direction'],
+                entry_price=open_position['entry_price'],
+                stop_loss=open_position['stop_loss'],
+                take_profit=open_position['take_profit'],
+                signal_index=open_position['signal_index'],
+                entry_index=open_position['entry_index'],
+                bars_held=len(quote_bars) - 1 - int(open_position['entry_index']) + 1,
+                partial_exits=open_position.get('partial_exits', []),
+            ))
+
+    cycle_event = _event(
+        'SHADOW_CYCLE',
+        [instrument, timeframe, cycle_id, selector_hash, data_hash],
+        **base_fields, selection_by_regime=selection_map,
+        strategy_versions=strategy_version_map,
+        signal_count=signal_count, closed_trade_count=len(closed_trades),
+        open_position_count=len(open_positions),
+        costs_complete=all(result['costs_complete']
+                            for result in backtest['strategies'].values()),
+    )
+    events.append(cycle_event)
+    ledger = ShadowLedger(ledger_path)
+    appended, total = ledger.append_events(events)
+    return {
+        'mode': 'STRATEGY_SHADOW',
+        'instrument': instrument, 'timeframe': timeframe, 'as_of': as_of,
+        'cycle_id': cycle_id, 'latest_regime': latest_regime,
+        'selection_by_regime': selection_map,
+        'signal_count': signal_count, 'trade_count': len(closed_trades),
+        'open_position_count': len(open_positions),
+        'open_positions': open_positions, 'closed_trades': closed_trades,
+        'events_appended': appended, 'ledger_event_count': total,
+        'ledger_path': str(ledger.path),
+        'costs_complete': all(result['costs_complete']
+                              for result in backtest['strategies'].values()),
+        'execution_enabled': False, 'notifications_enabled': False,
+        'broker_calls': 0, 'deployment_eligible': False,
+        'backtest': backtest,
+    }
