@@ -93,12 +93,19 @@ def run_market(market, bars, cost_profile, *, fold_config, require_volume=True):
             'confidence_z': None, 'require_complete_costs': True,
         },
     )
+    deltas = [float(bars[i]['timestamp']) - float(bars[i - 1]['timestamp'])
+              for i in range(1, len(bars))]
+    volume_bars = sum(row.get('volume') not in (None, '') for row in bars)
     selector['data'] = {
         'bars': len(bars),
         'first_timestamp_utc': datetime.fromtimestamp(bars[0]['timestamp'], timezone.utc).isoformat(),
         'last_timestamp_utc': datetime.fromtimestamp(bars[-1]['timestamp'], timezone.utc).isoformat(),
         'timeframe': '15m', 'bar_seconds': 900,
-        'volume_available': any(row.get('volume') not in (None, '') for row in bars),
+        'timestamp_gaps_over_15m': sum(delta > 900 for delta in deltas),
+        'largest_timestamp_gap_hours': max(deltas, default=900) / 3600,
+        'volume_bars': volume_bars,
+        'volume_coverage_pct': volume_bars / len(bars) * 100,
+        'volume_available': volume_bars > 0,
         'volume_semantics': 'Dukascopy-reported provider volume (default CLI units: millions); not XTB traded volume',
         'source': 'Dukascopy external BID/ASK CFD proxy',
     }
@@ -125,6 +132,7 @@ def write_report(results, manifest, output_dir):
         for strategy_id, metrics in candidate_summary.items():
             rows.append({
                 'instrument': market, 'strategy_id': strategy_id,
+                'signals': sum(fold['strategies'][strategy_id]['signal_count'] for fold in result['candidate_report']['folds']),
                 'n_trades': metrics['n_trades'], 'expectancy_r': metrics['expectancy_r'],
                 'profit_factor': metrics['profit_factor'] if math.isfinite(metrics['profit_factor']) else None,
                 'positive_folds': metrics['positive_folds'],
@@ -134,6 +142,9 @@ def write_report(results, manifest, output_dir):
             })
         rows.append({
             'instrument': market, 'strategy_id': 'SELECTOR_OOS',
+            'signals': sum((fold['strategies'].get(selection['oos_strategy_id'], {}).get('signal_count', 0)
+                            for fold, selection in zip(result['candidate_report']['folds'], result['selections'])
+                            if selection['oos_strategy_id']), 0),
             'n_trades': result['selected_oos_summary']['n_trades'],
             'expectancy_r': result['selected_oos_summary']['expectancy_r'],
             'profit_factor': result['selected_oos_summary']['profit_factor'],
@@ -150,12 +161,16 @@ def write_report(results, manifest, output_dir):
     lines = [
         '# M15 Multi-Strategy + Sequential Selector', '',
         'Wybór dla foldu używa wyłącznie wcześniejszych foldów OOS; bieżący fold nie wpływa na własny wybór.', '',
-        '| Instrument | Strategia | Transakcje | Expectancy R | PF | Dodatnie foldy | Max DD R | Koszty kompletne |',
-        '|---|---|---:|---:|---:|---:|---:|---|',
+        '| Instrument | Strategia | Sygnały | Transakcje | Expectancy R | PF | Dodatnie foldy | Max DD R | Koszty kompletne |',
+        '|---|---|---:|---:|---:|---:|---:|---:|---|',
     ]
     for row in rows:
         pf = 'n/a' if row['profit_factor'] is None else f"{row['profit_factor']:.3f}"
-        lines.append(f"| {row['instrument']} | {row['strategy_id']} | {row['n_trades']} | {row['expectancy_r']:.3f} | {pf} | {row['positive_folds']}/{row['folds_with_trades']} | {row['max_drawdown_r']:.2f} | {row['costs_complete']} |")
+        lines.append(f"| {row['instrument']} | {row['strategy_id']} | {row['signals']} | {row['n_trades']} | {row['expectancy_r']:.3f} | {pf} | {row['positive_folds']}/{row['folds_with_trades']} | {row['max_drawdown_r']:.2f} | {row['costs_complete']} |")
+    lines.extend(['', '## Decyzje selektora', ''])
+    for market, result in results.items():
+        selected = sum(selection['oos_strategy_id'] is not None for selection in result['selections'])
+        lines.append(f"- {market}: NO_STRATEGY w {result['no_strategy_folds']}/{len(result['selections'])} foldach; wybrana strategia w {selected} foldach.")
     lines.extend([
         '', '## Ograniczenia', '',
         '- Wymagany jest rzeczywisty wolumen z feedu. Jeśli go brak, domyślna strategia M15 nie generuje sygnałów; nie tworzymy syntetycznego wolumenu.',

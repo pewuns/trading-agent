@@ -1,7 +1,9 @@
 import unittest
+import tempfile
+from pathlib import Path
 from datetime import datetime, timezone
 
-from scripts.run_m15_strategy_selector import run_market
+from scripts.run_m15_strategy_selector import run_market, write_report
 
 
 class M15SelectorRunnerTests(unittest.TestCase):
@@ -37,6 +39,13 @@ class M15SelectorRunnerTests(unittest.TestCase):
         self.assertEqual(result['data']['timeframe'], '15m')
         self.assertTrue(result['methodology']['selection_uses_only_strictly_prior_oos_folds'])
         self.assertEqual(result['selections'][0]['selection']['decision'], 'NO_STRATEGY')
+        with tempfile.TemporaryDirectory() as directory:
+            write_report({'DAX': result}, {'timeframe': '15m'}, directory)
+            report = Path(directory, 'RESULTS.md').read_text(encoding='utf-8')
+            csv_text = Path(directory, 'summary.csv').read_text(encoding='utf-8')
+            self.assertIn('Decyzje selektora', report)
+            self.assertIn('NO_STRATEGY', report)
+            self.assertIn('signals', csv_text.splitlines()[0])
 
 
 if __name__ == '__main__':
