@@ -493,4 +493,3 @@ Każdy uruchomiony walk-forward runner (1H i M15) zapisuje per instrument: agreg
 - Zmiana parametrów pod istniejącą wersją jest odrzucana; należy podnieść wersję strategii (`_v2` itd.).
 - `sealed_holdout` jest celowo niedozwolony w agent-visible Experiment Log. Wynik hold-out będzie wymagał osobnego, odseparowanego mechanizmu w kolejnym etapie.
 - Oba katalogi runtime są uwzględnione w zaszyfrowanym archiwum GitHub Actions i ignorowane przez Git. Nie commitujemy mutable ledgers do repozytorium.
-

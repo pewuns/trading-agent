@@ -75,6 +75,23 @@ class StrategyArchiveTests(unittest.TestCase):
                     source_revision='ghi789',
                 )
 
+
+    def test_same_immutable_configuration_is_not_duplicated_across_research_runs(self):
+        with tempfile.TemporaryDirectory() as directory:
+            archive = StrategyArchive(Path(directory))
+            first = archive.archive_version(
+                instrument='DAX', strategy_id='trend_pullback_v1', version='1.0.0',
+                parameters={'min_adx': 22.0}, source_experiment_id='run-1',
+                source_revision='commit-a',
+            )
+            second = archive.archive_version(
+                instrument='DAX', strategy_id='trend_pullback_v1', version='1.0.0',
+                parameters={'min_adx': 22.0}, source_experiment_id='run-2',
+                source_revision='commit-b',
+            )
+            self.assertEqual(first['config_hash'], second['config_hash'])
+            self.assertEqual(len(archive.list_versions('DAX')), 1)
+
     def test_rejects_path_traversal_in_instrument_key(self):
         with tempfile.TemporaryDirectory() as directory:
             archive = StrategyArchive(Path(directory))

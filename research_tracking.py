@@ -22,9 +22,14 @@ def file_fingerprint(path: str) -> str:
 
 def current_source_revision() -> str:
     try:
-        return subprocess.check_output(
+        revision = subprocess.check_output(
             ['git', 'rev-parse', 'HEAD'], stderr=subprocess.DEVNULL, text=True,
         ).strip()
+        dirty = subprocess.call(
+            ['git', 'diff', '--quiet', '--ignore-submodules', '--'],
+            stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+        ) != 0
+        return revision + ('-dirty' if dirty else '')
     except (OSError, subprocess.CalledProcessError):
         return 'unknown'
 

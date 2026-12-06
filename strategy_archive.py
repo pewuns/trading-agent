@@ -63,7 +63,7 @@ class StrategyArchive:
                     existing = json.loads(line)
                     key = (existing.get('strategy_id'), existing.get('version'))
                     if key == (record['strategy_id'], record['version']):
-                        if existing.get('config_hash') == record['config_hash'] and existing.get('source_experiment_id') == source_experiment_id and existing.get('source_revision') == source_revision:
+                        if existing.get('config_hash') == record['config_hash']:
                             return existing
                         raise ValueError('strategy version is immutable; create a new version instead')
                 handle.seek(0, os.SEEK_END)
