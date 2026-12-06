@@ -25,6 +25,9 @@ class WorkflowStateSecurityTests(unittest.TestCase):
         ignore = Path(".gitignore").read_text(encoding="utf-8")
         self.assertIn("/research_experiments/", ignore)
         self.assertIn("/strategy_archive/", ignore)
+        self.assertIn("/sealed_holdout_vault/", ignore)
+        self.assertNotIn("SEALED_HOLDOUT_KEY", workflow)
+        self.assertNotIn("sealed_holdout_vault", workflow)
 
 
 if __name__ == "__main__":
