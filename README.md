@@ -483,3 +483,13 @@ The downloader requests the provider volume series and reports/drops unmatched o
 ### M15 experiment results (2026-12-06)
 
 The six-market M15 walk-forward is saved in `walk_forward_reports_m15_selector_20261206/RESULTS.md`. It covers 480,477 BID/ASK bars and 111 non-overlapping OOS folds. The selector returned `NO_STRATEGY` in all 111 folds. The new mean-reversion candidate was positive only on S&P500 (+0.192R, PF 1.577), but had just 9 trades; it is not enough evidence. It produced 3 EUR/USD trades (-0.395R), 3 DAX trades (-0.044R), no GOLD trades, 2 BTC trades (-1.000R), and 2 ETH trades (-0.399R). The current-strategy proxy and trend-pullback candidate had negative expectancy on all six markets, but they were originally configured mainly for 1H and were applied unchanged on M15 here; treat those as timeframe-portability tests, not replacements for their 1H benchmark. The current proxy also lacks historical news/macro/Vision AI, FeatureWeights and full S/R inputs. Costs remain incomplete because Dukascopy BID/ASK is not XTB's actual spread and slippage is unknown. No strategy was enabled in production.
+
+## Research Registry — Experiment Log and Strategy Archive
+
+Każdy uruchomiony walk-forward runner (1H i M15) zapisuje per instrument: agregat każdej strategii oraz wynik każdego foldu OOS. Rejestr jest append-only, deduplikuje `experiment_id`, przechowuje SHA-256 zbioru danych, wersję strategii, parametry, rewizję kodu, zakres foldu i metryki. Próby zakończone odrzuceniem lub błędem można zapisać przez `ExperimentLog.record_trial` — nie wolno pomijać nieudanych wariantów.
+
+- `research_experiments/<INSTRUMENT>/experiment_log.jsonl` — historia prób, wyników, odrzuceń i foldów.
+- `strategy_archive/<INSTRUMENT>/versions.jsonl` — niezmienne konfiguracje strategii, skrót konfiguracji, źródłowy eksperyment i commit. Instrument jest częścią klucza; ten sam `strategy_id` może mieć niezależne parametry dla różnych rynków.
+- Zmiana parametrów pod istniejącą wersją jest odrzucana; należy podnieść wersję strategii (`_v2` itd.).
+- `sealed_holdout` jest celowo niedozwolony w agent-visible Experiment Log. Wynik hold-out będzie wymagał osobnego, odseparowanego mechanizmu w kolejnym etapie.
+- Oba katalogi runtime są uwzględnione w zaszyfrowanym archiwum GitHub Actions i ignorowane przez Git. Nie commitujemy mutable ledgers do repozytorium.
