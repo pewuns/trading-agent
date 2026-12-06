@@ -83,6 +83,20 @@ class MultiStrategyBacktestTests(unittest.TestCase):
         self.assertEqual(results['strategies']['candidate_a']['cost_assumptions'],
                          results['strategies']['candidate_b']['cost_assumptions'])
 
+    def test_strategy_daily_trade_limit_overrides_shared_engine_default(self):
+        class OneTradePerDay(FixedStrategy):
+            max_daily_trades = 1
+
+        strategy = OneTradePerDay('one_trade_day', max_hold=1)
+        result = run_multi_strategy_backtest(
+            self.bars, 'DAX', [strategy], snapshots_for(self.bars, signal_indices=(0, 3, 6, 9)),
+            self.profile, execution_options={'slippage_bps_per_side': 0.0,
+                                              'max_trades_per_day': 3,
+                                              'eod_close': False, 'weekend_close': False},
+        )
+        self.assertEqual(result['strategies']['one_trade_day']['n_trades'], 1)
+        self.assertGreater(result['strategies']['one_trade_day']['blocked_entries_trade_limit'], 0)
+
     def test_strategy_specific_max_holding_period_is_respected(self):
         strategy = FixedStrategy('short_hold', max_hold=1)
         results = run_multi_strategy_backtest(

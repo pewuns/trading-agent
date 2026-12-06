@@ -29,6 +29,7 @@ class MeanReversionTrendTests(unittest.TestCase):
         self.assertEqual(signal.direction, Direction.LONG)
         self.assertAlmostEqual(signal.position_plan.stop_loss, 98.5)
         self.assertAlmostEqual(signal.metadata['tp1_price'], 101.1)
+        self.assertIsNone(signal.position_plan.max_holding_bars)
 
     def test_missing_volume_blocks_default_strategy_instead_of_fabricating_volume(self):
         strategy = MeanReversionTrendM15Strategy(require_volume=True)

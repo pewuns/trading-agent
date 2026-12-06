@@ -35,7 +35,7 @@ Celowo NIE przeniesiono jeszcze `SignalManager`, pobierania danych, news/AI, siz
 2. Wprowadzić wspólne modele `MarketSnapshot`, `StrategySignal`, `PositionPlan`, `ExitDecision` i protokół `Strategy`; najpierw adapter legacy bez zmiany zachowania.
 3. Dodać `AlternativeStrategy` jako osobny, deterministyczny moduł z własną konfiguracją i testami.
 4. **Multi-Strategy Backtester — wdrożony:** wspólne BID/ASK, snapshoty punktowe, koszty, lifecycle pozycji, OOS walk-forward i raporty per strategia/instrument.
-5. Strategy Selector per instrument z jawnie dozwolonym `NO_STRATEGY`, minimalną próbą, ograniczeniem niepewności i brakiem strojenia na OOS.
+5. **Strategy Selector — wdrożony:** per instrument, jawny `NO_STRATEGY`, minimalna próba/foldy, dolna granica expectancy, stabilność, DD i kompletność kosztów; wybór tylko na podstawie wcześniejszych OOS foldów.
 6. Shadow Mode z osobnym ledgerem, niezmiennym feedem i techniczną blokadą execution; shadow nie może tworzyć/zmieniać rzeczywistych zleceń.
 
 ## Kryterium braku zmiany zachowania
@@ -96,10 +96,10 @@ Symulacje są niezależne per instrument i strategię; nie agregują jednego wsp
 
 ## Trzecia strategia — Mean Reversion Trend M15
 
-`strategies/mean_reversion_trend.py` implementuje `mean_reversion_trend_m15_v1` jako oddzielnego kandydata. Odtwarza Bollinger(20,2), EMA200 + slope(16), RSI7, Stochastic(5,3,3), ATR14, sesje 09:00–14:30 i 15:45–21:30 Europe/Warsaw, potwierdzenie wybicia high/low świecy setupowej na kolejnej świecy, limit 2 wejść dziennie, SL 1.5 ATR (1.9 dla GOLD), TP1 1.1 ATR / 50%, TP2 2 ATR / pozostałe 50%, break-even po TP1 i wyjścia RSI/Stochastic/opposite signal.
+`strategies/mean_reversion_trend.py` implementuje `mean_reversion_trend_m15_v1` jako oddzielnego kandydata. Odtwarza Bollinger(20,2), EMA200 + slope(16), RSI7, Stochastic(5,3,3), ATR14, sesje 09:00–14:30 i 15:45–21:30 Europe/Warsaw, potwierdzenie wybicia high/low świecy setupowej na kolejnej świecy, limit 2 wejść dziennie, SL 1.5 ATR (1.9 dla GOLD), TP1 1.1 ATR / 50%, TP2 2 ATR / pozostałe 50%, break-even po TP1 i wyjścia RSI/Stochastic/opposite signal. Nie dodano arbitralnego limitu świec (Pine go nie ma); sizing pozostaje wspólnym 1% risk/trade zamiast Pine 10% notional, a koszty pochodzą z przyjętego profilu XTB, nie z nagłówka Pine.
 
 Wspólny `simulate_portfolio()` obsługuje partial close z proporcjonalnym naliczaniem prowizji/finansowania dla zamkniętej i pozostającej części. SL wygrywa, jeśli w tym samym barze dotknięto SL i TP1. Po TP1 TP2 jest sprawdzane od następnego bara, aby nie zakładać intrabar sequence. W Pine `if useEodClose and not inSession` zamykałoby pozycję również w przerwie pomiędzy oknami; port nie powiela tego zachowania i zamyka po ostatnim oknie.
 
-`build_quote_snapshot_factory()` obsługuje M15, buduje kompletne 4h/1d z 16/96 świec M15 i udostępnia tylko zamknięte bucket-y. Wolumen jest przenoszony z danych BID wyłącznie wtedy, gdy rzeczywiście występuje w źródle. Domyślne `require_volume=True` wymaga pełnych 20 świec wolumenu; brak wolumenu oznacza brak sygnału, nie syntetyczne wartości.
+`build_quote_snapshot_factory()` obsługuje M15, buduje kompletne 4h/1d z 16/96 świec M15 i udostępnia tylko zamknięte bucket-y. Runner liczy wskaźniki M15 na BID OHLC (zgodnie z bazą wykresu xStation), a egzekucję pozostawia na executable BID/ASK. Wolumen jest przenoszony z danych BID wyłącznie wtedy, gdy rzeczywiście występuje w źródle. Domyślne `require_volume=True` wymaga pełnych 20 świec wolumenu; brak wolumenu oznacza brak sygnału, nie syntetyczne wartości.
 
 Runner: `scripts/run_m15_strategy_selector.py`; downloader: `scripts/dukascopy_data.py --timeframe m15`. Runner porównuje wszystkie trzy strategie na tym samym M15 feedzie, tych samych foldach, BID/ASK i kosztach. Dane M15 nie zostały jeszcze pobrane, więc nie ma wyników backtestu i nie deklarujemy przewagi nowej strategii.

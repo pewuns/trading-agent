@@ -372,7 +372,8 @@ def simulate_portfolio(bars, signals, cost_profile, *, max_bars=96,
                     raw_exit = quote(bar, 'bid' if direction == 'LONG' else 'ask', 'close')
                     close_position(index, bar, raw_exit, decision.reason, close_ts)
 
-            if position is not None and index - position['entry_index'] + 1 >= position['max_holding_bars']:
+            if (position is not None and position['max_holding_bars'] is not None
+                    and index - position['entry_index'] + 1 >= position['max_holding_bars']):
                 raw_exit = quote(bar, 'bid' if direction == 'LONG' else 'ask', 'close')
                 close_position(index, bar, raw_exit, 'max_holding', close_ts)
             if position is not None:
@@ -410,8 +411,9 @@ def simulate_portfolio(bars, signals, cost_profile, *, max_bars=96,
             if (direction == 'LONG' and not stop_loss < entry_price < take_profit) or (direction == 'SHORT' and not take_profit < entry_price < stop_loss):
                 continue
             signal_max_bars = signal.get('max_holding_bars', max_bars)
-            if not isinstance(signal_max_bars, int) or signal_max_bars < 1:
-                raise ValueError('signal max_holding_bars must be a positive integer')
+            if signal_max_bars is not None and (not isinstance(signal_max_bars, int) or signal_max_bars < 1):
+                raise ValueError('signal max_holding_bars must be a positive integer or None')
+            effective_max_bars = min(max_bars, signal_max_bars) if signal_max_bars is not None else None
             partial_target = signal.get('partial_take_profit')
             partial_fraction = float(signal.get('partial_fraction', 0.5))
             if partial_target is not None:
@@ -423,7 +425,7 @@ def simulate_portfolio(bars, signals, cost_profile, *, max_bars=96,
                     raise ValueError('partial_take_profit must lie between entry and final take_profit')
             position = {'direction': direction, 'signal_index': index, 'entry_index': index + 1,
                         'entry_price': entry_price, 'stop_loss': stop_loss, 'take_profit': take_profit,
-                        'max_holding_bars': min(max_bars, signal_max_bars),
+                        'max_holding_bars': effective_max_bars,
                         'risk': risk, 'risk_budget': equity * risk_per_trade_pct / 100.0,
                         'financing_cost': 0.0, 'rollover_count': 0,
                         'last_timestamp': entry_ts,

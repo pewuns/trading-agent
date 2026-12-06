@@ -158,6 +158,9 @@ class HistoricalSnapshotTests(unittest.TestCase):
         self.assertIsNotNone(snapshot.indicators['bb_upper'])
         self.assertIsNotNone(snapshot.indicators['stoch_k'])
         self.assertEqual(snapshot.timestamp.timestamp(), bars[500]['timestamp'] + 900)
+        bid_factory = build_quote_snapshot_factory(
+            bars, 'DAX', timeframe='15m', bar_minutes=15, indicator_price_side='bid')
+        self.assertAlmostEqual(bid_factory(500).price, bars[500]['bid_close'])
 
 
 if __name__ == '__main__':

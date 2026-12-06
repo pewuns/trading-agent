@@ -100,7 +100,7 @@ def run_multi_strategy_backtest(
                 'direction': direction,
                 'stop_loss': signal.position_plan.stop_loss,
                 'take_profit': signal.position_plan.take_profit,
-                'max_holding_bars': max_holding or int(options.get('max_bars', 96)),
+                'max_holding_bars': max_holding,
                 'confidence': signal.confidence,
                 'strategy_id': signal.strategy_id,
                 'partial_take_profit': signal.metadata.get('partial_take_profit'),
@@ -129,9 +129,12 @@ def run_multi_strategy_backtest(
                 raise TypeError(f'{_strategy.strategy_id}.manage_position must return ExitDecision')
             return decision
 
+        strategy_execution_options = dict(options)
+        if hasattr(strategy, 'max_daily_trades'):
+            strategy_execution_options['max_trades_per_day'] = int(strategy.max_daily_trades)
         result = simulate_portfolio(
             quote_bars[:stop_index], signals, dict(cost_profile),
-            position_manager=position_manager, **options,
+            position_manager=position_manager, **strategy_execution_options,
         )
         result.update({
             'strategy_id': strategy.strategy_id,

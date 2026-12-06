@@ -18,7 +18,7 @@ class MeanReversionTrendM15Strategy:
 
     def __init__(self, *, asset_group='indices_forex', require_volume=True,
                  min_atr_pct=0.05, min_slope_pct=0.015, max_daily_trades=2,
-                 max_holding_bars=64):
+                 max_holding_bars=None):
         if asset_group not in ('indices_forex', 'commodities'):
             raise ValueError('asset_group must be indices_forex or commodities')
         self.asset_group = asset_group
@@ -26,9 +26,10 @@ class MeanReversionTrendM15Strategy:
         self.min_atr_pct = float(min_atr_pct)
         self.min_slope_pct = float(min_slope_pct)
         self.max_daily_trades = int(max_daily_trades)
-        self.max_holding_bars = int(max_holding_bars)
+        self.max_holding_bars = int(max_holding_bars) if max_holding_bars is not None else None
         self.stop_atr = 1.9 if asset_group == 'commodities' else 1.5
-        if self.min_atr_pct < 0 or self.max_daily_trades < 1 or self.max_holding_bars < 1:
+        if (self.min_atr_pct < 0 or self.max_daily_trades < 1
+                or (self.max_holding_bars is not None and self.max_holding_bars < 1)):
             raise ValueError('invalid volatility, daily trade, or holding limit')
 
     @staticmethod
@@ -108,6 +109,6 @@ class MeanReversionTrendM15Strategy:
             return ExitDecision(ExitAction.CLOSE, 'mean_reversion_exit')
         if snapshot.context.get('session_end'):
             return ExitDecision(ExitAction.CLOSE, 'session_end')
-        if position.bars_held + 1 >= self.max_holding_bars:
+        if self.max_holding_bars is not None and position.bars_held + 1 >= self.max_holding_bars:
             return ExitDecision(ExitAction.CLOSE, 'max_holding_bars')
         return ExitDecision(ExitAction.HOLD, 'conditions_intact')

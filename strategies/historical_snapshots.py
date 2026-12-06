@@ -172,8 +172,8 @@ def _pattern_bias(opens, highs, lows, closes, index):
     return patterns
 
 
-def build_quote_snapshot_factory(quote_bars, instrument, *, timeframe='1h', bar_minutes=None, session_timezone='Europe/Warsaw'):
-    """Precompute causal MarketSnapshots from hourly BID/ASK OHLC rows.
+def build_quote_snapshot_factory(quote_bars, instrument, *, timeframe='1h', bar_minutes=None, session_timezone='Europe/Warsaw', indicator_price_side='mid'):
+    """Precompute causal MarketSnapshots from BID/ASK OHLC rows at the chosen interval.
 
     ``quote_bars`` must contain UTC epoch-second timestamps and executable
     BID/ASK OHLC. The returned callable accepts the original bar index.
@@ -185,6 +185,8 @@ def build_quote_snapshot_factory(quote_bars, instrument, *, timeframe='1h', bar_
         bar_minutes = {'15m': 15, 'm15': 15, '1h': 60, 'h1': 60}.get(normalized)
     if not isinstance(bar_minutes, int) or bar_minutes <= 0 or 1440 % bar_minutes:
         raise ValueError('bar_minutes must be a positive divisor of 1,440')
+    if indicator_price_side not in ('mid', 'bid', 'ask'):
+        raise ValueError('indicator_price_side must be mid, bid, or ask')
     bar_seconds = bar_minutes * 60
     tz = ZoneInfo(session_timezone)
     timestamps, opens, highs, lows, closes, volumes, volume_present = [], [], [], [], [], [], []
@@ -199,7 +201,7 @@ def build_quote_snapshot_factory(quote_bars, instrument, *, timeframe='1h', bar_
             bid, ask = float(row[f'bid_{field}']), float(row[f'ask_{field}'])
             if not (math.isfinite(bid) and math.isfinite(ask) and 0 < bid <= ask):
                 raise ValueError(f'invalid or crossed BID/ASK {field} quote')
-            values[field] = (bid + ask) / 2.0
+            values[field] = bid if indicator_price_side == 'bid' else (ask if indicator_price_side == 'ask' else (bid + ask) / 2.0)
         if values['high'] < max(values['open'], values['close'], values['low']) or values['low'] > min(values['open'], values['close'], values['high']):
             raise ValueError('invalid midpoint OHLC range')
         timestamps.append(timestamp)

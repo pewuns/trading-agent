@@ -49,7 +49,7 @@ def load_m15_quote_csv(path):
 
 def run_market(market, bars, cost_profile, *, fold_config, require_volume=True):
     snapshot_factory = build_quote_snapshot_factory(
-        bars, market, timeframe='15m', bar_minutes=15,
+        bars, market, timeframe='15m', bar_minutes=15, indicator_price_side='bid',
     )
     strategies = [
         LegacyCurrentStrategy(threshold=0.60, stop_atr=1.5, target_atr=2.5,
@@ -59,7 +59,7 @@ def run_market(market, bars, cost_profile, *, fold_config, require_volume=True):
         MeanReversionTrendM15Strategy(
             asset_group='commodities' if market == 'GOLD' else 'indices_forex',
             require_volume=require_volume, max_daily_trades=2,
-            max_holding_bars=64,
+            max_holding_bars=None,
         ),
     ]
     is_crypto = market in ('BITCOIN', 'ETHEREUM')
@@ -98,7 +98,8 @@ def run_market(market, bars, cost_profile, *, fold_config, require_volume=True):
         'first_timestamp_utc': datetime.fromtimestamp(bars[0]['timestamp'], timezone.utc).isoformat(),
         'last_timestamp_utc': datetime.fromtimestamp(bars[-1]['timestamp'], timezone.utc).isoformat(),
         'timeframe': '15m', 'bar_seconds': 900,
-        'volume_available': any(float(row.get('volume', 0) or 0) > 0 for row in bars),
+        'volume_available': any(row.get('volume') not in (None, '') for row in bars),
+        'volume_semantics': 'Dukascopy-reported provider volume (default CLI units: millions); not XTB traded volume',
         'source': 'Dukascopy external BID/ASK CFD proxy',
     }
     selector['execution_options'] = execution_options
