@@ -4,9 +4,28 @@ from __future__ import annotations
 import math
 
 
+_T95_ONE_SIDED = {
+    2: 2.920, 3: 2.353, 4: 2.132, 5: 2.015, 6: 1.943, 7: 1.895,
+    8: 1.860, 9: 1.833, 10: 1.812, 11: 1.796, 12: 1.782,
+    13: 1.771, 14: 1.761, 15: 1.753, 16: 1.746, 17: 1.740,
+    18: 1.734, 19: 1.729, 20: 1.725, 21: 1.721, 22: 1.717,
+    23: 1.714, 24: 1.711, 25: 1.708, 26: 1.706, 27: 1.703,
+    28: 1.701, 29: 1.699, 30: 1.697,
+}
+
+def _confidence_multiplier(folds, override):
+    if override is not None:
+        value = float(override)
+        if not math.isfinite(value) or value < 0:
+            raise ValueError('confidence_z override must be finite and non-negative')
+        return value
+    degrees_freedom = max(1, int(folds) - 1)
+    return _T95_ONE_SIDED.get(degrees_freedom, 1.697 if degrees_freedom > 30 else 6.314)
+
+
 def select_strategy_for_instrument(instrument, candidate_metrics, *, min_trades=30,
                                    min_folds=3, min_positive_fold_ratio=0.60,
-                                   max_drawdown_r=20.0, confidence_z=1.96,
+                                   max_drawdown_r=20.0, confidence_z=None,
                                    require_complete_costs=True):
     if not isinstance(instrument, str) or not instrument.strip():
         raise ValueError('instrument is required')
@@ -28,11 +47,12 @@ def select_strategy_for_instrument(instrument, candidate_metrics, *, min_trades=
             reasons.append('insufficient_fold_coverage')
         if folds and positives / folds < min_positive_fold_ratio:
             reasons.append('unstable_fold_results')
+        confidence_multiplier = _confidence_multiplier(folds, confidence_z)
         if not math.isfinite(expectancy) or not math.isfinite(std) or std < 0:
             reasons.append('invalid_expectancy_statistics')
             lower_bound = -math.inf
         else:
-            lower_bound = expectancy - confidence_z * std / math.sqrt(max(1, folds))
+            lower_bound = expectancy - confidence_multiplier * std / math.sqrt(max(1, folds))
             if lower_bound <= 0:
                 reasons.append('non_positive_expectancy_lower_bound')
         if not math.isfinite(drawdown) or drawdown > max_drawdown_r:
@@ -50,7 +70,9 @@ def select_strategy_for_instrument(instrument, candidate_metrics, *, min_trades=
             'selection_policy': {
                 'min_trades': min_trades, 'min_folds': min_folds,
                 'min_positive_fold_ratio': min_positive_fold_ratio,
-                'max_drawdown_r': max_drawdown_r, 'confidence_z': confidence_z,
+                'max_drawdown_r': max_drawdown_r, 'confidence_z_override': confidence_z,
+                'confidence_level': 0.95,
+                'confidence_method': 'one_sided_student_t_by_fold_count',
                 'require_complete_costs': require_complete_costs,
             },
         }
@@ -63,7 +85,9 @@ def select_strategy_for_instrument(instrument, candidate_metrics, *, min_trades=
         'selection_policy': {
             'min_trades': min_trades, 'min_folds': min_folds,
             'min_positive_fold_ratio': min_positive_fold_ratio,
-            'max_drawdown_r': max_drawdown_r, 'confidence_z': confidence_z,
+            'max_drawdown_r': max_drawdown_r, 'confidence_z_override': confidence_z,
+            'confidence_level': 0.95,
+            'confidence_method': 'one_sided_student_t_by_fold_count',
             'require_complete_costs': require_complete_costs,
         },
     }

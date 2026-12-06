@@ -185,6 +185,11 @@ class StrategySelectorTests(unittest.TestCase):
         self.assertEqual(result['decision'], 'NO_STRATEGY')
         self.assertIn('incomplete_costs', result['rejected_candidates']['candidate'])
 
+    def test_selector_uses_student_t_critical_value_for_small_fold_counts(self):
+        from strategy_selector import _confidence_multiplier
+        self.assertAlmostEqual(_confidence_multiplier(3, None), 2.920)
+        self.assertAlmostEqual(_confidence_multiplier(16, None), 1.753)
+
     def test_selector_requires_positive_conservative_expectancy_and_stability(self):
         from strategy_selector import select_strategy_for_instrument
         result = select_strategy_for_instrument('GOLD', {

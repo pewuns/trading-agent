@@ -90,7 +90,7 @@ Symulacje są niezależne per instrument i strategię; nie agregują jednego wsp
 
 ## Strategy Selector — etap 5
 
-`strategy_selector.py` udostępnia jawny wybór per instrument albo `NO_STRATEGY`. Kandydat musi spełnić jednocześnie: minimum 30 transakcji, minimum 3 foldy z transakcjami, co najmniej 60% dodatnich foldów, dodatnią dolną granicę 95% przedziału dla expectancy (wariancja liczona po foldach, nie po pojedynczych transakcjach), max drawdown do 20R oraz kompletne koszty. Wartości są konfigurowalne, ale runner M15 używa konserwatywnych ustawień domyślnych.
+`strategy_selector.py` udostępnia jawny wybór per instrument albo `NO_STRATEGY`. Kandydat musi spełnić jednocześnie: minimum 30 transakcji, minimum 3 foldy z transakcjami, co najmniej 60% dodatnich foldów, dodatnią jednostronną dolną granicę 95% przedziału t-Studenta dla expectancy (wariancja liczona po foldach, nie po pojedynczych transakcjach), max drawdown do 20R oraz kompletne koszty. Wartości są konfigurowalne, ale runner M15 używa konserwatywnych ustawień domyślnych.
 
 `run_strategy_selector_walk_forward()` dla folda N używa wyłącznie wyników kandydatów z foldów wcześniejszych. OOS foldy muszą być niepokrywające się (`step >= test_size`); bieżący fold nie może wybierać samego siebie. Pierwszy fold zawsze zwraca `NO_STRATEGY`. Przy aktualnych danych kosztowych (spread Dukascopy nie jest spreadem XTB, slippage nieznany) `costs_complete=false`, więc selector domyślnie odrzuca wszystkich kandydatów. Nie zmieniamy progu, aby wymusić wybór.
 

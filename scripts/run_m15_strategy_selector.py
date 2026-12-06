@@ -90,7 +90,7 @@ def run_market(market, bars, cost_profile, *, fold_config, require_volume=True):
         selector_options={
             'min_trades': 30, 'min_folds': 3,
             'min_positive_fold_ratio': 0.60, 'max_drawdown_r': 20.0,
-            'confidence_z': 1.96, 'require_complete_costs': True,
+            'confidence_z': None, 'require_complete_costs': True,
         },
     )
     selector['data'] = {
