@@ -1,6 +1,7 @@
 import tempfile
 import unittest
 from datetime import datetime, timedelta, timezone
+from zoneinfo import ZoneInfo
 from pathlib import Path
 
 import agent
@@ -35,6 +36,28 @@ class AgentSafetyTests(unittest.TestCase):
         decision_at = start + timedelta(hours=24, minutes=30)
         closed = agent.closed_hourly_ohlcv(data, decision_at)
         self.assertEqual(closed["timestamps"], data["timestamps"][:-1])
+
+    def test_feature_vector_uses_only_confirmed_support_resistance_reaction(self):
+        indicators = {
+            'price': 100.0, 'sma20': 99.0, 'sma50': 98.0, 'rsi': 55.0,
+            'vwap': 99.5, 'nearest_level': 'SUPPORT',
+            'active_sr_direction': None, 'candlestick_patterns': [],
+            'order_flow': None, 'volume_profile': None,
+        }
+        features = agent.build_feature_vector(indicators, {'trend_score': 0.6}, None, [])
+        self.assertEqual(features['support_resistance_reaction'], 0.0)
+        self.assertNotIn('support_resistance', features)
+
+    def test_circuit_breaker_daily_window_uses_warsaw_day(self):
+        with tempfile.TemporaryDirectory() as directory:
+            breaker = agent.CircuitBreaker(str(Path(directory) / 'breaker.json'))
+            breaker.state['trades'] = [
+                {'timestamp': '2026-12-05T23:30:00+00:00', 'r_multiple': -3.1},
+            ]
+            now = datetime(2026, 12, 6, 0, 30, tzinfo=ZoneInfo('Europe/Warsaw'))
+            tripped, reason = breaker.is_tripped(now)
+            self.assertTrue(tripped)
+            self.assertIn('Dzienny limit', reason)
 
     def test_performance_stats_are_isolated_by_market(self):
         with tempfile.TemporaryDirectory() as directory:

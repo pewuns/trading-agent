@@ -20,21 +20,28 @@ def is_market_open(info, now):
     if session == '24_7' or market_type == 'crypto':
         return True
     if session == 'EU_US':
-        # Spot FX: Sunday evening through Friday evening New York time.
+        # FX: Sunday open through Friday close, with a conservative daily
+        # rollover block before/through the 17:00-18:00 New York pause.
         ny = _local(now, NEW_YORK)
-        return (ny.weekday() == 6 and ny.time() >= time(17, 0)) or (0 <= ny.weekday() <= 3) or (ny.weekday() == 4 and ny.time() < time(17, 0))
+        if ny.weekday() == 6:
+            return ny.time() >= time(17, 0)
+        if ny.weekday() == 4:
+            return ny.time() < time(16, 50)
+        if 0 <= ny.weekday() <= 3:
+            return not (time(16, 50) <= ny.time() < time(18, 0))
+        return False
     if session == 'FUTURES':
         ny = _local(now, NEW_YORK)
         if ny.weekday() == 5 or ny.weekday() == 6 and ny.time() < time(18, 0):
             return False
-        if ny.weekday() == 4 and ny.time() >= time(17, 0):
+        if ny.weekday() == 4 and ny.time() >= time(16, 50):
             return False
-        return not (time(17, 0) <= ny.time() < time(18, 0))
+        return not (time(16, 50) <= ny.time() < time(18, 0))
     if session == 'US' or market_type in ('stock', 'index') and session == 'US':
         ny = _local(now, NEW_YORK)
-        return ny.weekday() < 5 and time(9, 30) <= ny.time() < time(16, 0)
+        return ny.weekday() < 5 and time(9, 30) <= ny.time() < time(15, 50)
     if session == 'EU':
-        return local.weekday() < 5 and time(9, 0) <= local.time() < time(17, 30)
+        return local.weekday() < 5 and time(9, 0) <= local.time() < time(17, 20)
     return True
 
 
@@ -71,14 +78,18 @@ def should_force_session_exit(info, now, buffer_minutes=10):
             return True
         cutoff = time(16, 0)
         return ny.time() >= (datetime.combine(ny.date(), cutoff) - timedelta(minutes=buffer_minutes)).time()
-    if session in ('EU_US', 'FUTURES'):
-        if session == 'EU_US':
-            if ny.weekday() == 5 or (ny.weekday() == 6 and ny.time() < time(17, 0)):
-                return True
-            if ny.weekday() > 4:
-                return True
-        elif ny.weekday() >= 5:
+    if session == 'EU_US':
+        if ny.weekday() == 5:
             return True
+        if ny.weekday() == 6:
+            return ny.time() < time(17, 0)
+        cutoff = time(17, 0)
+        return ny.time() >= (datetime.combine(ny.date(), cutoff) - timedelta(minutes=buffer_minutes)).time()
+    if session == 'FUTURES':
+        if ny.weekday() == 5:
+            return True
+        if ny.weekday() == 6:
+            return ny.time() < time(18, 0)
         cutoff = time(17, 0)
         return ny.time() >= (datetime.combine(ny.date(), cutoff) - timedelta(minutes=buffer_minutes)).time()
     return False

@@ -19,6 +19,13 @@ class MarketIntelligenceScheduleTests(unittest.TestCase):
         sunday = pytz.timezone('Europe/Warsaw').localize(datetime(2026, 12, 6, 16, 0))
         self.assertFalse(is_market_open({'type': 'stock', 'session': 'US'}, sunday))
 
+    def test_entry_window_closes_before_daily_rollover_and_exchange_close(self):
+        ny = pytz.timezone('America/New_York')
+        warsaw = pytz.timezone('Europe/Warsaw')
+        self.assertFalse(is_market_open({'type': 'forex', 'session': 'EU_US'}, ny.localize(datetime(2026, 12, 3, 17, 5))))
+        self.assertFalse(is_market_open({'type': 'stock', 'session': 'US'}, ny.localize(datetime(2026, 12, 3, 15, 55))))
+        self.assertFalse(is_market_open({'type': 'index', 'session': 'EU'}, warsaw.localize(datetime(2026, 12, 3, 17, 25))))
+
     def test_forex_is_closed_after_friday_new_york_close_and_before_sunday_open(self):
         friday_after_close = pytz.timezone('America/New_York').localize(datetime(2026, 12, 4, 18, 0))
         sunday_before_open = pytz.timezone('America/New_York').localize(datetime(2026, 12, 6, 16, 0))

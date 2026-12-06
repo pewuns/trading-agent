@@ -28,6 +28,19 @@ if __name__ == '__main__':
     unittest.main()
 
 class LearningGuardTests(unittest.TestCase):
+    def test_feature_model_resets_legacy_weights_after_feature_schema_change(self):
+        import agent
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / 'legacy-weights.json'
+            path.write_text(json.dumps({
+                'weights': {'support_resistance': 0.8, 'rsi': 0.5},
+                'bias': 0.2, 'n_samples': 120,
+            }))
+            model = agent.FeatureWeights(str(path))
+            self.assertEqual(model.n_samples, 0)
+            self.assertIn('support_resistance_reaction', model.weights)
+            self.assertNotIn('support_resistance', model.weights)
+
     def test_feature_update_rejects_non_boolean_label_and_deduplicates_signal(self):
         import agent
         with tempfile.TemporaryDirectory() as directory:

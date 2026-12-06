@@ -835,6 +835,8 @@ def derive_learning_target(direction, net_r, min_abs_r=MIN_ABS_R_FOR_LEARNING):
 
 
 class FeatureWeights:
+    SCHEMA_VERSION = 2
+
     """
     Regresja logistyczna online (SGD) ucząca się wag POSZCZEGÓLNYCH CECH
     technicznych (nie tylko interwałów) na podstawie wyników zamkniętych
@@ -866,6 +868,10 @@ class FeatureWeights:
             if os.path.exists(self.file_path):
                 with open(self.file_path, 'r') as f:
                     state = json.load(f)
+                    if state.get('schema_version') != self.SCHEMA_VERSION:
+                        logger.info('FeatureWeights: resetuję niezgodny/legacy schema; stary model używał innej semantyki S/R i kosztów.')
+                        return {'weights': {f: 0.0 for f in self.FEATURE_NAMES}, 'bias': 0.0,
+                                'n_samples': 0, 'processed_update_ids': []}
                     state.setdefault('processed_update_ids', [])
                     return state
         except Exception as e:
@@ -876,7 +882,7 @@ class FeatureWeights:
     def save(self):
         try:
             with open(self.file_path, 'w') as f:
-                json.dump({'weights': self.weights, 'bias': self.bias, 'n_samples': self.n_samples,
+                json.dump({'schema_version': self.SCHEMA_VERSION, 'weights': self.weights, 'bias': self.bias, 'n_samples': self.n_samples,
                        'processed_update_ids': sorted(self.processed_update_ids)[-5000:]}, f, indent=2)
         except Exception as e:
             logger.error(f"Nie udało się zapisać {self.file_path}: {e}")
@@ -1780,6 +1786,7 @@ class NearMissTracker:
             'entry': entry,
             'atr': atr,
             'features': features,
+            'costs_verified': False,
             'created_at': datetime.now(pytz.utc).isoformat(),
         }
         self.dirty = True
@@ -1799,6 +1806,7 @@ class NearMissTracker:
         now = now or datetime.now(pytz.utc)
         resolved_keys = []
         n_evaluated = 0
+        n_trained = 0
         data_by_name = {}
         for key, item in list(self.data.items()):
             try:
@@ -1860,12 +1868,16 @@ class NearMissTracker:
                 ledger.record('outcome_resolved', f'near-miss:{near_miss_id}', {
                     'signal_id': near_miss_id, 'source': 'near_miss', 'market': item['name'],
                     'direction': direction, 'outcome': outcome, 'exit_price': exit_price,
+                    'costs_verified': bool(item.get('costs_verified', False)),
                 })
-                updated = feature_weights.update(
-                    item['features'], went_up, weight=NEAR_MISS_SAMPLE_WEIGHT,
-                    update_id=f'near-miss:{near_miss_id}:feature',
-                )
+                updated = False
+                if item.get('costs_verified') is True:
+                    updated = feature_weights.update(
+                        item['features'], went_up, weight=NEAR_MISS_SAMPLE_WEIGHT,
+                        update_id=f'near-miss:{near_miss_id}:feature',
+                    )
                 if updated:
+                    n_trained += 1
                     ledger.record('model_update', f'near-miss:{near_miss_id}:feature', {
                         'signal_id': near_miss_id, 'model': 'FeatureWeights',
                         'source': 'near_miss', 'model_samples': feature_weights.n_samples,
@@ -1890,7 +1902,7 @@ class NearMissTracker:
             self.dirty = True
         self.cleanup(now)
         if n_evaluated:
-            logger.info(f"Near-miss: doewaluowano {n_evaluated} próbek do FeatureWeights (waga {NEAR_MISS_SAMPLE_WEIGHT}).")
+            logger.info(f"Near-miss: rozstrzygnięto {n_evaluated} próbek; do FeatureWeights przekazano {n_trained} z pełną weryfikacją kosztów.")
 
 
 def evaluate_near_misses(feature_weights, tracker=None):
@@ -4378,8 +4390,10 @@ def main():
             if s['model_used']:
                 msg += f"   ℹ️ Uwzględniono nauczony model cech\n"
             msg += f"   Wejście: {s['entry']:.4f} | SL: {s['stop_loss']:.4f} | TP: {s['take_profit']:.4f}\n"
-            spread_label = "proxy zmienności (nie jest spreadem)"
-            msg += f"   Spread: {s['spread_value']*100:.3f}% [{spread_label}]\n"
+            if s.get('spread_value') is not None:
+                msg += f"   Spread BID/ASK: {s['spread_value']*100:.3f}%\n"
+            else:
+                msg += "   Spread BID/ASK: niedostępny; koszty egzekucji niezweryfikowane\n"
             msg += f"   Wielkość modelowa: {s['position_size']:.4f} jedn. (szacunek; nie jest to wolumen zlecenia brokera; ryzyko ~{s['risk_amount']:.2f}, metoda: {s['sizing_method']})\n"
             msg += f"   RSI: {s['rsi']:.1f}\n"
             if s['vwap']:

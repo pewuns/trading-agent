@@ -399,3 +399,15 @@ CSV columns: `timestamp` (timezone-aware ISO-8601), `instrument`, `side` (`buy`/
 ### Runtime state persistence and repository security
 
 The GitHub Actions workflow no longer commits or uploads plaintext runtime files. Mutable state (open-signal history, learning weights, performance statistics, caches and runtime logs) is restored from and saved to a GitHub Actions cache as an AES-256-CBC encrypted archive. Configure the repository secret `STATE_ENCRYPTION_KEY` with a long, randomly generated passphrase before the workflow runs; the workflow deliberately fails closed if this secret is missing, rather than silently resetting learning state or persisting plaintext. The cache stores ciphertext only, so forked pull-request workflows cannot read the decrypted state without the secret. The first run after enabling this mechanism bootstraps from the currently checked-in state files; subsequent runs restore the encrypted snapshot. Existing runtime files already present in Git history are not erased by this change; removing historical copies would require a separately coordinated history rewrite and could affect open-signal continuity.
+
+## Zasady wejścia i kontrola sesji (strategia 1H)
+
+- Kierunek nadal wynika ze scoringu MTF, wskaźników i kontekstu rynkowego, ale sam próg confidence nie otwiera już sygnału.
+- Trigger wymaga dwóch zamkniętych świec 15m: świecy korekcyjnej przeciwnej do kierunku i świecy potwierdzającej zwrot; cena musi pozostać maksymalnie 1.5 ATR od SMA20 z 1H. LONG jest blokowany przy RSI >= 70, SHORT przy RSI <= 30.
+- Wsparcie/opór punktuje tylko po potwierdzonym odrzuceniu/reteście i w odległości do 1 ATR. Sam fakt, że cena jest bliżej dowolnego poziomu, nie daje punktów.
+- Zakres świecy (high-low) jest wyłącznie proxy zmienności, nigdy spreadem. Bez obserwowanych kwotowań BID/ASK spread ma status `unavailable`; sygnał jest oznaczany `costs_verified=false`. Kosztowo-zależne statystyki, adaptacja progu i uczenie FeatureWeights są wstrzymane dla takich wyników.
+- Godziny nowych wejść kończą się 10 minut przed zamknięciem sesji EU/US oraz przed dziennym rolloverem FX/futures. Monitorowane sygnały papierowe są zamykane po ostatniej dostępnej zamkniętej świecy; to nie jest zlecenie u brokera. Krypto (24/7) nie jest automatycznie zamykane z powodu weekendu/sesji.
+- Dzienny/tygodniowy circuit breaker liczy granice dnia i tygodnia według `Europe/Warsaw` (domyślnie -3R / -6R). Do czasu pełnych kosztów używa gross paper R jako zabezpieczenia, nie jako wyniku netto.
+- Zmiana semantyki cech resetuje stare `FeatureWeights`; historyczne wagi były trenowane z inną interpretacją S/R i nie są bezpiecznie porównywalne.
+
+`ACCOUNT_SIZE` nadal konfiguruje budżet do szacowania ryzyka. Dla przykładowego rachunku 1 000 PLN ustaw `ACCOUNT_SIZE=1000`; wyliczona liczba jednostek pozostaje szacunkiem, nie wolumenem lotów brokera ani zleceniem.

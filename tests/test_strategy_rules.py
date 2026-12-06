@@ -68,6 +68,8 @@ class StrategyRulesTests(unittest.TestCase):
         new_york = ZoneInfo('America/New_York')
         self.assertTrue(should_force_session_exit({'type': 'forex', 'session': 'EU_US'}, datetime(2026, 12, 4, 16, 55, tzinfo=new_york)))
         self.assertTrue(should_force_session_exit({'type': 'forex', 'session': 'EU_US'}, datetime(2026, 12, 5, 12, 0, tzinfo=new_york)))
+        self.assertFalse(should_force_session_exit({'type': 'forex', 'session': 'EU_US'}, datetime(2026, 12, 6, 17, 30, tzinfo=new_york)))
+        self.assertFalse(should_force_session_exit({'type': 'commodity', 'session': 'FUTURES'}, datetime(2026, 12, 6, 18, 30, tzinfo=new_york)))
         self.assertFalse(should_force_session_exit({'type': 'crypto', 'session': '24_7'}, datetime(2026, 12, 5, 23, 55, tzinfo=new_york)))
 
 
