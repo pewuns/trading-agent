@@ -10,7 +10,7 @@ Automatyczny agent do **analizy rynków i wysyłania sygnałów na Telegram**. �
 - Wskaźniki techniczne, m.in. SMA, RSI, VWAP, ATR, ADX, poziomy wsparcia i oporu, formacje świecowe, order flow oraz volume profile.
 - Analiza trendu na interwałach 5m, 15m, 1h, 4h i 1d, filtrowanie sygnałów m.in. według spreadu, zmienności, płynności i sesji rynku.
 - Sygnały LONG/SHORT z poziomami wejścia, SL i TP oraz szacowanym ryzykiem pozycji.
-- Opcjonalna analiza newsów i danych makro przez Groq oraz analiza wykresów przez Groq Vision.
+- Analiza tekstu i wykresów przez Mistral Small 3.2; Groq pozostaje dostawcą rezerwowym dla tekstu i Vision.
 - Zapisywanie historii sygnałów i wyników, adaptacja progu i wag w trybie `live`, circuit breaker oraz ograniczanie skorelowanych sygnałów.
 - Osobny model sygnałów (Kalman/Supertrend) działający jako model-cień do porównania — jego wynik nie steruje sygnałami produkcyjnymi.
 - Skrypty do backtestów jedno- i wielointerwałowych.
@@ -44,7 +44,7 @@ Przed użyciem `live` przetestuj konfigurację w `shadow`. Tryb `shadow` nadal m
 - **Ceny OHLCV:** Yahoo Finance jest źródłem dla indeksów, surowców i akcji; dla forexu głównym źródłem jest Twelve Data z fallbackiem do Yahoo Finance; dla kryptowalut głównym źródłem jest CryptoCompare z fallbackiem do Yahoo Finance.
 - **Spread:** bot nie łączy się z API brokera i nie pobiera brokerowych kwotowań BID/ASK. Wskaźnik zmienności jest wyłącznie proxy, nie rzeczywistym spreadem.
 - **Newsy i makro:** zapytania newsowe oraz kanały RSS Investing.com i Trading Economics.
-- **AI:** Groq dla analizy tekstu i — gdy są dostępne wymagane biblioteki — wykresów.
+- **AI:** Mistral Small 3.2 (`mistral-small-2506`) jako główny dostawca tekstu i Vision; Groq jako fallback przy braku klucza, błędzie API, limicie, timeout lub pustej odpowiedzi.
 - **Powiadomienia:** Telegram Bot API.
 
 Brak opcjonalnego klucza API może ograniczyć daną funkcję lub uruchomić fallback. Samo pobieranie podstawowych cen z Yahoo Finance nie wymaga klucza API.
@@ -79,6 +79,8 @@ Ustaw potrzebne zmienne środowiskowe, a następnie uruchom pojedynczy cykl:
 export AGENT_MODE=shadow
 export TELEGRAM_TOKEN="..."
 export TELEGRAM_CHAT_ID="..."
+export MISTRAL_API_KEY="..."
+export GROQ_API_KEY="..."  # rezerwowy dostawca
 python agent.py
 ```
 
@@ -145,7 +147,7 @@ W repozytorium nie ma obecnie pliku licencji. Nie zakładaj, że kod może być 
 
 ## Harmonogram analizy i selekcja wykresów
 
-- Codziennie o **07:00 czasu Europe/Warsaw** agent zbiera nagłówki newsów i RSS makro, a Groq przygotowuje raport na Telegram. Fakty ze źródeł są oddzielone od interpretacji AI; raport jest oznaczany jako wysłany dopiero po potwierdzeniu Telegram API.
+- Codziennie o **07:00 czasu Europe/Warsaw** agent zbiera nagłówki newsów i RSS makro, Mistral przygotowuje raport na Telegram (Groq jest dostawcą rezerwowym). Fakty ze źródeł są oddzielone od interpretacji AI; raport jest oznaczany jako wysłany dopiero po potwierdzeniu Telegram API.
 - Monitoring otwartych sygnałów pozostaje w cyklu GitHub Actions co 15 minut.
 - Nowa analiza liczbowa instrumentów działa **raz na godzinę** i tylko podczas sesji danego rynku: akcje/indeksy USA według czasu Nowego Jorku, Europa według czasu Warszawy, forex od niedzielnego otwarcia do piątkowego zamknięcia w Nowym Jorku, kontrakty na złoto/ropę z przerwą dzienną, a krypto 24/7.
 - Dla każdego otwartego instrumentu zapisywane są `reversal_score` i `continuation_score` (0–100). Są to heurystyczne wyniki priorytetu, nie skalibrowane prawdopodobieństwa.

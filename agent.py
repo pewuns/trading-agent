@@ -62,7 +62,7 @@ except ImportError as _sig_eng_err:
     SIGNAL_ENGINE_AVAILABLE = False
     logger.warning(f"Signal Engine (model-cień) niedostępny - brak pandas/signal_engine.py: {_sig_eng_err}")
 
-# --- Analiza wykresów przez Groq Vision (opcja: wpięta do scoringu + osobny alert) ---
+# --- Analiza wykresów przez Mistral Vision (Groq jako fallback) ---
 try:
     import matplotlib
     matplotlib.use('Agg')  # bez wyświetlacza - generujemy tylko do bufora w pamięci
@@ -78,6 +78,7 @@ except ImportError as _chart_ai_err:
 # Tokeny
 TELEGRAM_TOKEN = os.environ.get('TELEGRAM_TOKEN')
 TELEGRAM_CHAT_ID = os.environ.get('TELEGRAM_CHAT_ID')
+MISTRAL_API_KEY = os.environ.get('MISTRAL_API_KEY', '')
 GROQ_API_KEY = os.environ.get('GROQ_API_KEY', '')
 TWELVEDATA_API_KEY = os.environ.get('TWELVEDATA_API_KEY', '')
 
@@ -148,7 +149,7 @@ MACRO_DATA_FILE = 'macro_data_history.jsonl'           # WSZYSTKIE dane makro (a
 MACRO_STATE_FILE = 'macro_state.json'                  # ostatnie pobrania/analizy makro + cache sentymentu
 DAILY_SCORES_CACHE_FILE = 'daily_scores_cache.json'     # max confidence per rynek DZIŚ, do podsumowania Top 3
 SHADOW_DAILY_SCORES_CACHE_FILE = 'shadow_daily_scores_cache.json'
-CHART_AI_STATE_FILE = 'chart_ai_state.json'              # cache analiz wykresów Groq Vision per rynek + ostatnie uruchomienie
+CHART_AI_STATE_FILE = 'chart_ai_state.json'              # cache analiz wykresów AI per rynek + ostatnie uruchomienie
 MARKET_ANALYSIS_HISTORY_FILE = 'market_analysis_history.jsonl'
 VISION_FORECASTS_FILE = 'vision_forecasts.jsonl'
 MORNING_REPORT_STATE_FILE = 'morning_report_state.json'
@@ -317,7 +318,7 @@ def http_get_with_retry(url, params=None, headers=None, timeout=10, retries=3, b
             host = requests.utils.urlparse(url).hostname or ''
             provider = 'groq' if 'groq.com' in host else 'cryptocompare' if 'cryptocompare.com' in host else 'twelvedata' if 'twelvedata.com' in host else None
             if provider:
-                API_USAGE.record(provider, resp.status_code, resp.headers)
+                API_USAGE.record(provider, resp.status_code, resp.headers, error=f'HTTP {resp.status_code}' if resp.status_code >= 400 else None)
                 if resp.status_code == 429:
                     logger.warning('API quota %s: HTTP 429; limit headers=%s', provider, {k: v for k, v in resp.headers.items() if 'limit' in k.lower() or 'retry' in k.lower()})
             if resp.status_code == 200:
@@ -343,7 +344,7 @@ def http_post_with_retry(url, json_payload=None, headers=None, timeout=25, retri
     """Retry transient failures; never retry HTTP 429 or permanent 4xx."""
     last_exc = None
     host = requests.utils.urlparse(url).hostname or ''
-    provider = 'groq' if 'groq.com' in host else None
+    provider = 'mistral' if 'mistral.ai' in host else 'groq' if 'groq.com' in host else None
     if provider and API_USAGE.is_blocked(provider):
         logger.warning('Pomijam %s request: aktywna blokada limitu API.', provider)
         return None
@@ -352,16 +353,16 @@ def http_post_with_retry(url, json_payload=None, headers=None, timeout=25, retri
         try:
             resp = requests.post(url, json=json_payload, headers=headers, timeout=timeout)
             host = requests.utils.urlparse(url).hostname or ''
-            provider = 'groq' if 'groq.com' in host else None
+            provider = 'mistral' if 'mistral.ai' in host else 'groq' if 'groq.com' in host else None
             if provider:
-                API_USAGE.record(provider, resp.status_code, resp.headers)
+                API_USAGE.record(provider, resp.status_code, resp.headers, error=f'HTTP {resp.status_code}' if resp.status_code >= 400 else None)
                 if resp.status_code == 429:
                     logger.warning('API quota %s: HTTP 429; limit headers=%s', provider, {k: v for k, v in resp.headers.items() if 'limit' in k.lower() or 'retry' in k.lower()})
             if resp.status_code == 200:
                 return resp
             status = resp.status_code
             if status == 429:
-                logger.warning('Groq HTTP 429; kończę próby w tym cyklu (Retry-After=%s).', resp.headers.get('Retry-After'))
+                logger.warning('%s HTTP 429; kończę próby w tym cyklu (Retry-After=%s).', provider or host, resp.headers.get('Retry-After'))
                 return None
             if status >= 500:
                 delay = backoff ** attempt
@@ -383,6 +384,8 @@ def http_post_with_retry(url, json_payload=None, headers=None, timeout=25, retri
                 return None
         except requests.RequestException as e:
             last_exc = e
+            if provider:
+                API_USAGE.record(provider, None, error=type(e).__name__)
             detail = str(e).replace(url, safe_url)
             logger.warning(f"Błąd sieci dla {safe_url}: {type(e).__name__}: {detail} (próba {attempt + 1}/{retries})")
             delay = backoff ** attempt
@@ -2985,92 +2988,112 @@ def fetch_market_news(market_name):
 
 
 _groq_missing_key_warned = False
+_mistral_missing_key_warned = False
 
-
+MISTRAL_TEXT_MODEL = 'mistral-small-2506'
+MISTRAL_VISION_MODEL = 'mistral-small-2506'
 GROQ_TEXT_MODEL = 'openai/gpt-oss-120b'
 GROQ_VISION_MODEL = 'qwen/qwen3.8-27b'
 _groq_vision_last_request_at = 0.0
 GROQ_VISION_MIN_INTERVAL_SECONDS = 2.0
 
 
-def call_groq(system_prompt, user_prompt, temperature=0.3, max_tokens=800):
-    """NAPRAWIONE: brak GROQ_API_KEY wcześniej kończył się cichym `return None`,
-    bez żadnego śladu w logach - stąd sentyment newsów zawsze wychodził 0.00
-    na Telegramie, bez żadnego widocznego błędu. Teraz loguje to RAZ (nie za
-    każde wywołanie - są ich dziesiątki na cykl) jako WARNING, żeby dało się
-    to od razu zauważyć w logach uruchomienia."""
-    global _groq_missing_key_warned
-    if not GROQ_API_KEY:
-        if not _groq_missing_key_warned:
-            logger.warning("GROQ_API_KEY nie jest ustawiony - analiza newsów/makro/raportów "
-                            "przez AI będzie zawsze zwracać wartości domyślne (sentyment 0.00 itp.)")
-            _groq_missing_key_warned = True
+def _content_text(message):
+    content = message.get('content') if isinstance(message, dict) else None
+    if isinstance(content, str):
+        return content.strip() or None
+    if isinstance(content, list):
+        parts = [part.get('text', '') for part in content if isinstance(part, dict) and part.get('type') == 'text']
+        value = ''.join(parts).strip()
+        return value or None
+    return None
+
+
+def _call_ai_provider(provider, model, messages, temperature, max_tokens, timeout=25):
+    """One bounded request to an OpenAI-compatible provider; telemetry is provider-isolated."""
+    if provider == 'mistral':
+        api_key = MISTRAL_API_KEY
+        url = 'https://api.mistral.ai/v1/chat/completions'
+    else:
+        api_key = GROQ_API_KEY
+        url = 'https://api.groq.com/openai/v1/chat/completions'
+    if not api_key:
         return None
-    url = "https://api.groq.com/openai/v1/chat/completions"
-    headers = {"Authorization": f"Bearer {GROQ_API_KEY}", "Content-Type": "application/json"}
     payload = {
-        "model": GROQ_TEXT_MODEL,
-        "messages": [
-            {"role": "system", "content": system_prompt},
-            {"role": "user", "content": user_prompt}
-        ],
-        "temperature": temperature,
-        "max_tokens": max_tokens
+        'model': model,
+        'messages': messages,
+        'temperature': temperature,
     }
-    resp = http_post_with_retry(url, json_payload=payload, headers=headers, timeout=25, retries=2)
-    if resp is None:
+    if provider == 'groq' and model == GROQ_TEXT_MODEL:
+        payload.update({'max_completion_tokens': max_tokens, 'reasoning_effort': 'low', 'include_reasoning': False})
+    else:
+        payload['max_tokens'] = max_tokens
+    headers = {'Authorization': f'Bearer {api_key}', 'Content-Type': 'application/json'}
+    response = http_post_with_retry(url, json_payload=payload, headers=headers, timeout=timeout, retries=2)
+    if response is None:
+        logger.warning('%s niedostępny; sprawdzam dostawcę rezerwowego.', provider)
         return None
     try:
-        result = resp.json()
-        API_USAGE.record_token_usage('groq', result.get('usage', {}))
-        return result['choices'][0]['message']['content']
-    except (KeyError, IndexError, TypeError) as e:
-        logger.warning(f"Błąd parsowania odpowiedzi Groq: {e}")
+        result = response.json()
+        if isinstance(result, dict):
+            API_USAGE.record_token_usage(provider, result.get('usage', {}), model=model)
+        choices = result.get('choices', []) if isinstance(result, dict) else []
+        if not choices:
+            logger.warning('%s zwrócił odpowiedź bez choices.', provider)
+            return None
+        text = _content_text(choices[0].get('message', {}))
+        if not text:
+            logger.warning('%s zwrócił pustą odpowiedź tekstową.', provider)
+            return None
+        return text
+    except (ValueError, KeyError, IndexError, TypeError, AttributeError) as error:
+        logger.warning('Błąd parsowania odpowiedzi %s: %s', provider, error)
         return None
+
+
+def _call_ai_with_fallback(messages, temperature, max_tokens, vision=False):
+    primary_model = MISTRAL_VISION_MODEL if vision else MISTRAL_TEXT_MODEL
+    fallback_model = GROQ_VISION_MODEL if vision else GROQ_TEXT_MODEL
+    primary = _call_ai_provider('mistral', primary_model, messages, temperature, max_tokens,
+                                timeout=40 if vision else 25)
+    if primary:
+        return primary
+    if not GROQ_API_KEY:
+        logger.warning('Mistral nie zwrócił odpowiedzi, a GROQ_API_KEY nie jest skonfigurowany.')
+        return None
+    logger.warning('Przełączam na Groq jako dostawcę rezerwowego (%s).', 'Vision' if vision else 'text')
+    return _call_ai_provider('groq', fallback_model, messages, temperature, max_tokens,
+                              timeout=40 if vision else 25)
+
+
+def call_groq(system_prompt, user_prompt, temperature=0.3, max_tokens=800):
+    """Compatibility wrapper: Mistral primary, Groq fallback for text requests."""
+    global _mistral_missing_key_warned
+    if not MISTRAL_API_KEY and not _mistral_missing_key_warned:
+        logger.warning('MISTRAL_API_KEY nie jest ustawiony; użyję Groq jako dostawcy rezerwowego.')
+        _mistral_missing_key_warned = True
+    messages = [
+        {'role': 'system', 'content': system_prompt},
+        {'role': 'user', 'content': user_prompt},
+    ]
+    return _call_ai_with_fallback(messages, temperature, max_tokens, vision=False)
 
 
 def call_groq_vision(system_prompt, user_prompt, images_base64, temperature=0.3, max_tokens=800):
-    """Jak call_groq, ale z obrazami (multimodalny format wiadomości OpenAI-
-    -compatible, który Groq też obsługuje). images_base64: lista stringów
-    base64 (bez prefiksu data:...), każdy dołączany jako osobny blok
-    image_url. Dzieli logikę braku klucza z call_groq (ten sam licznik
-    _groq_missing_key_warned, żeby nie logować tego dwa razy)."""
-    global _groq_missing_key_warned
-    if not GROQ_API_KEY:
-        if not _groq_missing_key_warned:
-            logger.warning("GROQ_API_KEY nie jest ustawiony - analiza newsów/makro/raportów/wykresów "
-                            "przez AI będzie zawsze zwracać wartości domyślne (sentyment 0.00 itp.)")
-            _groq_missing_key_warned = True
-        return None
+    """Compatibility wrapper: Mistral Small Vision primary, Groq Vision fallback."""
     global _groq_vision_last_request_at
     elapsed = time.monotonic() - _groq_vision_last_request_at
     if _groq_vision_last_request_at and elapsed < GROQ_VISION_MIN_INTERVAL_SECONDS:
         time.sleep(GROQ_VISION_MIN_INTERVAL_SECONDS - elapsed)
     _groq_vision_last_request_at = time.monotonic()
-    url = "https://api.groq.com/openai/v1/chat/completions"
-    headers = {"Authorization": f"Bearer {GROQ_API_KEY}", "Content-Type": "application/json"}
-    content = [{"type": "text", "text": user_prompt}]
-    for b64 in images_base64:
-        content.append({"type": "image_url", "image_url": {"url": f"data:image/png;base64,{b64}"}})
-    payload = {
-        "model": GROQ_VISION_MODEL,
-        "messages": [
-            {"role": "system", "content": system_prompt},
-            {"role": "user", "content": content},
-        ],
-        "temperature": temperature,
-        "max_tokens": max_tokens,
-    }
-    resp = http_post_with_retry(url, json_payload=payload, headers=headers, timeout=40, retries=2)
-    if resp is None:
-        return None
-    try:
-        result = resp.json()
-        API_USAGE.record_token_usage('groq', result.get('usage', {}))
-        return result['choices'][0]['message']['content']
-    except (KeyError, IndexError, TypeError) as e:
-        logger.warning(f"Błąd parsowania odpowiedzi Groq Vision: {e}")
-        return None
+    content = [{'type': 'text', 'text': user_prompt}]
+    for image_b64 in images_base64:
+        content.append({'type': 'image_url', 'image_url': {'url': f'data:image/png;base64,{image_b64}'}})
+    messages = [
+        {'role': 'system', 'content': system_prompt},
+        {'role': 'user', 'content': content},
+    ]
+    return _call_ai_with_fallback(messages, temperature, max_tokens, vision=True)
 
 
 def generate_chart_image(data, title, max_bars=80):
@@ -3110,7 +3133,7 @@ def generate_chart_image(data, title, max_bars=80):
 
 
 def analyze_charts_with_ai(name, data_15m, data_1h, data_1d):
-    """Wysyła 3 wykresy świecowe (15m/1h/1d) do Groq Vision z prośbą o:
+    """Wysyła 3 wykresy świecowe (15m/1h/1d) do Mistral Vision (z fallbackiem Groq) z prośbą o:
     ocenę trendu na każdym interwale, rozpoznanie formacji świecowych, i
     PRZEWIDYWANIE kierunku na najbliższe 30 minut - zgodnie z ustaleniem w
     rozmowie. Zwraca dict albo None (brak matplotlib/klucza/błąd)."""
