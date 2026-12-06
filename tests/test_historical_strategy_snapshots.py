@@ -62,6 +62,7 @@ class HistoricalSnapshotTests(unittest.TestCase):
         self.assertIsNotNone(full.indicators['atr_pct_percentile'])
         self.assertEqual(full.indicators['atr_pct_percentile'], truncated.indicators['atr_pct_percentile'])
         self.assertEqual(full.indicators['bb_width_pct'], truncated.indicators['bb_width_pct'])
+        self.assertEqual(full.indicators['bb_width_percentile'], truncated.indicators['bb_width_percentile'])
 
     def test_snapshot_rejects_negative_provider_volume(self):
         bars = make_bars(300)
