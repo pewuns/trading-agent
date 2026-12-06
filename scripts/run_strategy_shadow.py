@@ -99,7 +99,7 @@ def main():
     is_crypto = args.market in ('BITCOIN', 'ETHEREUM')
     cost_profile = load_cost_profile(args.market, args.cost_config)
     ledger_path = Path(args.ledger or
-                       f'shadow_strategy_ledger_{args.market.replace("/", "_")}_{args.timeframe}.jsonl')
+                       (Path('shadow_strategy_ledger') / f'{args.market.replace("/", "_")}_{args.timeframe}.jsonl'))
     result = run_shadow_cycle(
         bars, args.market, strategies, snapshot_factory, cost_profile,
         selection_manifest, ledger_path, cycle_id=args.cycle_id,
