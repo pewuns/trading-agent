@@ -161,8 +161,12 @@ def write_report(results, manifest, output_dir):
         '- Wymagany jest rzeczywisty wolumen z feedu. Jeśli go brak, domyślna strategia M15 nie generuje sygnałów; nie tworzymy syntetycznego wolumenu.',
         '- XTB prowizja i finansowanie pochodzą z przyjętej tabeli; spread to proxy BID/ASK Dukascopy, a poślizg ma placeholder 0. Koszty pozostają niekompletne.',
         '- Selector domyślnie wymaga kompletnych kosztów, co przy obecnym źródle powinno skutkować NO_STRATEGY. Nie obniżamy progu tylko po to, aby wybrać strategię.',
+        '- Wolumen pochodzi z pola Dukascopy (provider volume/tick-volume proxy), nie z rachunku ani wykresu XTB; skala dostawcy nie jest porównywalna z rzeczywistym wolumenem giełdowym.',
+        '- Wskaźniki są liczone na BID OHLC, zgodnie z bazą wykresu xStation; egzekucja pozostaje po ASK/BID zależnie od strony pozycji.',
+        '- Wspólny silnik stosuje 1% equity risk na transakcję, a nie Pine 10% notional exposure. Prowizja i finansowanie pochodzą z przyjętej tabeli XTB; nie odtwarzamy Pine 0.005% prowizji/1 tick slippage, ponieważ nie są to przyjęte koszty XTB.',
         '- Wyniki kandydatów to niezależne symulacje per instrument; brak wspólnego kapitału/limitu korelacji.',
         '- Strategia Pine miała warunek EOD `not inSession`, który zamykałby pozycję również w przerwie między sesjami. Port używa zamknięcia po ostatnim oknie, nie powiela tego błędu.',
+        '- Oryginalny Pine wysyła dwa `strategy.exit` dla tej samej pozycji bez jawnego qty na TP2; port jawnie modeluje zamierzony podział 50% TP1/50% TP2, nie niejednoznaczny mechanizm rezerwacji zleceń TradingView.',
         '- TP1 realizuje 50%; dopiero od kolejnej świecy oceniany jest TP2, aby nie zakładać nieznanej kolejności ruchu wewnątrz świecy. SL ma pierwszeństwo, jeśli SL i TP1 wystąpią w tym samym barze.',
     ])
     (output_dir / 'RESULTS.md').write_text('\n'.join(lines) + '\n', encoding='utf-8')

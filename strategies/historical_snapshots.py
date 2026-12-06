@@ -210,9 +210,9 @@ def build_quote_snapshot_factory(quote_bars, instrument, *, timeframe='1h', bar_
         lows.append(values['low'])
         closes.append(values['close'])
         has_volume = row.get('volume') not in (None, '')
-        volume_value = max(0.0, float(row.get('volume', 0.0) or 0.0)) if has_volume else 0.0
-        if not math.isfinite(volume_value):
-            raise ValueError('volume values must be finite')
+        volume_value = float(row.get('volume', 0.0) or 0.0) if has_volume else 0.0
+        if not math.isfinite(volume_value) or volume_value < 0:
+            raise ValueError('volume values must be finite and non-negative')
         volumes.append(volume_value)
         volume_present.append(has_volume)
 

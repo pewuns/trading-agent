@@ -55,6 +55,12 @@ class HistoricalSnapshotTests(unittest.TestCase):
         self.assertEqual(full.indicators, truncated.indicators)
         self.assertEqual(full.context, truncated.context)
 
+    def test_snapshot_rejects_negative_provider_volume(self):
+        bars = make_bars(300)
+        bars[100]['volume'] = -1
+        with self.assertRaisesRegex(ValueError, 'volume values'):
+            build_quote_snapshot_factory(bars, 'DAX')
+
     def test_snapshot_rejects_unsorted_or_crossed_quote_history(self):
         bars = make_bars(300)
         bars[10]['bid_open'] = bars[10]['ask_open'] + 1
