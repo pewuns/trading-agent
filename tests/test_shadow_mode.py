@@ -169,6 +169,36 @@ class ShadowModeTests(unittest.TestCase):
             self.assertEqual(second['events_appended'], 0)
             self.assertEqual(first['ledger_event_count'], second['ledger_event_count'])
 
+    def test_ledger_rejects_conflicting_duplicate_event_ids(self):
+        with tempfile.TemporaryDirectory() as directory:
+            ledger = ShadowLedger(Path(directory) / 'shadow.jsonl')
+            first = {'event_id': 'fixed-id', 'event_type': 'SHADOW_CYCLE',
+                     'execution_enabled': False, 'count': 1}
+            ledger.append_events([first])
+            changed = dict(first, count=2)
+            with self.assertRaisesRegex(ValueError, 'conflicting shadow event id'):
+                ledger.append_events([changed])
+
+    def test_ledger_refuses_any_event_that_enables_execution(self):
+        with tempfile.TemporaryDirectory() as directory:
+            ledger = ShadowLedger(Path(directory) / 'shadow.jsonl')
+            with self.assertRaisesRegex(ValueError, 'execution enabled'):
+                ledger.append_events([{
+                    'event_id': 'unsafe', 'event_type': 'SHADOW_SIGNAL',
+                    'execution_enabled': True,
+                }])
+
+    def test_shadow_refuses_cost_assumption_changes_in_same_ledger(self):
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / 'shadow.jsonl'
+            manifest = freeze_shadow_selection([], ['trend_candidate_v1'])
+            run_shadow_cycle(self.bars, 'DAX', [FixedStrategy()], snapshot_factory(self.bars),
+                             self.costs, manifest, path, cycle_id='initial')
+            changed_costs = dict(self.costs, commission_bps_per_side=0.1)
+            with self.assertRaisesRegex(ValueError, 'execution/cost assumptions changed'):
+                run_shadow_cycle(self.bars, 'DAX', [FixedStrategy()], snapshot_factory(self.bars),
+                                 changed_costs, manifest, path, cycle_id='new-costs')
+
     def test_ledger_rejects_corrupted_existing_jsonl(self):
         with tempfile.TemporaryDirectory() as directory:
             path = Path(directory) / 'shadow.jsonl'
