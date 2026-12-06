@@ -1,4 +1,6 @@
 import json
+import subprocess
+import sys
 import tempfile
 import unittest
 from datetime import datetime, timezone
@@ -92,6 +94,40 @@ class ShadowModeTests(unittest.TestCase):
         self.assertEqual(manifest['selection_by_regime']['TREND'], 'trend_candidate_v1')
         self.assertIsNone(manifest['selection_by_regime']['RANGE'])
         self.assertFalse(manifest['deployment_eligible'])
+
+    def test_freeze_selection_cli_emits_manifest_accepted_by_shadow_runner(self):
+        with tempfile.TemporaryDirectory() as directory:
+            report_path = Path(directory) / 'summary.json'
+            manifest_path = Path(directory) / 'selection.json'
+            report = {
+                'DAX': {
+                    'strategy_definitions': [{'strategy_id': 'trend_candidate_v1'}],
+                    'selections': [
+                        {'market_regime': 'TREND', 'oos_strategy_id': 'trend_candidate_v1',
+                         'selection_status': 'RESEARCH_SELECTED', 'costs_complete': True}
+                        for _ in range(3)
+                    ],
+                }
+            }
+            report_path.write_text(json.dumps(report), encoding='utf-8')
+            script = Path(__file__).resolve().parents[1] / 'scripts' / 'freeze_shadow_selection.py'
+            completed = subprocess.run(
+                [sys.executable, str(script), '--report', str(report_path),
+                 '--instrument', 'DAX', '--output', str(manifest_path)],
+                capture_output=True, text=True, check=True,
+            )
+            manifest = json.loads(manifest_path.read_text(encoding='utf-8'))
+            self.assertIn('source_report_sha256', manifest)
+            result = run_shadow_cycle(
+                self.bars, 'DAX', [FixedStrategy()], snapshot_factory(self.bars),
+                self.costs, manifest, Path(directory) / 'shadow.jsonl',
+                cycle_id='manifest-cli', execution_options={
+                    'slippage_bps_per_side': 0.0, 'eod_close': False,
+                    'weekend_close': False,
+                },
+            )
+            self.assertEqual(result['selection_by_regime']['TREND'], 'trend_candidate_v1')
+            self.assertFalse(result['deployment_eligible'])
 
     def test_freeze_selection_returns_no_strategy_when_history_is_unstable(self):
         selections = [
