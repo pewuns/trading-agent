@@ -28,6 +28,11 @@ class MarketRegimeClassificationTests(unittest.TestCase):
                           'bb_width_pct': 0.8, 'bb_width_percentile': 0.6})
         self.assertEqual(classify_market_regime(value), 'RANGE')
 
+    def test_low_adx_without_bollinger_width_percentile_is_transition(self):
+        value = snapshot({'adx': 14, 'atr_pct': 0.4, 'atr_pct_percentile': 0.5,
+                          'ema_slope_pct': 0.005, 'trend_score': 0.5})
+        self.assertEqual(classify_market_regime(value), 'TRANSITION')
+
     def test_high_volatility_takes_precedence_over_trend(self):
         value = snapshot({'adx': 35, 'atr_pct': 1.2, 'atr_pct_percentile': 0.97,
                           'ema_slope_pct': 0.12, 'trend_score': 0.9})
