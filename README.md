@@ -514,3 +514,11 @@ Dodano odseparowany mechanizm jednorazowej oceny zamrożonej paczki strategii. `
 - **Data integrity**: strict timezone-aware, increasing UTC timestamps; a truncation-based look-ahead check; and local session-window conversion using the IANA timezone database so DST changes are applied per calendar date.
 
 Example APIs: `calculate_wfe`, `plateau_test`, `monte_carlo_stress`, `atr_dynamic_slippage_bps`, `validate_timestamp_integrity`, `validate_no_lookahead`, and `session_window_utc`. These are research diagnostics only. Dynamic ATR slippage is a configurable stress assumption, not empirical broker calibration. Existing WFO reports still use the explicitly recorded purge/embargo configuration; the robustness functions do not silently rewrite historical results.
+
+## Post-backtest Critic and bounded Reject/Revise loop
+
+`post_backtest_critic.py` adds a results-only critic. Its input contract is limited to five numeric backtest fields: net expectancy (R), Profit Factor, maximum drawdown (R), WFE and positive-fold ratio. Builder rationale, prompts and narrative explanations are ignored and never copied into the critic decision. Missing metrics cannot pass. Hard risk failures are rejected; softer failures request a revision; passing candidates are terminal.
+
+Default research thresholds: expectancy > 0R, Profit Factor > 1, max drawdown <= 20R, WFE > 50%, and at least 50% positive folds. Hard rejection defaults: drawdown > 30R, Profit Factor < 0.50, or expectancy < -0.25R. These are configurable research gates, not live-trading permissions.
+
+`RejectReviseController` records each attempt in the per-instrument append-only `ExperimentLog`, including hypothesis ID, sequential iteration, immutable strategy version, parameter snapshot, dataset fingerprint, source revision, critic verdict and rejection reasons. The default cap is three total attempts: at most two REVISE decisions; the third unresolved attempt is archived. PASS, REJECT and ARCHIVE are terminal. Every revision must use a new immutable strategy version and pass the normal research/validation pipeline again. This module does not invoke an LLM or modify strategy parameters automatically.

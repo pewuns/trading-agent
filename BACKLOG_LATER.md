@@ -105,3 +105,8 @@ Lista kontrolna rzeczy celowo odłożonych na późniejszy etap. Nie traktować 
 - Wire per-candidate IS/OOS trade streams from the WFO runner into `evaluate_strategy_robustness` and persist WFE/plateau/Monte Carlo diagnostics in every strategy report.
 - Calibrate ATR-slippage coefficients from real fills when available; current model is a stress assumption, not observed execution quality.
 - Ensure each WFO runner explicitly reports its label-horizon purge and post-validation embargo separately; do not infer one from the other.
+
+## Post-backtest critic integration follow-up
+- `post_backtest_critic.py` now provides a deterministic, results-only critic and a three-attempt Reject/Revise controller with per-instrument Experiment Log records.
+- Wire the controller into the future Research Swarm/Strategy Builder orchestration once that agent workflow exists; no live builder loop currently exists in the repository to connect automatically.
+- Before productionizing the thresholds, calibrate them against the fully integrated WFE/Plateau/Monte Carlo reports; current critic consumes supplied metrics and does not run Robustness Suite itself.
