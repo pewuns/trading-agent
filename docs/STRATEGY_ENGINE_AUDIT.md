@@ -107,3 +107,12 @@ Runner: `scripts/run_m15_strategy_selector.py`; downloader: `scripts/dukascopy_d
 ## Wyniki M15 i decyzja (2026-12-06)
 
 Pobrano 480,477 świec M15 BID/ASK dla sześciu rynków (2024-01-01–2026-12-03). Provider volume był obecny w 100% barów, ale nie jest to rzeczywisty wolumen transakcyjny XTB. Walk-forward: train 20,000 / validation 3,000 / OOS test 3,000 / step 3,000 / embargo 96 barów; łącznie 111 foldów. Selector zwrócił `NO_STRATEGY` w 111/111 foldach. `mean_reversion_trend_m15_v1` osiągnęła +0.192R i PF 1.577 na S&P500, ale tylko 9 transakcji; na pozostałych rynkach 0–3 transakcje i brak potwierdzonej przewagi. Current proxy i trend pullback miały ujemną expectancy na wszystkich sześciu instrumentach, ale były wcześniej konfigurowane głównie na 1H i uruchomiono je tu na M15 bez skalowania okresów; to test przenośności, nie zastępstwo ich benchmarku 1H. Current proxy dodatkowo nie ma historycznych news/macro/Vision AI, FeatureWeights ani pełnych wejść S/R. Koszty nadal niekompletne: spread Dukascopy jest proxy, nie rzeczywistym spreadem XTB; slippage pozostaje niezmierzony. Decyzja: nie aktywować żadnej strategii. Pełny raport: `walk_forward_reports_m15_selector_20261206/RESULTS.md`.
+
+
+## Research governance — etap 1 (2026-12-06)
+
+- Dodano append-only Experiment Log per instrument. Każdy agregat strategii i każdy fold z runnerów 1H/M15 jest osobną próbą; log przechowuje fingerprint danych, split, parametry, metryki i source revision.
+- Dodano immutable Strategy Archive per instrument. Parametry i config hash są archiwizowane razem ze strategią i eksperymentem źródłowym; zmiana parametrów bez zmiany wersji jest blokowana.
+- `sealed_holdout` jest odrzucany przez log dostępny agentom. Osobny sealed evaluator i magazyn hold-out pozostają etapem 2.
+- Katalogi `research_experiments/` i `strategy_archive/` są zapisywane wyłącznie w zaszyfrowanym runtime cache Actions, nie w Git.
+- Runner zapisuje agregat oraz wszystkie foldy walk-forward. Agentowe hipotezy/odrzucenia przed backtestem zostaną podłączone wraz z Research Swarm; API logu już obsługuje statusy `rejected` i `failed`.
