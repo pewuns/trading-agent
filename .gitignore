@@ -62,3 +62,7 @@ venv/
 /api_usage.json
 /price_request_cache.json
 /data/dukascopy_m15/
+
+# Append-only per-instrument research ledgers and immutable config archives.
+/research_experiments/
+/strategy_archive/
