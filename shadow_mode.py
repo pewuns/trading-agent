@@ -297,6 +297,8 @@ def run_shadow_cycle(
         raise TypeError('snapshot_factory must be callable')
     if not isinstance(cost_profile, dict):
         raise TypeError('cost_profile must be a dict')
+    shadow_execution_options = dict(execution_options or {})
+    shadow_execution_options.setdefault('close_at_end_of_data', False)
 
     context = context or StrategyContext()
     if not isinstance(context, StrategyContext):
@@ -341,7 +343,7 @@ def run_shadow_cycle(
     ]
     backtest = run_multi_strategy_backtest(
         quote_bars, instrument, routed, snapshot_factory, cost_profile,
-        context=context, execution_options=execution_options,
+        context=context, execution_options=shadow_execution_options,
     )
 
     as_of = _utc_iso(snapshot_factory(len(quote_bars) - 1).timestamp)
@@ -352,7 +354,7 @@ def run_shadow_cycle(
     ])
     execution_hash = _canonical_hash({
         'cost_profile': cost_profile,
-        'execution_options': dict(execution_options or {}),
+        'execution_options': shadow_execution_options,
         'context': {'parameters': dict(context.parameters),
                     'account_equity': context.account_equity,
                     'risk_fraction': context.risk_fraction},
