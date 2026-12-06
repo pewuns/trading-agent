@@ -221,6 +221,9 @@ class ShadowModeTests(unittest.TestCase):
                 execution_options={'slippage_bps_per_side': 0.0,
                                    'eod_close': False, 'weekend_close': False},
             )
+            self.assertEqual(result['latest_regime'], 'TREND')
+            self.assertGreater(result['signal_count'], 0)
+            self.assertEqual(result['trade_count'], 0)
             self.assertEqual(result['open_position_count'], 1)
             self.assertFalse(result['execution_enabled'])
 
