@@ -94,8 +94,8 @@ def _download_side(instrument, start, end, side, directory, timeframe='h1'):
     command = [
         'npx', '--yes', f'--package={CLI_PACKAGE}', '--', 'dukascopy-node',
         '-i', instrument, '-from', start, '-to', end,
-        '-t', timeframe, '-p', side, '-f', 'csv', '-dir', str(directory),
-        '-fn', side, '--retries', '3', '--retry-on-empty',
+        '-t', timeframe, '-p', side, '-v', '-f', 'csv', '-dir', str(directory),
+        '-fn', side, '--retries', '3', '--no-fail-after-retries',
     ]
     completed = subprocess.run(command, capture_output=True, text=True, check=False)
     if completed.returncode != 0:

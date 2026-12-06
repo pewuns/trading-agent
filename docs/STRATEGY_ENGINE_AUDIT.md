@@ -87,3 +87,19 @@ Dane Dukascopy 1h BID/ASK obejmują 2024-01-01–2026-12-03: 153 032 świece w s
 Nie uznajemy tego za dowód przewagi: próby trend-pullback są małe w poszczególnych foldach, wyniki różnią się między rynkami, a koszty pozostają niekompletne (`costs_complete=false`). Dodatkowo baseline jest proxy z normalizacją dostępnych wejść, nie pełną repliką live confidence. Nie aktywować strategii ani nie stroić selektora na tych wynikach. Pełny raport: `walk_forward_reports_multi_strategy_20261206/RESULTS.md`.
 
 Symulacje są niezależne per instrument i strategię; nie agregują jednego wspólnego rachunku, korelacji ani limitów łącznej ekspozycji. To pozostaje do rozbudowy/oceny przed użyciem Strategy Selector.
+
+## Strategy Selector — etap 5
+
+`strategy_selector.py` udostępnia jawny wybór per instrument albo `NO_STRATEGY`. Kandydat musi spełnić jednocześnie: minimum 30 transakcji, minimum 3 foldy z transakcjami, co najmniej 60% dodatnich foldów, dodatnią dolną granicę 95% przedziału dla expectancy (wariancja liczona po foldach, nie po pojedynczych transakcjach), max drawdown do 20R oraz kompletne koszty. Wartości są konfigurowalne, ale runner M15 używa konserwatywnych ustawień domyślnych.
+
+`run_strategy_selector_walk_forward()` dla folda N używa wyłącznie wyników kandydatów z foldów wcześniejszych. OOS foldy muszą być niepokrywające się (`step >= test_size`); bieżący fold nie może wybierać samego siebie. Pierwszy fold zawsze zwraca `NO_STRATEGY`. Przy aktualnych danych kosztowych (spread Dukascopy nie jest spreadem XTB, slippage nieznany) `costs_complete=false`, więc selector domyślnie odrzuca wszystkich kandydatów. Nie zmieniamy progu, aby wymusić wybór.
+
+## Trzecia strategia — Mean Reversion Trend M15
+
+`strategies/mean_reversion_trend.py` implementuje `mean_reversion_trend_m15_v1` jako oddzielnego kandydata. Odtwarza Bollinger(20,2), EMA200 + slope(16), RSI7, Stochastic(5,3,3), ATR14, sesje 09:00–14:30 i 15:45–21:30 Europe/Warsaw, potwierdzenie wybicia high/low świecy setupowej na kolejnej świecy, limit 2 wejść dziennie, SL 1.5 ATR (1.9 dla GOLD), TP1 1.1 ATR / 50%, TP2 2 ATR / pozostałe 50%, break-even po TP1 i wyjścia RSI/Stochastic/opposite signal.
+
+Wspólny `simulate_portfolio()` obsługuje partial close z proporcjonalnym naliczaniem prowizji/finansowania dla zamkniętej i pozostającej części. SL wygrywa, jeśli w tym samym barze dotknięto SL i TP1. Po TP1 TP2 jest sprawdzane od następnego bara, aby nie zakładać intrabar sequence. W Pine `if useEodClose and not inSession` zamykałoby pozycję również w przerwie pomiędzy oknami; port nie powiela tego zachowania i zamyka po ostatnim oknie.
+
+`build_quote_snapshot_factory()` obsługuje M15, buduje kompletne 4h/1d z 16/96 świec M15 i udostępnia tylko zamknięte bucket-y. Wolumen jest przenoszony z danych BID wyłącznie wtedy, gdy rzeczywiście występuje w źródle. Domyślne `require_volume=True` wymaga pełnych 20 świec wolumenu; brak wolumenu oznacza brak sygnału, nie syntetyczne wartości.
+
+Runner: `scripts/run_m15_strategy_selector.py`; downloader: `scripts/dukascopy_data.py --timeframe m15`. Runner porównuje wszystkie trzy strategie na tym samym M15 feedzie, tych samych foldach, BID/ASK i kosztach. Dane M15 nie zostały jeszcze pobrane, więc nie ma wyników backtestu i nie deklarujemy przewagi nowej strategii.

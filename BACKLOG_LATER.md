@@ -59,3 +59,17 @@ Lista kontrolna rzeczy celowo odłożonych na późniejszy etap. Nie traktować 
 |---|---|---|---|
 | 2026-12-06 | Portfolio walk-forward baseline vs pullback | DAX dodatni dla pullback, pozostałe instrumenty bez potwierdzonej przewagi; brak aktywacji produkcyjnej. Koszty niekompletne (brak empirycznego poślizgu). | `walk_forward_reports_portfolio_20261206/RESULTS.md` |
 | 2026-12-06 | Multi-Strategy Backtester | Wdrożono wspólny runner, punktowe snapshoty 1h/4h/1d, per-strategy exits i frozen OOS walk-forward. Uruchomiono sześć rynków: pullback dodatni na EUR/USD/DAX/GOLD, ujemny lub bliski zera na pozostałych; małe próby i niekompletne koszty nie potwierdzają przewagi. Brak wspólnej alokacji kapitału między rynkami. | `walk_forward_reports_multi_strategy_20261206/RESULTS.md`; `multi_strategy_backtest.py` |
+
+## Etap 5 — status wdrożenia (2026-12-06)
+- [x] Per-instrument selector z `NO_STRATEGY`, minimum próbki/foldów, dodatnim dolnym limitem expectancy, stabilnością foldów, limitem DD i bramką kompletnych kosztów.
+- [x] Sekwencyjny walk-forward: wybór w foldzie N bazuje wyłącznie na wcześniejszych, niepokrywających się foldach OOS; `step < test_size` jest odrzucane.
+- [x] Konserwatywne `NO_STRATEGY` przy niekompletnym spread/slippage; brak wymuszania wyboru strategii.
+- [ ] Po pobraniu rzeczywistych danych M15 wygenerować raport 3 strategii na 6 instrumentach; nie obniżać wymogu wolumenu bez osobnego eksperymentu.
+- [ ] Wykonać niezależny, późniejszy holdout po zamrożeniu selektora i wszystkich progów.
+
+## Nowy kandydat M15 — status
+- [x] Dodać `mean_reversion_trend_m15_v1` z logiką setup + next-bar confirmation i sesjami Europe/Warsaw.
+- [x] Dodać partial TP1 50%, BE po TP1, TP2, proporcjonalne koszty i konserwatywne rozstrzygnięcie SL/TP1.
+- [x] Dodać M15 snapshot builder i zachowanie rzeczywistego wolumenu z feedu, jeśli istnieje.
+- [ ] Potwierdzić, czy Dukascopy zwraca wiarygodny wolumen dla wszystkich sześciu CFD. Bez niego strategia w trybie domyślnym nie generuje sygnałów.
+- [ ] Pobrać 15m BID/ASK, wykonać porównanie walk-forward i ocenić wynik po kosztach; do tego czasu strategia jest wyłącznie kandydatem badawczym.

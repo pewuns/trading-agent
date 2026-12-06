@@ -316,7 +316,8 @@ def build_quote_snapshot_factory(quote_bars, instrument, *, timeframe='1h', bar_
             volume_vwap = sum(price * volume for price, volume in zip(closes[index - 19:index + 1], volume_window)) / sum(volume_window)
         order_flow = None
         volume_profile = None
-        if any(volumes[max(0, index - 59):index + 1]):
+        volume_start = max(0, index - 59)
+        if all(volume_present[volume_start:index + 1]) and any(volumes[volume_start:index + 1]):
             buy_volume = sell_volume = 0.0
             for j in range(max(1, index - 59), index + 1):
                 if closes[j] > closes[j - 1]:

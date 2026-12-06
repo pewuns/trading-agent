@@ -291,6 +291,9 @@ def run_strategy_selector_walk_forward(
     """
     from strategy_selector import select_strategy_for_instrument
 
+    effective_step = test_size if step is None else step
+    if effective_step < test_size:
+        raise ValueError('selector walk-forward requires step >= test_size to prevent overlapping OOS selection history')
     candidate_report = run_multi_strategy_walk_forward(
         quote_bars, instrument, strategies, snapshot_factory, cost_profile,
         train_size=train_size, validation_size=validation_size, test_size=test_size,

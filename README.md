@@ -461,3 +461,20 @@ The GitHub Actions workflow no longer commits or uploads plaintext runtime files
 - `scripts/run_multi_strategy_walk_forward.py` runs the frozen comparison across the six configured markets and writes `summary.csv`, `summary.json`, `data_manifest.json` and `RESULTS.md`. Example: `python scripts/run_multi_strategy_walk_forward.py --markets 'EUR/USD' DAX`. It expects `data/dukascopy/<MARKET>.csv`; it does not download data automatically.
 - Latest six-market comparison: `walk_forward_reports_multi_strategy_20261206/RESULTS.md`. The results are exploratory only: no robust edge is established, and every strategy/instrument still has `costs_complete=false`.
 - The walk-forward comparison does not tune or select a strategy. Every strategy sees identical OOS bars, folds and XTB cost assumptions. External Dukascopy BID/ASK remains a proxy for XTB quotes; unknown slippage stays `None` and `costs_complete=false`.
+
+### Strategy Selector and M15 mean-reversion candidate (stage 5)
+
+`strategy_selector.py` implements a conservative per-instrument decision with an explicit `NO_STRATEGY` outcome. It requires a minimum trade count and fold coverage, a positive 95% lower confidence bound based on fold-level expectancy dispersion, a stable positive-fold ratio, a drawdown ceiling and (by default) complete execution costs. `run_strategy_selector_walk_forward()` selects using only strictly earlier, non-overlapping OOS folds; a fold never selects itself. The first fold is necessarily `NO_STRATEGY`. With the current XTB/Dukascopy proxy (`spread_is_broker_actual=false`, unknown slippage), the default selector rejects every candidate rather than pretending costs are complete.
+
+A third candidate, `strategies/mean_reversion_trend.py` (`mean_reversion_trend_m15_v1`), ports the supplied Pine v5 M15 logic: Bollinger(20,2), EMA200 slope, RSI7, Stochastic(5,3,3), ATR14, liquidity windows in Europe/Warsaw, two entries per day, 1.5 ATR stop (1.9 ATR for GOLD), TP1 1.1 ATR on 50%, TP2 2 ATR and break-even after TP1. It requires the next-bar confirmation after the raw setup. The shared portfolio engine now supports partial exits and proportional financing/commission allocation; SL takes priority when SL and TP1 occur in one candle, and TP2 is first evaluated on a later candle to avoid inventing intrabar order.
+
+The snapshot builder now supports M15 and only uses completed 4h/1d buckets. Dukascopy volume is preserved when the feed actually provides it. The strategy's default `require_volume=True` blocks trades when volume is absent or the last 20 bars do not all contain volume; it never fabricates volume. `--disable-volume-filter` is available only as an explicitly relaxed research variant, not exact Pine parity.
+
+Download M15 history and run the three-way comparison plus sequential selector:
+
+```bash
+python scripts/dukascopy_data.py --timeframe m15 --markets 'EUR/USD' 'S&P500' DAX GOLD BITCOIN ETHEREUM --from 2024-01-01 --to 2026-12-04 --output-dir data/dukascopy_m15
+python scripts/run_m15_strategy_selector.py --markets 'EUR/USD' 'S&P500' DAX GOLD BITCOIN ETHEREUM --data-dir data/dukascopy_m15 --output-dir walk_forward_reports_m15_selector
+```
+
+Raw M15 files remain local/Git-ignored. No M15 experiment is claimed until these data are downloaded and the report is generated. This strategy and selector are research-only; neither is wired into the live agent.
