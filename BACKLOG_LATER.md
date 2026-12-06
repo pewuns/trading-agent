@@ -13,7 +13,7 @@ Lista kontrolna rzeczy celowo odłożonych na późniejszy etap. Nie traktować 
 - [ ] Zmierzyć wpływ opóźnienia feedu, rozjazdu timestampów i dostępności BID/ASK na wykonanie.
 
 ## Silnik i walidacja strategii
-- [ ] Zbudować nietknięty, późniejszy holdout po zamrożeniu strategii, progów i kosztów; agent-visible Experiment Log blokuje już `sealed_holdout`, ale osobny evaluator/vault jeszcze nie istnieje.
+- [ ] Pozyskać nowy, późniejszy okres danych i zapieczętować go dopiero po zamrożeniu strategii, progów, kosztów i paczki kandydatów; mechanizm vault/evaluator jest gotowy, ale brak jeszcze świeżego zbioru.
 - [ ] Wykonać analizę wrażliwości na poślizg (per side), spread, finansowanie, opóźnienie wejścia i gorsze wykonanie stopów.
 - [ ] Sprawdzić stabilność wyników przy różnych długościach OOS, liczbie foldów i horyzontach; raportować rozrzut foldów, nie tylko agregat.
 - [ ] Dodać testy intrabar SL/TP dla świec 1H, luk, częściowego wykonania i konfliktu z zamknięciem sesji.
@@ -88,6 +88,15 @@ Lista kontrolna rzeczy celowo odłożonych na późniejszy etap. Nie traktować 
 - [x] Blokada zapisu wyników `sealed_holdout` do rejestru widocznego dla agentów.
 - [x] Runtime ledgers objęte zaszyfrowanym Actions cache; katalogi ignorowane przez Git.
 - [ ] Podłączyć rejestr do generowania hipotez, iteracji Reject/Revise oraz ręcznych eksperymentów; obecny etap rejestruje automatyczne runy WFO 1H/M15.
-- [ ] Zbudować osobny sealed holdout vault/evaluator z kontrolą dostępu i jednorazowym ujawnianiem wyników.
+- [x] Zbudować osobny sealed holdout vault/evaluator z kontrolą dostępu i jednorazową oceną zamrożonej paczki; implementacja w etapie 2.
 
 | 2026-12-06 | Research Registry stage 1 | Dodano Experiment Log i per-instrument Strategy Archive; oba runner'y WFO zapisują aggregate + każdy fold, wraz z SHA-256 dataset fingerprint i source revision. Holdout results rejected by agent-visible log. | `experiment_log.py`, `strategy_archive.py`, `research_tracking.py` |
+
+
+## Etap 2 — Sealed hold-out (2026-12-06)
+- [x] Szyfrowanie AES-256-CBC + HMAC-SHA256 z osobnymi kluczami pochodnymi PBKDF2 (600k iteracji); weryfikacja MAC przed decrypt.
+- [x] Odszyfrowanie do pamięci, zaszyfrowany wynik, agent-visible receipt bez metryk.
+- [x] Jednorazowe wykorzystanie dataset fingerprintu; zamrożona paczka do 50 kandydatów; blokada ponownej ewaluacji.
+- [x] Niezależny `SEALED_HOLDOUT_KEY`, brak sekretu w scheduled agent workflow i brak vault w runtime cache.
+- [ ] Dostarczyć świeże dane z okresu po zamrożeniu modelu/strategii. Dane Dukascopy do 2026-12-03 były już badane i nie nadają się na sealed hold-out.
+- [ ] Dodać dedykowany, ręcznie zatwierdzany workflow evaluator po przygotowaniu nowego holdout i ochrony środowiska GitHub.
