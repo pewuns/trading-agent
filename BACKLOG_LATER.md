@@ -58,3 +58,4 @@ Lista kontrolna rzeczy celowo odłożonych na późniejszy etap. Nie traktować 
 | Data | Punkt | Wynik / decyzja | Commit / raport |
 |---|---|---|---|
 | 2026-12-06 | Portfolio walk-forward baseline vs pullback | DAX dodatni dla pullback, pozostałe instrumenty bez potwierdzonej przewagi; brak aktywacji produkcyjnej. Koszty niekompletne (brak empirycznego poślizgu). | `walk_forward_reports_portfolio_20261206/RESULTS.md` |
+| 2026-12-06 | Multi-Strategy Backtester | Wdrożono wspólny runner, punktowe snapshoty 1h/4h/1d, per-strategy exits i frozen OOS walk-forward. Pełny przebieg na sześciu rynkach wymaga ponownego udostępnienia lokalnych CSV Dukascopy; nie wygenerowano wyników rynkowych bez danych. | `multi_strategy_backtest.py`; `scripts/run_multi_strategy_walk_forward.py` |

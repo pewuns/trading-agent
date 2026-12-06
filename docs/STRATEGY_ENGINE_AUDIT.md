@@ -34,7 +34,7 @@ Celowo NIE przeniesiono jeszcze `SignalManager`, pobierania danych, news/AI, siz
 1. Dokończyć charakterystykę i testy parytetu obecnego scorera, następnie przenieść całą logikę strategii (nie integracje) do klasy `CurrentStrategy`.
 2. Wprowadzić wspólne modele `MarketSnapshot`, `StrategySignal`, `PositionPlan`, `ExitDecision` i protokół `Strategy`; najpierw adapter legacy bez zmiany zachowania.
 3. Dodać `AlternativeStrategy` jako osobny, deterministyczny moduł z własną konfiguracją i testami.
-4. Multi-Strategy Backtester: ten sam snapshot, quote bars, koszty i foldy; wersje strategii/parametrów zapisane w wynikach.
+4. **Multi-Strategy Backtester — wdrożony:** wspólne BID/ASK, snapshoty punktowe, koszty, lifecycle pozycji, OOS walk-forward i raporty per strategia/instrument.
 5. Strategy Selector per instrument z jawnie dozwolonym `NO_STRATEGY`, minimalną próbą, ograniczeniem niepewności i brakiem strojenia na OOS.
 6. Shadow Mode z osobnym ledgerem, niezmiennym feedem i techniczną blokadą execution; shadow nie może tworzyć/zmieniać rzeczywistych zleceń.
 
@@ -68,3 +68,11 @@ Kontrakt waliduje m.in. strefę czasową timestampów, confidence 0–1, dodatni
 - jawny `manage_position()` z konserwatywnym rozstrzyganiem świecy dotykającej jednocześnie SL i TP (SL wygrywa), obsługą gapu i limitem czasu.
 
 Confidence jest wyłącznie ranking score, a nie skalibrowanym prawdopodobieństwem. Strategia nie pobiera danych, nie zapisuje stanu i nie składa zleceń. Nie jest podłączona do live trading.
+
+## Multi-Strategy Backtester — etap 4
+
+`multi_strategy_backtest.py` uruchamia strategie osobno, ale na tych samych wejściowych BID/ASK bars, timestampach, foldach OOS i profilu kosztów. Każda strategia dostaje `MarketSnapshot` przez `snapshot_factory`, generuje `StrategySignal`, a wspólny `simulate_portfolio()` odpowiada za wykonanie next-bar-open, BID/ASK, spread, prowizję, finansowanie, poślizg scenariuszowy, limity dzienne, SL/TP i zamknięcia sesyjne. Per-signal `max_holding_bars` i `manage_position()` są respektowane.
+
+`strategies/historical_snapshots.py` rekonstruuje 4h i 1d wyłącznie z kompletnych bucketów, dostępnych najpóźniej na timestampie decyzji. Test porównujący snapshot przy pełnej historii i historii uciętej po świecy decyzji chroni przed look-ahead. `strategies/legacy_current.py` używa wydzielonego scoring core jako transparentnego proxy; brak historycznych news/makro/Vision/FeatureWeights, pełnych S/R i danych wolumenowych jest raportowany, a nie uzupełniany fikcyjnymi wartościami.
+
+Uruchomienie na sześciu rynkach: `python scripts/run_multi_strategy_walk_forward.py`. Wymagane są pliki Dukascopy `data/dukascopy/*.csv`; runner nie pobiera ich automatycznie. Raport zawiera transakcje, expectancy, PF, drawdown i rozrzut foldów. Koszty pozostają niekompletne: spread Dukascopy nie jest spreadem XTB, a poślizg jest nieznany. Framework nie wybiera zwycięzcy i nie wpływa na live trading.

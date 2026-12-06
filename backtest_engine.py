@@ -182,9 +182,12 @@ def simulate_portfolio(bars, signals, cost_profile, *, max_bars=96,
                        position_manager=None):
     """Simulate one instrument with executable BID/ASK fills and account guardrails.
 
-    ``signals`` maps a bar index to {direction, stop_loss, take_profit}. Entries
+    ``signals`` maps a bar index to {direction, stop_loss, take_profit} and may
+    override ``max_bars`` with a per-signal ``max_holding_bars``. Entries
     occur at the next bar open. Stops/targets are evaluated on executable-side
-    OHLC; stop wins ambiguous bars and gaps fill at the worse open. The XTB
+    OHLC; stop wins ambiguous bars and gaps fill at the worse open. An optional
+    ``position_manager`` callback can request strategy-specific early exits;
+    actual fills still use the executable-side bar close. The XTB
     snapshot supplies commission and daily financing; variable spread is taken
     from the historical BID/ASK bars. XTB does not publish a slippage estimate,
     so None means apply a zero placeholder but mark every trade/report incomplete.

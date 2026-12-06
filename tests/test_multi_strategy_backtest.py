@@ -94,6 +94,23 @@ class MultiStrategyBacktestTests(unittest.TestCase):
         self.assertEqual(trade['exit_reason'], 'max_holding')
         self.assertEqual(trade['bars_held'], 1)
 
+    def test_strategy_manage_position_can_close_before_bracket_or_timeout(self):
+        class EarlyExitStrategy(FixedStrategy):
+            def manage_position(self, position, snapshot, context):
+                if position.bars_held == 1:
+                    return ExitDecision(ExitAction.CLOSE, 'strategy_exit')
+                return ExitDecision(ExitAction.HOLD, 'keep')
+
+        strategy = EarlyExitStrategy('early_exit', max_hold=10)
+        result = run_multi_strategy_backtest(
+            self.bars, 'DAX', [strategy], snapshots_for(self.bars, signal_indices=(0,)),
+            self.profile, execution_options={'slippage_bps_per_side': 0.0,
+                                              'eod_close': False, 'weekend_close': False},
+        )
+        trade = result['strategies']['early_exit']['trades'][0]
+        self.assertEqual(trade['exit_reason'], 'strategy_exit')
+        self.assertEqual(trade['bars_held'], 1)
+
     def test_rejects_duplicate_strategy_ids(self):
         with self.assertRaisesRegex(ValueError, 'unique'):
             run_multi_strategy_backtest(

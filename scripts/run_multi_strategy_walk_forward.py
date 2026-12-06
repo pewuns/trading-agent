@@ -1,0 +1,247 @@
+"""Run frozen current-vs-trend-pullback walk-forward on Dukascopy BID/ASK CSVs.
+
+Example:
+  python scripts/run_multi_strategy_walk_forward.py --markets 'EUR/USD' DAX
+
+Requires data/dukascopy/<MARKET>.csv from scripts/dukascopy_data.py. This script
+writes research reports only; it never changes live strategy selection.
+"""
+
+from __future__ import annotations
+
+import argparse
+import csv
+from datetime import datetime, timezone
+import json
+import math
+from pathlib import Path
+
+from multi_strategy_backtest import run_multi_strategy_walk_forward
+from strategies.historical_snapshots import build_quote_snapshot_factory
+from strategies.legacy_current import LegacyCurrentStrategy
+from strategies.trend_pullback import TrendPullbackStrategy
+
+MARKETS = ('EUR/USD', 'S&P500', 'DAX', 'GOLD', 'BITCOIN', 'ETHEREUM')
+REQUIRED_FIELDS = (
+    'timestamp', 'bid_open', 'bid_high', 'bid_low', 'bid_close',
+    'ask_open', 'ask_high', 'ask_low', 'ask_close',
+)
+
+
+def market_filename(market):
+    return ''.join(char if char.isalnum() else '_' for char in market).strip('_') + '.csv'
+
+
+def load_quote_csv(path):
+    rows = []
+    with Path(path).open('r', newline='', encoding='utf-8-sig') as handle:
+        reader = csv.DictReader(handle)
+        if not set(REQUIRED_FIELDS).issubset(reader.fieldnames or []):
+            raise ValueError(f'{path} must contain columns: {", ".join(REQUIRED_FIELDS)}')
+        for line_number, row in enumerate(reader, 2):
+            try:
+                item = {'timestamp': float(row['timestamp'])}
+                item.update({field: float(row[field]) for field in REQUIRED_FIELDS[1:]})
+            except (TypeError, ValueError) as exc:
+                raise ValueError(f'invalid numeric quote in {path}:{line_number}') from exc
+            rows.append(item)
+    if len(rows) < 1000:
+        raise ValueError(f'{path} has only {len(rows)} bars; at least 1,000 are required for EMA/MTF warmup')
+    return rows
+
+
+def load_cost_profile(market, path='cost_assumptions.json'):
+    with Path(path).open(encoding='utf-8') as handle:
+        snapshot = json.load(handle)
+    instrument = snapshot.get('instruments', {}).get(market)
+    if instrument is None:
+        raise ValueError(f'no XTB cost assumptions for {market}')
+    return {
+        'broker': snapshot.get('broker'),
+        'account_type': snapshot.get('account_type'),
+        'snapshot_date': snapshot.get('snapshot_date'),
+        'instrument': market,
+        'commission_bps_per_side': float(instrument.get('commission_bps_per_side', 0.0)),
+        'financing_daily_pct': dict(instrument['financing_daily_pct']),
+        'spread_source': 'Dukascopy executable BID/ASK proxy, not actual XTB spread',
+        'spread_is_broker_actual': False,
+        'quote_source': 'Dukascopy historical BID/ASK CFD proxy',
+    }
+
+
+def _json_safe(value):
+    if isinstance(value, dict):
+        return {key: _json_safe(item) for key, item in value.items()}
+    if isinstance(value, list):
+        return [_json_safe(item) for item in value]
+    if isinstance(value, float) and not math.isfinite(value):
+        return None
+    return value
+
+
+def run_market(market, bars, cost_profile, *, fold_config):
+    snapshot_factory = build_quote_snapshot_factory(bars, market)
+    strategies = [
+        LegacyCurrentStrategy(threshold=0.60, stop_atr=1.5, target_atr=2.5,
+                              max_holding_bars=96),
+        TrendPullbackStrategy(min_adx=22.0, max_pullback_distance_atr=0.75,
+                              stop_atr=1.5, target_atr=3.0, max_holding_bars=72),
+    ]
+    is_crypto = market in ('BITCOIN', 'ETHEREUM')
+    execution_options = {
+        'max_bars': 96,
+        'slippage_bps_per_side': None,
+        'daily_loss_limit_r': 2.0,
+        'max_trades_per_day': 3,
+        'eod_close': not is_crypto,
+        'weekend_close': not is_crypto,
+        'session_timezone': 'Europe/Warsaw',
+        'initial_equity': 1000.0,
+        'risk_per_trade_pct': 1.0,
+        'rollover_hour_utc': 22,
+    }
+    result = run_multi_strategy_walk_forward(
+        bars, market, strategies, snapshot_factory, cost_profile,
+        train_size=fold_config['train_size'],
+        validation_size=fold_config['validation_size'],
+        test_size=fold_config['test_size'],
+        step=fold_config['step'],
+        embargo_bars=fold_config['embargo_bars'],
+        cooldown_bars=5,
+        execution_options=execution_options,
+    )
+    result['data'] = {
+        'bars': len(bars),
+        'first_timestamp_utc': datetime.fromtimestamp(bars[0]['timestamp'], timezone.utc).isoformat(),
+        'last_timestamp_utc': datetime.fromtimestamp(bars[-1]['timestamp'], timezone.utc).isoformat(),
+        'timeframe': '1h',
+        'source': 'Dukascopy external BID/ASK CFD proxy',
+    }
+    result['execution_options'] = execution_options
+    return result
+
+
+def write_report(results, manifest, output_dir):
+    output_dir = Path(output_dir)
+    output_dir.mkdir(parents=True, exist_ok=True)
+    summary_rows = []
+    for market, result in results.items():
+        for strategy_id, metrics in result['summary'].items():
+            summary_rows.append({
+                'instrument': market,
+                'strategy_id': strategy_id,
+                'n_trades': metrics['n_trades'],
+                'folds_evaluated': metrics['folds_evaluated'],
+                'positive_folds': metrics['positive_folds'],
+                'negative_folds': metrics['negative_folds'],
+                'expectancy_r': metrics['expectancy_r'],
+                'profit_factor': (metrics['profit_factor'] if math.isfinite(metrics['profit_factor']) else None),
+                'max_drawdown_r': metrics['max_drawdown_r'],
+                'win_rate': metrics['win_rate'],
+                'costs_complete': metrics['costs_complete'],
+            })
+    with (output_dir / 'summary.csv').open('w', newline='', encoding='utf-8') as handle:
+        writer = csv.DictWriter(handle, fieldnames=list(summary_rows[0]) if summary_rows else [
+            'instrument', 'strategy_id', 'n_trades', 'folds_evaluated', 'positive_folds',
+            'negative_folds', 'expectancy_r', 'profit_factor', 'max_drawdown_r',
+            'win_rate', 'costs_complete',
+        ])
+        writer.writeheader()
+        writer.writerows(summary_rows)
+    (output_dir / 'summary.json').write_text(
+        json.dumps(_json_safe(results), indent=2, allow_nan=False), encoding='utf-8')
+    (output_dir / 'data_manifest.json').write_text(
+        json.dumps(_json_safe(manifest), indent=2, allow_nan=False), encoding='utf-8')
+
+    lines = [
+        '# Multi-Strategy Walk-Forward',
+        '',
+        'Wszystkie strategie otrzymały identyczne świece BID/ASK, foldy OOS, ustawienia kosztów i zasady wykonania.',
+        '',
+        '| Instrument | Strategia | Transakcje | Foldy | Dodatnie foldy | Expectancy (R) | PF | Max DD (R) | Win rate | Koszty kompletne |',
+        '|---|---|---:|---:|---:|---:|---:|---:|---:|---|',
+    ]
+    for row in summary_rows:
+        pf = 'n/a' if row['profit_factor'] is None else f"{row['profit_factor']:.3f}"
+        lines.append(
+            f"| {row['instrument']} | {row['strategy_id']} | {row['n_trades']} | "
+            f"{row['folds_evaluated']} | {row['positive_folds']} | {row['expectancy_r']:.3f} | "
+            f"{pf} | {row['max_drawdown_r']:.2f} | {row['win_rate']:.1%} | {row['costs_complete']} |"
+        )
+    lines.extend([
+        '', '## Ograniczenia',
+        '',
+        '- Koszty używają prowizji i finansowania z historycznej tabeli XTB; spread pochodzi z Dukascopy BID/ASK i nie jest spreadem XTB.',
+        '- Poślizg XTB jest nieznany; scenariusz używa placeholdera 0 i `costs_complete=false`.',
+        '- Brak FX conversion, kalendarza potrójnego swapu i rzeczywistych filli XTB.',
+        '- `current_scoring_proxy_v1` nie ma historycznych newsów, makro, Vision AI, FeatureWeights, wolumenu/POC i pełnych MTF S/R.',
+        '- `trend_pullback_v1` używa tylko zamkniętych 1h oraz kompletnych 4h/1d bucketów; volume-derived inputs are omitted when absent.',
+        '- Strategie są zamrożone; train/validation nie służą do strojenia ani wyboru zwycięzcy. Wyniki nie aktywują automatycznie żadnej strategii.',
+        '- Kapitał resetuje się na początku każdego foldu; account PnL jest przybliżeniem w R bez konwersji walut.',
+        '', '## Artefakty', '',
+        '- `summary.csv` — porównanie metryk per instrument i strategia.',
+        '- `summary.json` — pełne wyniki foldów i transakcji.',
+        '- `data_manifest.json` — źródła, okresy, parametry i założenia.',
+    ])
+    (output_dir / 'RESULTS.md').write_text('\n'.join(lines) + '\n', encoding='utf-8')
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument('--markets', nargs='+', choices=MARKETS, default=list(MARKETS))
+    parser.add_argument('--data-dir', default='data/dukascopy')
+    parser.add_argument('--cost-config', default='cost_assumptions.json')
+    parser.add_argument('--output-dir', default='walk_forward_reports_multi_strategy')
+    parser.add_argument('--train-size', type=int, default=6000)
+    parser.add_argument('--validation-size', type=int, default=250)
+    parser.add_argument('--test-size', type=int, default=1000)
+    parser.add_argument('--step', type=int, default=6000)
+    parser.add_argument('--embargo-bars', type=int, default=24)
+    args = parser.parse_args()
+
+    fold_config = {
+        'train_size': args.train_size,
+        'validation_size': args.validation_size,
+        'test_size': args.test_size,
+        'step': args.step,
+        'embargo_bars': args.embargo_bars,
+    }
+    all_results, market_manifest = {}, {}
+    for market in args.markets:
+        path = Path(args.data_dir) / market_filename(market)
+        if not path.is_file():
+            raise FileNotFoundError(f'missing historical BID/ASK data: {path}')
+        bars = load_quote_csv(path)
+        profile = load_cost_profile(market, args.cost_config)
+        result = run_market(market, bars, profile, fold_config=fold_config)
+        all_results[market] = result
+        market_manifest[market] = {
+            'path': str(path), 'bars': len(bars), **result['data'],
+            'cost_profile': profile,
+        }
+        print(f"{market}: {len(bars)} bars; " + '; '.join(
+            f"{key}={value['n_trades']} trades, expectancy={value['expectancy_r']:.3f}R"
+            for key, value in result['summary'].items()
+        ))
+
+    manifest = {
+        'provider': 'Dukascopy',
+        'source_type': 'external CFD BID/ASK proxy, not XTB fills',
+        'fold_config': fold_config,
+        'strategies': [
+            {'strategy_id': 'current_scoring_proxy_v1', 'threshold': 0.60,
+             'sl_atr': 1.5, 'tp_atr': 2.5, 'max_holding_bars': 96},
+            {'strategy_id': 'trend_pullback_v1', 'min_adx': 22.0,
+             'max_pullback_distance_atr': 0.75, 'sl_atr': 1.5,
+             'tp_atr': 3.0, 'max_holding_bars': 72},
+        ],
+        'markets': market_manifest,
+        'comparison_policy': 'same bars, same OOS folds, same XTB cost snapshot and execution engine; no strategy selection or OOS tuning',
+        'known_cost_gaps': ['actual XTB spread', 'slippage', 'FX conversion', 'triple swap calendar'],
+    }
+    write_report(all_results, manifest, args.output_dir)
+    print(f"Report written to {args.output_dir}/RESULTS.md")
+
+
+if __name__ == '__main__':
+    main()
