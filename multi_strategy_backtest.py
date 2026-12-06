@@ -552,10 +552,13 @@ def run_strategy_selector_walk_forward(
             'fold': fold['fold'],
             'market_regime': active_regime,
             'selection_history_folds': [row['fold'] for row in prior],
-            'selection_history_regime_trade_count': sum(
-                len([t for t in row['strategies'][strategy_ids[0]].get('trades', [])
-                     if t.get('market_regime') == active_regime]) for row in prior
-            ) if strategy_ids else 0,
+            'selection_history_regime_trade_counts': {
+                strategy_id: sum(
+                    len([trade for trade in row['strategies'][strategy_id].get('trades', [])
+                         if trade.get('market_regime') == active_regime])
+                    for row in prior
+                ) for strategy_id in strategy_ids
+            },
             'selection': decision,
             'selection_status': selection_status,
             'costs_complete': costs_complete,
