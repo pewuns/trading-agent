@@ -12,7 +12,8 @@
     "oos_rows": 1000,
     "step_rows": 6000,
     "embargo_bars": 24,
-    "folds_per_market": 4
+    "folds_per_market": 4,
+    "training_validation_usage": "Train/validation spans reserve chronological fold boundaries only; no model is fit and no threshold is selected because this is a frozen deterministic baseline scorer with threshold 0.60."
   },
   "strategy": {
     "scorer": "backtest._score_at_index deterministic single-timeframe proxy",
@@ -50,5 +51,6 @@
     "fx_conversion": false,
     "triple_swap_calendar": false
   },
-  "important": "Single-timeframe deterministic research scorer; not full production AI/MTF/news/Vision strategy. Fixed threshold, no OOS tuning. Fold equity resets."
+  "important": "Single-timeframe deterministic research scorer; not full production AI/MTF/news/Vision strategy. Fixed threshold, no OOS tuning. Fold equity resets.",
+  "metrics_note": "Aggregate max_drawdown_r is computed over the chronological concatenation of OOS trade returns; max_fold_drawdown_r is the worst independent fold drawdown. Equity is reset to 1,000 at each fold."
 }

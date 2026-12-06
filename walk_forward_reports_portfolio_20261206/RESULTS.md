@@ -1,6 +1,6 @@
 # Portfolio walk-forward — baseline vs pullback gate
 
-**Dane:** Dukascopy 1H BID/ASK, 2024-01-01 do 2026-12-03 UTC. **4 expanding folds na instrument**, train 6000, validation 250, OOS 1000, krok 6000, embargo 24. Próg 0.60 zamrożony.
+**Dane:** Dukascopy 1H BID/ASK, 2024-01-01 do 2026-12-03 UTC. **4 expanding folds na instrument**, train 6000, validation 250, OOS 1000, krok 6000, embargo 24. Próg 0.60 zamrożony. Segmenty train/validation wyznaczają granice expanding folds, ale nie są używane do fitowania modelu ani strojenia progu (scorer jest deterministyczny).
 
 ## Wyniki OOS (pełna symulacja pozycji)
 
@@ -40,7 +40,7 @@
 - Obie wersje używają identycznych foldów OOS, tego samego deterministycznego scorera, poziomów ATR, limitów portfelowych i modelu kosztów. Nowy wariant różni się wyłącznie bramką `validate_pullback_entry`.
 - Symulator egzekwuje wejście na następnym open, ASK/BID zależnie od strony, SL/TP na executable-side OHLC, stop wygrywa konflikt SL/TP, obsługuje gap-stop, max holding, dzienny limit straty 2R, limit 3 transakcji dziennie oraz zamknięcia EOD/weekend (crypto bez wymuszonego EOD/weekend).
 - Koszty: prowizja 0 z przyjętej tabeli XTB; finansowanie per instrument z `cost_assumptions.json` i rollover proxy 22:00 UTC; spread z historycznego Dukascopy BID/ASK, a nie rzeczywistego spreadu XTB. Poślizg jest nieznany: placeholder 0, więc wszystkie wyniki mają `costs_complete=false`. Nie uwzględniono FX conversion ani kalendarza potrójnego swapu.
-- Kapitał początkowy 1000 jest resetowany dla każdego folda; ryzyko 1% bieżącego kapitału na transakcję. PnL kapitałowy jest tylko przybliżeniem, bo brak konwersji walut i specyfikacji kontraktów XTB.
+- Kapitał początkowy 1000 jest resetowany dla każdego folda; ryzyko 1% bieżącego kapitału na transakcję. `Max DD (R)` w tabeli jest liczone na chronologicznie sklejonej sekwencji OOS; `max_fold_drawdown_r` w CSV pokazuje najgorszy drawdown pojedynczego folda. Średni kapitał końcowy jest średnią z czterech niezależnie resetowanych foldów. PnL kapitałowy jest tylko przybliżeniem, bo brak konwersji walut i specyfikacji kontraktów XTB.
 - Scorer to uproszczona, pojedyncza rama czasowa z `backtest._score_at_index`; nie obejmuje pełnego live MTF, newsów, makro, Mistral/Groq Vision ani adaptacyjnych wag. To nie jest pełna replika produkcyjnego agenta.
 - Godziny EOD/Friday są jawnie przyjętymi ustawieniami symulatora, nie potwierdzonym harmonogramem każdego instrumentu XTB.
 
