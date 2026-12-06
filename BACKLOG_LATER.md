@@ -136,6 +136,15 @@ Lista kontrolna rzeczy celowo odłożonych na późniejszy etap. Nie traktować 
 - [ ] Add explicit human review before any paper-mode promotion; PASS from the development loop is not deployment approval.
 
 
+## Stage 6 — Strategy Shadow Mode
+- [x] Isolated shadow runner using only a frozen, hash-verified Stage-5 selector manifest.
+- [x] Regime-gated signals, independent hypothetical strategy books, BID/ASK simulation, open-position snapshots, and closed-trade events.
+- [x] Append-only, process-locked, idempotent JSONL ledger; immutable selector/version/history-prefix checks.
+- [x] Explicit execution/notification disable flags; no broker or Telegram dependency.
+- [x] CLI to freeze Stage-5 selections and run a shadow cycle; ledger included in encrypted runtime archive.
+- [ ] Run a cost-complete frozen candidate for the agreed observation period; current Dukascopy/XTB cost proxy cannot qualify.
+- [ ] Define and verify paper-to-live promotion gates; manual approval remains mandatory.
+
 ## Stage 5 — Strategy Selector + Market Regime Selector
 - [x] Deterministic per-instrument regime classification: TREND, RANGE, HIGH_VOLATILITY, LOW_VOLATILITY, TRANSITION, UNKNOWN.
 - [x] Causal trailing ATR and Bollinger-width percentile features; prefix/future invariance tests.

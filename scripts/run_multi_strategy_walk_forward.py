@@ -21,7 +21,7 @@ ROOT = Path(__file__).resolve().parents[1]
 if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 
-from multi_strategy_backtest import run_multi_strategy_walk_forward
+from multi_strategy_backtest import run_strategy_selector_walk_forward
 from robustness_suite import validate_no_lookahead, validate_timestamp_integrity, session_window_utc
 from strategies.historical_snapshots import build_quote_snapshot_factory
 from strategies.legacy_current import LegacyCurrentStrategy
@@ -121,7 +121,7 @@ def run_market(market, bars, cost_profile, *, fold_config):
         'risk_per_trade_pct': 1.0,
         'rollover_hour_utc': 22,
     }
-    result = run_multi_strategy_walk_forward(
+    selector_result = run_strategy_selector_walk_forward(
         bars, market, strategies, snapshot_factory, cost_profile,
         train_size=fold_config['train_size'],
         validation_size=fold_config['validation_size'],
@@ -130,7 +130,18 @@ def run_market(market, bars, cost_profile, *, fold_config):
         embargo_bars=fold_config['embargo_bars'],
         cooldown_bars=5,
         execution_options=execution_options,
+        selector_options={'require_complete_costs': True,
+                          'min_positive_fold_ratio': 0.60,
+                          'min_wfe_pass_ratio': 0.50},
     )
+    result = selector_result['candidate_report']
+    result['regime_selector'] = {
+        'selections': selector_result['selections'],
+        'regime_history': selector_result['regime_history'],
+        'selected_oos_summary': selector_result['selected_oos_summary'],
+        'no_strategy_folds': selector_result['no_strategy_folds'],
+        'methodology': selector_result['methodology'],
+    }
     result['data_integrity'] = {
         'timestamp_integrity': {'pass': timestamp_integrity, 'strictly_increasing_utc': True},
         'lookahead_check': {'pass': lookahead_pass, 'indices_checked': lookahead_indices,
@@ -182,6 +193,28 @@ def write_report(results, manifest, output_dir):
                 'mc_expectancy_p05_r': result.get('robustness', {}).get(strategy_id, {}).get('monte_carlo', {}).get('expectancy_p05_r'),
                 'mc_max_dd_p95_r': result.get('robustness', {}).get(strategy_id, {}).get('monte_carlo', {}).get('max_drawdown_p95_r'),
                 'critic_verdict': result.get('robustness', {}).get(strategy_id, {}).get('critic', {}).get('verdict'),
+                'market_regime': 'ALL', 'selected_strategy_id': '',
+                'selection_status': 'CANDIDATE_ONLY', 'deployment_eligible': False,
+            })
+        selector = result.get('regime_selector', {})
+        for selection in selector.get('selections', []):
+            regime_result = selection.get('oos_regime_result') or {}
+            summary_rows.append({
+                'instrument': market, 'strategy_id': 'REGIME_SELECTION',
+                'n_trades': regime_result.get('n_trades', 0),
+                'folds_evaluated': 1, 'positive_folds': 0, 'negative_folds': 0,
+                'expectancy_r': regime_result.get('expectancy_r', 0.0),
+                'profit_factor': None, 'max_drawdown_r': regime_result.get('max_drawdown_r', 0.0),
+                'win_rate': None, 'costs_complete': selection.get('costs_complete', False),
+                'wfe_mean': None, 'wfe_median': None, 'wfe_pass_ratio': None,
+                'wfe_eligible_folds': 0, 'wfe_pass': None,
+                'plateau_pass_folds': None, 'plateau_evaluated_folds': None,
+                'mc_expectancy_p05_r': None, 'mc_max_dd_p95_r': None,
+                'critic_verdict': None,
+                'market_regime': selection.get('market_regime'),
+                'selected_strategy_id': selection.get('oos_strategy_id') or 'NO_STRATEGY',
+                'selection_status': selection.get('selection_status'),
+                'deployment_eligible': False,
             })
     with (output_dir / 'summary.csv').open('w', newline='', encoding='utf-8') as handle:
         writer = csv.DictWriter(handle, fieldnames=list(summary_rows[0]) if summary_rows else [
@@ -223,6 +256,20 @@ def write_report(results, manifest, output_dir):
             f"{('n/a' if mc_dd is None else f'{mc_dd:.2f}')} | "
             f"{row.get('critic_verdict') or 'n/a'} |"
         )
+    lines.extend([
+        '', '## Regime-aware Strategy Selector', '',
+        '- Selector per instrument i reżim; każda decyzja w foldu używa wyłącznie wcześniejszych foldów OOS i transakcji z tego samego reżimu.',
+        '- Kryteria: min. 30 transakcji, min. 3 aktywne foldy, >=60% dodatnich foldów, dodatnia jednostronna granica t-Studenta expectancy, DD <=20R, kompletne koszty oraz WFE >50% w ponad połowie min. 3 kwalifikujących się foldów.',
+        '- TRANSITION/UNKNOWN zawsze daje NO_STRATEGY; brak spełnienia kryteriów również daje NO_STRATEGY.',
+        '- Decyzja dla foldu jest ustalana na pierwszym barze OOS; bieżący fold nie bierze udziału w wyborze.',
+    ])
+    for market, item in results.items():
+        selector = item.get('regime_selector', {})
+        rows = selector.get('selections', [])
+        lines.append(f"- {market}: NO_STRATEGY w {selector.get('no_strategy_folds', len(rows))}/{len(rows)} foldach.")
+        for row in rows:
+            selected = row.get('oos_strategy_id') or 'NO_STRATEGY'
+            lines.append(f"  - Fold {row['fold']}: {row['market_regime']} → {selected} ({row['selection_status']}).")
     lines.extend([
         '', '## Robustness Suite',
         '',
@@ -308,7 +355,7 @@ def main():
              'tp_atr': 3.0, 'max_holding_bars': 72},
         ],
         'markets': market_manifest,
-        'comparison_policy': 'same bars, same OOS folds, same XTB cost snapshot and execution engine; no strategy selection or OOS tuning',
+        'comparison_policy': 'same bars and execution; regime-aware sequential selection uses strictly prior OOS folds only; no OOS tuning',
         'known_cost_gaps': ['actual XTB spread', 'slippage', 'FX conversion', 'triple swap calendar'],
     }
     write_report(all_results, manifest, args.output_dir)

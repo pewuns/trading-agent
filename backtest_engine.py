@@ -179,7 +179,7 @@ def simulate_portfolio(bars, signals, cost_profile, *, max_bars=96,
                        friday_close_minute=30, rollover_hour_utc=22,
                        triple_rollover_weekday=None, bar_seconds=3600,
                        initial_equity=1000.0, risk_per_trade_pct=1.0,
-                       position_manager=None):
+                       position_manager=None, close_at_end_of_data=True):
     """Simulate one instrument with executable BID/ASK fills and account guardrails.
 
     ``signals`` maps a bar index to {direction, stop_loss, take_profit} and may
@@ -212,6 +212,8 @@ def simulate_portfolio(bars, signals, cost_profile, *, max_bars=96,
         raise ValueError('daily_loss_limit_r must be positive or None')
     if max_trades_per_day is not None and max_trades_per_day < 1:
         raise ValueError('max_trades_per_day must be positive or None')
+    if not isinstance(close_at_end_of_data, bool):
+        raise ValueError('close_at_end_of_data must be boolean')
 
     initial_equity, risk_per_trade_pct = float(initial_equity), float(risk_per_trade_pct)
     if not math.isfinite(initial_equity) or initial_equity <= 0 or not math.isfinite(risk_per_trade_pct) or not 0 < risk_per_trade_pct <= 100:
@@ -442,7 +444,7 @@ def simulate_portfolio(bars, signals, cost_profile, *, max_bars=96,
                         'partial_financing_cost': 0.0, 'partial_exits': []}
             daily_count[day_key] = daily_count.get(day_key, 0) + 1
 
-    if position is not None and bars:
+    if position is not None and bars and close_at_end_of_data:
         last_index = len(bars) - 1
         last = bars[-1]
         side = 'bid' if position['direction'] == 'LONG' else 'ask'
@@ -458,7 +460,9 @@ def simulate_portfolio(bars, signals, cost_profile, *, max_bars=96,
     gross_wins = sum(max(0.0, t['net_r']) for t in trades)
     gross_losses = -sum(min(0.0, t['net_r']) for t in trades)
     return {
-        'trades': trades, 'n_trades': len(trades), 'total_r': sum(returns),
+        'trades': trades, 'n_trades': len(trades),
+        'open_position': dict(position) if position is not None else None,
+        'total_r': sum(returns),
         'expectancy_r': sum(returns) / len(returns) if returns else 0.0,
         'profit_factor': gross_wins / gross_losses if gross_losses else (float('inf') if gross_wins else 0.0),
         'max_drawdown_r': max_dd, 'daily_pnl_r': daily_pnl,
