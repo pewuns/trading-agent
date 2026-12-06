@@ -210,6 +210,20 @@ class StrategySelectorTests(unittest.TestCase):
         self.assertIsNone(result['selected_strategy_id'])
         self.assertIn('insufficient_trades', result['rejected_candidates']['small_sample'])
 
+    def test_selector_rejects_overlapping_oos_test_windows(self):
+        from multi_strategy_backtest import run_strategy_selector_walk_forward
+        with self.assertRaisesRegex(ValueError, 'step >= test_size'):
+            run_strategy_selector_walk_forward(
+                self.bars, 'DAX', [FixedStrategy('candidate')], snapshots_for(self.bars),
+                self.profile, train_size=6, validation_size=3, test_size=4, step=3,
+            )
+
+    def test_empty_selected_oos_summary_does_not_claim_costs_complete(self):
+        from multi_strategy_backtest import _summarize_strategy_folds
+        result = _summarize_strategy_folds([])
+        self.assertFalse(result['costs_complete'])
+        self.assertEqual(result['n_trades'], 0)
+
     def test_sequential_selector_has_no_strategy_on_first_fold_and_uses_prior_folds_only(self):
         from multi_strategy_backtest import run_strategy_selector_walk_forward
         result = run_strategy_selector_walk_forward(

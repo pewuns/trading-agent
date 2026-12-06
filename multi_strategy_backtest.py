@@ -164,7 +164,7 @@ def _summarize_strategy_folds(fold_results):
     fold_expectancies = []
     final_equities = []
     max_fold_dd = 0.0
-    costs_complete = True
+    costs_complete = bool(fold_results)
     folds_with_trades = 0
     for fold_number, result in fold_results:
         values = [float(trade['net_r']) for trade in result['trades']]

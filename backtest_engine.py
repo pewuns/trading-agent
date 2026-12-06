@@ -183,9 +183,12 @@ def simulate_portfolio(bars, signals, cost_profile, *, max_bars=96,
     """Simulate one instrument with executable BID/ASK fills and account guardrails.
 
     ``signals`` maps a bar index to {direction, stop_loss, take_profit} and may
-    override ``max_bars`` with a per-signal ``max_holding_bars``. Entries
+    override ``max_bars`` with a per-signal ``max_holding_bars``; explicit
+    ``None`` disables the bar-count exit for strategies that rely on session exits. Entries
     occur at the next bar open. Stops/targets are evaluated on executable-side
     OHLC; stop wins ambiguous bars and gaps fill at the worse open. An optional
+    Partial targets can close a configured fraction and optionally move the
+    remaining stop to entry; financing and commission are allocated by fraction.
     ``position_manager`` callback can request strategy-specific early exits;
     actual fills still use the executable-side bar close. The XTB
     snapshot supplies commission and daily financing; variable spread is taken
