@@ -647,7 +647,7 @@ in at least 75% of observed folds, with explicit `RESEARCH_SELECTED` status and
 remain in the denominator and cannot qualify. The manifest hash, strategy
 implementation/configuration versions, and historical BID/ASK prefix are
 immutable within a ledger; changes require a new ledger. Repeated cycles are
-idempotent. The ledger is included in the encrypted Actions runtime archive.
+idempotent. When the runner executes inside the GitHub Actions agent environment, the ledger directory is included in the encrypted runtime archive. A local CLI run writes a local plaintext JSONL file (git-ignored); protect that file and do not share or commit it.
 
 This module never imports broker execution clients, sends notifications,
 changes the legacy agent's strategy, or places orders. Its output always has
