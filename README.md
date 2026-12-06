@@ -554,3 +554,25 @@ The sequential selector returned `NO_STRATEGY` in all 111 M15 folds. This is exp
 WFE is OOS expectancy / IS expectancy per eligible fold. Reports now show the **median WFE**, eligible-fold count, and the share of eligible folds with WFE >50%. The Critic gates on that share being >50%, not on arithmetic mean WFE. This avoids a tiny positive IS denominator creating an apparently exceptional average ratio (as happened in the nine-trade S&P500 M15 mean-reversion sample).
 
 These are research reports, not a live deployment decision. Dukascopy spreads are external executable-quote proxies, not actual XTB spreads; base slippage remains uncalibrated; Monte Carlo ATR slippage is only a stress assumption. No untouched sealed hold-out was used: these historical dates are already part of the research dataset.
+
+### Bounded research orchestration (Post-backtest Critic / Reject-Revise)
+
+`research_orchestrator.py` provides a pluggable `CandidateBuilder` + backtest
+`BacktestEvaluator` loop. The initial candidate and every revision are archived
+as immutable strategy versions and every evaluated attempt is written to the
+per-instrument Experiment Log. The default cap is three total attempts (initial
+candidate plus at most two revisions); a third unresolved candidate is archived.
+Hard critic failures terminate as `REJECT`, a qualifying candidate terminates
+as `PASS`, and only soft failures are sent back as a compact feedback envelope
+(reason codes, numeric aggregate metrics and thresholds).
+
+The critic receives only allowlisted aggregate metrics, never builder rationale,
+prompts, per-trade rows or raw market data. Execution-cost completeness is an
+independent gate: an otherwise strong candidate with incomplete spread/slippage/
+financing assumptions cannot PASS. Each revision must change both immutable
+version and configuration. This loop is restricted to `research` or `validation`
+data; it cannot consume sealed holdout, walk-forward OOS or paper results for
+revision. A `PASS` is a research gate only (`deployment_eligible=false`); a
+separate untouched sealed-holdout evaluation and explicit approval are still
+required. No LLM is currently wired as a builder and no live execution is
+triggered by this module; future builders must implement the protocol.

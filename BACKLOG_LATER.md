@@ -128,3 +128,9 @@ Lista kontrolna rzeczy celowo odłożonych na późniejszy etap. Nie traktować 
 - Sequential M15 selector returned NO_STRATEGY in all 111 folds due conservative complete-cost requirement; do not force a champion while actual broker spread and slippage remain unknown.
 - Corrected WFE aggregation: median WFE + eligible-fold count + fraction of eligible folds with WFE >50%. Critic uses this pass fraction, not mean ratio, to avoid tiny IS denominators inflating the result.
 - Data are not an untouched sealed hold-out; all downloaded dates are part of the research history and must not be used to claim hold-out validation.
+
+## Post-backtest orchestration follow-ups
+- [x] Add pluggable bounded Builder → Backtest → results-only Critic loop, immutable candidate versions, per-attempt Experiment Log, three-attempt cap, and execution-cost completeness gate.
+- [ ] Implement a real hypothesis-generation/revision agent behind `CandidateBuilder`; it must receive only development-data feedback and must never access sealed holdout.
+- [ ] Add a separately approved one-shot workflow that evaluates frozen PASS candidates against a genuinely untouched sealed holdout; keep results outside the agent-visible Experiment Log/cache.
+- [ ] Add explicit human review before any paper-mode promotion; PASS from the development loop is not deployment approval.

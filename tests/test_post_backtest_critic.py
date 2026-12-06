@@ -45,6 +45,14 @@ class PostBacktestCriticTests(unittest.TestCase):
         self.assertEqual(negative['observed_metrics']['wfe'], -2.5)
         self.assertEqual(large['observed_metrics']['wfe'], 12.0)
 
+    def test_incomplete_execution_costs_prevent_pass(self):
+        metrics = {'expectancy_r': 0.2, 'profit_factor': 1.2, 'max_drawdown_r': 5,
+                   'wfe': 0.8, 'wfe_pass_ratio': 0.75, 'positive_fold_ratio': 0.75,
+                   'costs_complete': False}
+        result = PostBacktestCritic().evaluate(metrics)
+        self.assertEqual(result['verdict'], 'REVISE')
+        self.assertIn('execution_costs_incomplete', result['reasons'])
+
     def test_missing_or_non_numeric_metrics_cannot_pass(self):
         result = PostBacktestCritic().evaluate({'expectancy_r': 0.2})
         self.assertNotEqual(result['verdict'], 'PASS')

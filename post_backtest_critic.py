@@ -61,6 +61,10 @@ class PostBacktestCritic:
         # IS denominator can legitimately produce values below 0 or above 10.
         # Finiteness is enforced above; the PASS gate uses wfe_pass_ratio.
 
+        costs_complete = results.get('costs_complete')
+        if costs_complete is not None and not isinstance(costs_complete, bool):
+            raise ValueError('costs_complete must be a boolean')
+
         hard_reasons = []
         if metrics.get('max_drawdown_r', 0) > self.thresholds['hard_drawdown_r']:
             hard_reasons.append('drawdown_exceeds_hard_limit')
@@ -86,6 +90,8 @@ class PostBacktestCritic:
             for name, predicate, reason in checks:
                 if name in metrics and not predicate(metrics[name]):
                     reasons.append(reason)
+            if costs_complete is False:
+                reasons.append('execution_costs_incomplete')
             verdict = 'PASS' if not reasons else 'REVISE'
         return {
             'verdict': verdict,
@@ -94,6 +100,7 @@ class PostBacktestCritic:
             'missing_metrics': missing,
             'thresholds': dict(self.thresholds),
             'critic_input_scope': 'backtest_metrics_only',
+            'costs_complete': costs_complete,
         }
 
 
