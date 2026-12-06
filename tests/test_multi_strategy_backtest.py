@@ -327,6 +327,7 @@ class StrategySelectorTests(unittest.TestCase):
         self.assertIn('TREND', result['candidate_report']['folds'][0]['regime_metrics']['candidate'])
         self.assertEqual(result['regime_history'][0]['market_regime'], 'TREND')
         self.assertTrue(result['methodology']['prior_candidate_trades_filtered_to_same_regime'])
+        self.assertEqual(set(result['selections'][0]['selection_history_regime_trade_counts']), {'candidate'})
         self.assertFalse(result['methodology']['deployment_eligible'])
 
     def test_sequential_selector_has_no_strategy_on_first_fold_and_uses_prior_folds_only(self):
