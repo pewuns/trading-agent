@@ -1,0 +1,269 @@
+"""Fair multi-strategy comparison on identical BID/ASK data and walk-forward folds.
+
+This module is deliberately research-only. It never selects a live strategy,
+updates model weights, persists trading state, or places orders.
+"""
+
+from __future__ import annotations
+
+from datetime import datetime, timezone
+from math import isfinite
+from typing import Callable, Iterable
+
+from backtest_engine import chronological_walk_forward_splits, simulate_portfolio
+from strategies.interface import (
+    Direction, ExitAction, ExitDecision, MarketSnapshot, PositionState,
+    StrategyContext, StrategySignal,
+)
+
+
+def _validate_strategy_set(strategies: Iterable):
+    strategies = list(strategies)
+    if not strategies:
+        raise ValueError('at least one strategy is required')
+    ids = [getattr(strategy, 'strategy_id', None) for strategy in strategies]
+    if any(not isinstance(value, str) or not value.strip() for value in ids):
+        raise ValueError('every strategy must define a non-empty strategy_id')
+    if len(set(ids)) != len(ids):
+        raise ValueError('strategy_id values must be unique')
+    for strategy in strategies:
+        if not callable(getattr(strategy, 'generate_signal', None)):
+            raise TypeError(f'{strategy.strategy_id} must implement generate_signal')
+        if not callable(getattr(strategy, 'manage_position', None)):
+            raise TypeError(f'{strategy.strategy_id} must implement manage_position')
+    return strategies
+
+
+def _as_utc_timestamp(value):
+    if isinstance(value, datetime):
+        if value.tzinfo is None or value.utcoffset() is None:
+            raise ValueError('snapshot timestamps must be timezone-aware')
+        return value.astimezone(timezone.utc)
+    return datetime.fromtimestamp(float(value), timezone.utc)
+
+
+def run_multi_strategy_backtest(
+    quote_bars, instrument, strategies, snapshot_factory, cost_profile, *,
+    context=None, start_index=0, stop_index=None, cooldown_bars=0,
+    execution_options=None,
+):
+    """Run each strategy independently over the same bars, costs and execution rules.
+
+    ``snapshot_factory(index)`` must return a point-in-time MarketSnapshot and
+    must not expose data after that bar's close. Entries are executed by the
+    shared portfolio simulator at the next bar's executable BID/ASK open.
+    """
+    strategies = _validate_strategy_set(strategies)
+    if not isinstance(instrument, str) or not instrument.strip():
+        raise ValueError('instrument is required')
+    if not callable(snapshot_factory):
+        raise TypeError('snapshot_factory must be callable')
+    if not isinstance(cost_profile, dict):
+        raise TypeError('cost_profile must be a dict')
+    if not isinstance(quote_bars, (list, tuple)) or len(quote_bars) < 2:
+        raise ValueError('at least two chronological BID/ASK bars are required')
+    stop_index = len(quote_bars) if stop_index is None else int(stop_index)
+    start_index = int(start_index)
+    if start_index < 0 or stop_index > len(quote_bars) or start_index >= stop_index:
+        raise ValueError('invalid start_index/stop_index range')
+    if not isinstance(cooldown_bars, int) or cooldown_bars < 0:
+        raise ValueError('cooldown_bars must be a non-negative integer')
+    context = context or StrategyContext()
+    if not isinstance(context, StrategyContext):
+        raise TypeError('context must be StrategyContext')
+    options = dict(execution_options or {})
+    results = {}
+
+    for strategy in strategies:
+        signals = {}
+        last_signal_index = -cooldown_bars - 1
+        for index in range(start_index, min(stop_index - 1, len(quote_bars) - 1)):
+            if index - last_signal_index < cooldown_bars:
+                continue
+            snapshot = snapshot_factory(index)
+            if not isinstance(snapshot, MarketSnapshot):
+                raise TypeError('snapshot_factory must return MarketSnapshot')
+            if snapshot.instrument != instrument:
+                raise ValueError('snapshot instrument does not match backtest instrument')
+            signal = strategy.generate_signal(snapshot, context)
+            if signal is None:
+                continue
+            if not isinstance(signal, StrategySignal):
+                raise TypeError(f'{strategy.strategy_id} must return StrategySignal or None')
+            if signal.strategy_id != strategy.strategy_id or signal.instrument != instrument:
+                raise ValueError('signal strategy_id/instrument does not match its runner')
+            if _as_utc_timestamp(signal.timestamp) != _as_utc_timestamp(snapshot.timestamp):
+                raise ValueError('signal timestamp must equal the snapshot decision timestamp')
+            direction = signal.direction.value if isinstance(signal.direction, Direction) else str(signal.direction)
+            max_holding = signal.position_plan.max_holding_bars
+            signals[index] = {
+                'direction': direction,
+                'stop_loss': signal.position_plan.stop_loss,
+                'take_profit': signal.position_plan.take_profit,
+                'max_holding_bars': max_holding or int(options.get('max_bars', 96)),
+                'confidence': signal.confidence,
+                'strategy_id': signal.strategy_id,
+            }
+            last_signal_index = index
+
+        def position_manager(position, index, bar, _strategy=strategy):
+            entry_bar = quote_bars[position['entry_index']]
+            opened_at = _as_utc_timestamp(entry_bar['timestamp'])
+            state = PositionState(
+                instrument=instrument,
+                strategy_id=_strategy.strategy_id,
+                direction=Direction(position['direction']),
+                entry=position['entry_price'],
+                stop_loss=position['stop_loss'],
+                take_profit=position['take_profit'],
+                opened_at=opened_at,
+                bars_held=index - position['entry_index'] + 1,
+                metadata={'signal_index': position['signal_index']},
+            )
+            snapshot = snapshot_factory(index)
+            decision = _strategy.manage_position(state, snapshot, context)
+            if not isinstance(decision, ExitDecision):
+                raise TypeError(f'{_strategy.strategy_id}.manage_position must return ExitDecision')
+            return decision
+
+        result = simulate_portfolio(
+            quote_bars[:stop_index], signals, dict(cost_profile),
+            position_manager=position_manager, **options,
+        )
+        result.update({
+            'strategy_id': strategy.strategy_id,
+            'signal_count': len(signals),
+            'evaluated_start_index': start_index,
+            'evaluated_stop_index': stop_index,
+            'instrument': instrument,
+        })
+        results[strategy.strategy_id] = result
+
+    return {
+        'instrument': instrument,
+        'shared_data': {
+            'bars_available': len(quote_bars),
+            'bars_evaluated': stop_index - start_index,
+            'start_index': start_index,
+            'stop_index': stop_index,
+            'quote_source': cost_profile.get('quote_source', 'historical BID/ASK'),
+        },
+        'cost_profile': dict(cost_profile),
+        'strategies': results,
+    }
+
+
+def _summarize_strategy_folds(fold_results):
+    trades = []
+    fold_expectancies = []
+    final_equities = []
+    max_fold_dd = 0.0
+    costs_complete = True
+    folds_with_trades = 0
+    for fold_number, result in fold_results:
+        values = [float(trade['net_r']) for trade in result['trades']]
+        if values:
+            folds_with_trades += 1
+            fold_expectancies.append(sum(values) / len(values))
+        trades.extend((fold_number, value) for value in values)
+        final_equities.append(float(result['equity_end']))
+        max_fold_dd = max(max_fold_dd, float(result['max_drawdown_r']))
+        costs_complete = costs_complete and bool(result['costs_complete'])
+
+    returns = [value for _, value in trades]
+    wins = sum(value > 0 for value in returns)
+    losses = sum(value < 0 for value in returns)
+    gross_wins = sum(value for value in returns if value > 0)
+    gross_losses = -sum(value for value in returns if value < 0)
+    cumulative = peak = max_dd = 0.0
+    for value in returns:
+        cumulative += value
+        peak = max(peak, cumulative)
+        max_dd = max(max_dd, peak - cumulative)
+    fold_count = len(fold_results)
+    return {
+        'n_trades': len(returns),
+        'folds_evaluated': fold_count,
+        'folds_with_trades': folds_with_trades,
+        'positive_folds': sum(value > 0 for value in fold_expectancies),
+        'negative_folds': sum(value < 0 for value in fold_expectancies),
+        'expectancy_r': sum(returns) / len(returns) if returns else 0.0,
+        'total_r': sum(returns),
+        'profit_factor': gross_wins / gross_losses if gross_losses else (float('inf') if gross_wins else 0.0),
+        'win_rate': wins / len(returns) if returns else 0.0,
+        'max_drawdown_r': max_dd,
+        'max_fold_drawdown_r': max_fold_dd,
+        'mean_fold_expectancy_r': sum(fold_expectancies) / len(fold_expectancies) if fold_expectancies else 0.0,
+        'mean_fold_equity_end': sum(final_equities) / len(final_equities) if final_equities else 0.0,
+        'costs_complete': costs_complete,
+        'fold_expectancies_r': fold_expectancies,
+    }
+
+
+def run_multi_strategy_walk_forward(
+    quote_bars, instrument, strategies, snapshot_factory, cost_profile, *,
+    train_size, validation_size, test_size, step=None, embargo_bars=0,
+    cooldown_bars=0, context=None, execution_options=None,
+):
+    """Compare frozen strategies on identical expanding walk-forward OOS folds.
+
+    Train and validation windows define chronological fold boundaries only;
+    no strategy or parameter is fitted/selected on these windows. An embargo
+    is applied before each OOS test window. Each fold starts with reset equity.
+    """
+    strategies = _validate_strategy_set(strategies)
+    if not isinstance(embargo_bars, int) or embargo_bars < 0:
+        raise ValueError('embargo_bars must be a non-negative integer')
+    splits = chronological_walk_forward_splits(
+        len(quote_bars), train_size=train_size, validation_size=validation_size,
+        test_size=test_size, step=step,
+    )
+    fold_rows = []
+    per_strategy = {strategy.strategy_id: [] for strategy in strategies}
+    for fold_number, (train, validation, test) in enumerate(splits, 1):
+        test_start = test.start + embargo_bars
+        test_stop = test.stop
+        if test_start >= test_stop - 1:
+            continue
+        result = run_multi_strategy_backtest(
+            quote_bars, instrument, strategies, snapshot_factory, cost_profile,
+            context=context, start_index=test_start, stop_index=test_stop,
+            cooldown_bars=cooldown_bars, execution_options=execution_options,
+        )
+        fold_strategies = result['strategies']
+        for strategy_id, strategy_result in fold_strategies.items():
+            per_strategy[strategy_id].append((fold_number, strategy_result))
+        first_ts = _as_utc_timestamp(quote_bars[test_start]['timestamp']).isoformat()
+        last_ts = _as_utc_timestamp(quote_bars[test_stop - 1]['timestamp']).isoformat()
+        fold_rows.append({
+            'fold': fold_number,
+            'train': {'start': train.start, 'stop': train.stop},
+            'validation': {'start': validation.start, 'stop': validation.stop},
+            'test': {'start': test_start, 'stop': test_stop,
+                     'first_timestamp': first_ts, 'last_timestamp': last_ts},
+            'strategies': fold_strategies,
+        })
+
+    return {
+        'instrument': instrument,
+        'methodology': {
+            'type': 'frozen_multi_strategy_walk_forward',
+            'train_size': train_size,
+            'validation_size': validation_size,
+            'test_size': test_size,
+            'step': step or test_size,
+            'embargo_bars': embargo_bars,
+            'strategies_fitted_or_selected': False,
+            'same_oos_bars_and_cost_profile_for_all_strategies': True,
+            'equity_reset_per_fold': True,
+            'costs_complete': all(
+                bool(result['costs_complete'])
+                for rows in per_strategy.values() for _, result in rows
+            ) if per_strategy else False,
+        },
+        'folds': fold_rows,
+        'summary': {
+            strategy_id: _summarize_strategy_folds(rows)
+            for strategy_id, rows in per_strategy.items()
+        },
+    }

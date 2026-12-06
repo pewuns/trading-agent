@@ -1,0 +1,136 @@
+import unittest
+from datetime import datetime, timezone
+
+from multi_strategy_backtest import (
+    run_multi_strategy_backtest, run_multi_strategy_walk_forward,
+)
+from strategies.interface import (
+    Direction, ExitAction, ExitDecision, MarketSnapshot, PositionPlan,
+    PositionState, StrategySignal,
+)
+
+
+def quote_bar(index, price=100.0):
+    ts = datetime(2026, 1, 5, tzinfo=timezone.utc).timestamp() + index * 3600
+    return {
+        'timestamp': ts,
+        'bid_open': price - 0.1, 'bid_high': price + 0.5,
+        'bid_low': price - 0.5, 'bid_close': price,
+        'ask_open': price + 0.1, 'ask_high': price + 0.7,
+        'ask_low': price - 0.3, 'ask_close': price + 0.2,
+    }
+
+
+class FixedStrategy:
+    def __init__(self, strategy_id, direction=Direction.LONG, max_hold=2):
+        self.strategy_id = strategy_id
+        self.direction = direction
+        self.max_hold = max_hold
+
+    def generate_signal(self, snapshot, context):
+        if snapshot.context.get('signal', False):
+            if self.direction == Direction.LONG:
+                stop, target = snapshot.price - 2, snapshot.price + 2
+            else:
+                stop, target = snapshot.price + 2, snapshot.price - 2
+            return StrategySignal(
+                snapshot.instrument, self.strategy_id, snapshot.timestamp,
+                self.direction, 0.75, snapshot.price,
+                PositionPlan(stop, target, context.risk_fraction, self.max_hold),
+            )
+        return None
+
+    def manage_position(self, position, snapshot, context):
+        return ExitDecision(ExitAction.HOLD, 'test_hold')
+
+
+def snapshots_for(bars, instrument='DAX', signal_indices=(0, 3, 6, 9)):
+    signal_indices = set(signal_indices)
+    def factory(index):
+        ts = datetime.fromtimestamp(bars[index]['timestamp'] + 3600, timezone.utc)
+        mid = (bars[index]['bid_close'] + bars[index]['ask_close']) / 2
+        return MarketSnapshot(
+            instrument, ts, '1h', mid,
+            indicators={'open': mid, 'high': mid + 0.5, 'low': mid - 0.5,
+                        'close': mid},
+            context={'signal': index in signal_indices},
+        )
+    return factory
+
+
+class MultiStrategyBacktestTests(unittest.TestCase):
+    def setUp(self):
+        self.bars = [quote_bar(i) for i in range(24)]
+        self.profile = {
+            'commission_bps_per_side': 0.0,
+            'financing_daily_pct': {'long': 0.0, 'short': 0.0},
+            'spread_is_broker_actual': False,
+            'quote_source': 'test BID/ASK',
+        }
+
+    def test_strategies_run_independently_on_identical_quote_data(self):
+        strategies = [FixedStrategy('candidate_a'), FixedStrategy('candidate_b', Direction.SHORT)]
+        results = run_multi_strategy_backtest(
+            self.bars, 'DAX', strategies, snapshots_for(self.bars), self.profile,
+            start_index=0, stop_index=len(self.bars), cooldown_bars=3,
+            execution_options={'slippage_bps_per_side': 0.0,
+                              'eod_close': False, 'weekend_close': False},
+        )
+        self.assertEqual(set(results['strategies']), {'candidate_a', 'candidate_b'})
+        self.assertEqual(results['shared_data']['bars_evaluated'], len(self.bars))
+        self.assertEqual(results['strategies']['candidate_a']['n_trades'],
+                         results['strategies']['candidate_b']['n_trades'])
+        self.assertEqual(results['strategies']['candidate_a']['cost_assumptions'],
+                         results['strategies']['candidate_b']['cost_assumptions'])
+
+    def test_strategy_specific_max_holding_period_is_respected(self):
+        strategy = FixedStrategy('short_hold', max_hold=1)
+        results = run_multi_strategy_backtest(
+            self.bars, 'DAX', [strategy], snapshots_for(self.bars, signal_indices=(0,)),
+            self.profile, execution_options={'slippage_bps_per_side': 0.0,
+                                              'eod_close': False, 'weekend_close': False},
+        )
+        trade = results['strategies']['short_hold']['trades'][0]
+        self.assertEqual(trade['exit_reason'], 'max_holding')
+        self.assertEqual(trade['bars_held'], 1)
+
+    def test_rejects_duplicate_strategy_ids(self):
+        with self.assertRaisesRegex(ValueError, 'unique'):
+            run_multi_strategy_backtest(
+                self.bars, 'DAX', [FixedStrategy('same'), FixedStrategy('same')],
+                snapshots_for(self.bars), self.profile,
+            )
+
+    def test_walk_forward_uses_same_oos_fold_boundaries_for_every_strategy(self):
+        strategies = [FixedStrategy('candidate_a'), FixedStrategy('candidate_b')]
+        result = run_multi_strategy_walk_forward(
+            self.bars, 'DAX', strategies, snapshots_for(self.bars), self.profile,
+            train_size=6, validation_size=3, test_size=4, step=4,
+            embargo_bars=1, execution_options={'slippage_bps_per_side': 0.0,
+                                                'eod_close': False, 'weekend_close': False},
+        )
+        self.assertGreaterEqual(len(result['folds']), 2)
+        for fold in result['folds']:
+            self.assertEqual(set(fold['strategies']), {'candidate_a', 'candidate_b'})
+            self.assertEqual(
+                fold['strategies']['candidate_a']['n_trades'],
+                fold['strategies']['candidate_b']['n_trades'],
+            )
+        self.assertEqual(result['summary']['candidate_a']['folds_evaluated'],
+                         result['summary']['candidate_b']['folds_evaluated'])
+
+    def test_no_future_bar_can_be_used_to_generate_a_signal(self):
+        class FutureLookingStrategy(FixedStrategy):
+            def generate_signal(self, snapshot, context):
+                if snapshot.context.get('future_data'):
+                    raise AssertionError('snapshot exposed future data')
+                return None
+        result = run_multi_strategy_backtest(
+            self.bars, 'DAX', [FutureLookingStrategy('no_future')],
+            snapshots_for(self.bars), self.profile,
+        )
+        self.assertEqual(result['strategies']['no_future']['n_trades'], 0)
+
+
+if __name__ == '__main__':
+    unittest.main()

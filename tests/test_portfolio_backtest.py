@@ -141,3 +141,16 @@ class PortfolioBacktestAdapterTests(unittest.TestCase):
         self.assertEqual(result['trades'][0]['entry_index'], 2)
         self.assertEqual(result['slippage_status'], 'unavailable_from_XTB_snapshot')
         self.assertFalse(result['costs_complete'])
+
+class PerSignalHoldingPeriodTests(unittest.TestCase):
+    def test_signal_specific_max_holding_overrides_global_default(self):
+        bars = [bar('2026-01-05T10:00:00'), bar('2026-01-05T11:00:00'),
+                bar('2026-01-05T12:00:00'), bar('2026-01-05T13:00:00')]
+        result = simulate_portfolio(
+            bars, {0: {'direction': 'LONG', 'stop_loss': 90, 'take_profit': 120,
+                       'max_holding_bars': 1}},
+            PortfolioBacktestTests().profile(), max_bars=10,
+            slippage_bps_per_side=0.0, eod_close=False, weekend_close=False,
+        )
+        self.assertEqual(result['trades'][0]['exit_reason'], 'max_holding')
+        self.assertEqual(result['trades'][0]['bars_held'], 1)

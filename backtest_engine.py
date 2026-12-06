@@ -178,7 +178,8 @@ def simulate_portfolio(bars, signals, cost_profile, *, max_bars=96,
                        eod_close_minute=30, friday_close_hour=21,
                        friday_close_minute=30, rollover_hour_utc=22,
                        triple_rollover_weekday=None, bar_seconds=3600,
-                       initial_equity=1000.0, risk_per_trade_pct=1.0):
+                       initial_equity=1000.0, risk_per_trade_pct=1.0,
+                       position_manager=None):
     """Simulate one instrument with executable BID/ASK fills and account guardrails.
 
     ``signals`` maps a bar index to {direction, stop_loss, take_profit}. Entries
@@ -289,6 +290,7 @@ def simulate_portfolio(bars, signals, cost_profile, *, max_bars=96,
             'rollover_count': position['rollover_count'], 'net_pnl_price': net_pnl,
             'net_r': net_r, 'account_pnl': account_pnl, 'risk_budget': position['risk_budget'],
             'equity_after': equity, 'bars_held': index - position['entry_index'] + 1,
+            'max_holding_bars': position['max_holding_bars'],
             'costs_complete': costs_complete,
             'quote_source': cost_profile.get('quote_source', 'historical BID/ASK bars'),
         })
@@ -321,7 +323,13 @@ def simulate_portfolio(bars, signals, cost_profile, *, max_bars=96,
                 elif target_hit:
                     close_position(index, bar, position['take_profit'], 'take_profit', close_ts)
 
-            if position is not None and index - position['entry_index'] + 1 >= max_bars:
+            if position is not None and position_manager is not None:
+                decision = position_manager(dict(position), index, bar)
+                if decision is not None and getattr(getattr(decision, 'action', None), 'value', None) == 'CLOSE':
+                    raw_exit = quote(bar, 'bid' if direction == 'LONG' else 'ask', 'close')
+                    close_position(index, bar, raw_exit, decision.reason, close_ts)
+
+            if position is not None and index - position['entry_index'] + 1 >= position['max_holding_bars']:
                 raw_exit = quote(bar, 'bid' if direction == 'LONG' else 'ask', 'close')
                 close_position(index, bar, raw_exit, 'max_holding', close_ts)
             if position is not None:
@@ -358,8 +366,12 @@ def simulate_portfolio(bars, signals, cost_profile, *, max_bars=96,
                 continue
             if (direction == 'LONG' and not stop_loss < entry_price < take_profit) or (direction == 'SHORT' and not take_profit < entry_price < stop_loss):
                 continue
+            signal_max_bars = signal.get('max_holding_bars', max_bars)
+            if not isinstance(signal_max_bars, int) or signal_max_bars < 1:
+                raise ValueError('signal max_holding_bars must be a positive integer')
             position = {'direction': direction, 'signal_index': index, 'entry_index': index + 1,
                         'entry_price': entry_price, 'stop_loss': stop_loss, 'take_profit': take_profit,
+                        'max_holding_bars': min(max_bars, signal_max_bars),
                         'risk': risk, 'risk_budget': equity * risk_per_trade_pct / 100.0,
                         'financing_cost': 0.0, 'rollover_count': 0,
                         'last_timestamp': entry_ts}
