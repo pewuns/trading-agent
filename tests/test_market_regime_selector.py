@@ -25,7 +25,7 @@ class MarketRegimeClassificationTests(unittest.TestCase):
     def test_classifies_low_adx_market_as_range(self):
         value = snapshot({'adx': 14, 'atr_pct': 0.4, 'atr_pct_percentile': 0.5,
                           'ema_slope_pct': 0.005, 'trend_score': 0.5,
-                          'bb_width_pct': 0.8})
+                          'bb_width_pct': 0.8, 'bb_width_percentile': 0.6})
         self.assertEqual(classify_market_regime(value), 'RANGE')
 
     def test_high_volatility_takes_precedence_over_trend(self):
