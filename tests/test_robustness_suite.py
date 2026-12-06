@@ -27,6 +27,13 @@ class RobustnessSuiteTests(unittest.TestCase):
         self.assertEqual(result['iterations'], 1000)
         self.assertEqual(result, monte_carlo_stress([0.5, -0.4, 0.2, -0.1] * 8, iterations=1000, seed=7))
 
+    def test_monte_carlo_charges_atr_dependent_slippage_on_both_sides(self):
+        quiet = [{'net_r': 0.2, 'atr': 0.1, 'price': 100, 'risk_price': 2}] * 20
+        volatile = [{'net_r': 0.2, 'atr': 2.0, 'price': 100, 'risk_price': 2}] * 20
+        quiet_result = monte_carlo_stress(quiet, iterations=1000, seed=3)
+        volatile_result = monte_carlo_stress(volatile, iterations=1000, seed=3)
+        self.assertLess(volatile_result['expectancy_median_r'], quiet_result['expectancy_median_r'])
+
     def test_dynamic_slippage_increases_with_atr_and_is_capped(self):
         low = atr_dynamic_slippage_bps(atr=0.5, price=100, base_bps=0.2, atr_factor=1, cap_bps=50)
         high = atr_dynamic_slippage_bps(atr=5, price=100, base_bps=0.2, atr_factor=1, cap_bps=50)
