@@ -299,7 +299,9 @@ def run_shadow_cycle(
     if not isinstance(cost_profile, dict):
         raise TypeError('cost_profile must be a dict')
     shadow_execution_options = dict(execution_options or {})
-    shadow_execution_options.setdefault('close_at_end_of_data', False)
+    if shadow_execution_options.get('close_at_end_of_data', False) is not False:
+        raise ValueError('shadow mode must preserve open positions; close_at_end_of_data cannot be enabled')
+    shadow_execution_options['close_at_end_of_data'] = False
 
     context = context or StrategyContext()
     if not isinstance(context, StrategyContext):
