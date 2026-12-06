@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import fcntl
 import hashlib
+import inspect
 import json
 import math
 import os
@@ -70,7 +71,7 @@ def freeze_shadow_selection(
             strategy_id = row.get('oos_strategy_id')
             if (strategy_id in known_ids
                     and row.get('selection_status') in _APPROVED_SELECTION_STATUSES
-                    and row.get('costs_complete', True) is not False):
+                    and row.get('costs_complete') is True):
                 counts[strategy_id] = counts.get(strategy_id, 0) + 1
         winner = max(counts, key=counts.get) if counts else None
         winner_count = counts.get(winner, 0) if winner else 0
@@ -212,7 +213,15 @@ def run_shadow_cycle(
         raise ValueError('instrument is required')
     if not isinstance(selection_by_regime, Mapping):
         raise TypeError('selection_by_regime must be a mapping')
-    selection_map = dict(selection_by_regime.get('selection_by_regime', selection_by_regime))
+    if 'selection_by_regime' not in selection_by_regime or 'manifest_sha256' not in selection_by_regime:
+        raise ValueError('shadow mode requires a frozen selection manifest from freeze_shadow_selection')
+    manifest_payload = dict(selection_by_regime)
+    manifest_sha256 = manifest_payload.pop('manifest_sha256')
+    if _canonical_hash(manifest_payload) != manifest_sha256:
+        raise ValueError('frozen selection manifest hash mismatch')
+    if selection_by_regime.get('deployment_eligible') is not False or selection_by_regime.get('execution_enabled') is not False:
+        raise ValueError('selection manifest must be research-only and execution-disabled')
+    selection_map = dict(selection_by_regime['selection_by_regime'])
     if set(selection_map) - set(SELECTABLE_REGIMES):
         raise ValueError('selection map contains unsupported regimes')
     ids = [getattr(strategy, 'strategy_id', None) for strategy in strategies]
@@ -233,8 +242,13 @@ def run_shadow_cycle(
     versions = dict(strategy_versions or {})
     strategy_version_map = {}
     for strategy in strategies:
+        try:
+            implementation = inspect.getsource(strategy.__class__)
+        except (OSError, TypeError):
+            implementation = f'{strategy.__class__.__module__}.{strategy.__class__.__qualname__}'
         config = {
             'class': f'{strategy.__class__.__module__}.{strategy.__class__.__qualname__}',
+            'implementation_sha256': hashlib.sha256(implementation.encode('utf-8')).hexdigest(),
             'parameters': vars(strategy),
         }
         strategy_version_map[strategy.strategy_id] = versions.get(
@@ -268,7 +282,7 @@ def run_shadow_cycle(
 
     as_of = _utc_iso(snapshot_factory(len(quote_bars) - 1).timestamp)
     timeframe = snapshot_factory(len(quote_bars) - 1).timeframe
-    selector_hash = _canonical_hash(selection_map)
+    selector_hash = manifest_sha256
     data_hash = _canonical_hash([
         {key: bar[key] for key in sorted(bar)} for bar in quote_bars
     ])
