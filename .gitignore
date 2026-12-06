@@ -66,3 +66,7 @@ venv/
 # Append-only per-instrument research ledgers and immutable config archives.
 /research_experiments/
 /strategy_archive/
+
+# Sealed future holdout data and encrypted evaluation results never enter Git.
+/sealed_holdout_vault/
+/.sealed_holdout_vault/
