@@ -609,3 +609,51 @@ Dukascopy spread is a proxy, slippage is not empirically calibrated and XTB
 financing is a static assumption, so incomplete execution costs continue to
 block selection. The M15 report runner records each fold's regime and decision.
 This stage does not activate a live strategy and is not Shadow Mode.
+
+
+### Stage 6 — Strategy Shadow Mode (isolated research ledger)
+
+Stage 6 introduces a separate strategy-level shadow system in `shadow_mode.py`.
+It is intentionally distinct from the existing `AGENT_MODE=shadow`, which
+isolates the legacy signal learner. The new runner consumes only a frozen
+Stage-5 selector manifest and closed BID/ASK history. It runs each selected
+strategy in an independent hypothetical book, gates new entries by the
+point-in-time market regime, continues managing an already-open shadow
+position, and appends `SHADOW_SIGNAL`, `SHADOW_TRADE_CLOSED`,
+`SHADOW_POSITION_SNAPSHOT`, `MARKET_REGIME` and `SHADOW_CYCLE` events to
+an idempotent JSONL ledger.
+
+The selection manifest is produced from the Stage-5 sequential selector
+report, for example:
+
+```bash
+python scripts/freeze_shadow_selection.py \
+  --report walk_forward_reports_multi_strategy/summary.json \
+  --instrument DAX --output shadow_selection_DAX.json
+```
+
+A shadow cycle can then be replayed with:
+
+```bash
+python scripts/run_strategy_shadow.py --market DAX --timeframe 1h \
+  --data-file data/dukascopy/DAX.csv \
+  --selection-manifest shadow_selection_DAX.json
+```
+
+For M15 use `--timeframe 15m` and the M15 Dukascopy data/report. The frozen
+manifest requires at least three observed folds and the same strategy selected
+in at least 75% of observed folds, with explicit `RESEARCH_SELECTED` status and
+`costs_complete=true`. `NO_STRATEGY` and provisional/incomplete-cost folds
+remain in the denominator and cannot qualify. The manifest hash, strategy
+implementation/configuration versions, and historical BID/ASK prefix are
+immutable within a ledger; changes require a new ledger. Repeated cycles are
+idempotent. The ledger is included in the encrypted Actions runtime archive.
+
+This module never imports broker execution clients, sends notifications,
+changes the legacy agent's strategy, or places orders. Its output always has
+`execution_enabled=false` and `deployment_eligible=false`. Current XTB
+spread/slippage gaps mean the current Stage-5 reports may produce an all-
+`NO_STRATEGY` manifest; in that case shadow mode records regimes and no
+hypothetical trades rather than bypassing selector gates. The actual
+observation period starts only after a cost-complete candidate is frozen and
+the separate shadow runner is deliberately scheduled.
