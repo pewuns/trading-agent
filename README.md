@@ -383,6 +383,16 @@ python3 walk_forward_experiment.py --markets 'EUR/USD' 'S&P500' DAX GOLD BITCOIN
 
 In this hybrid research mode, long trades enter at ASK and exit at BID; short trades enter at BID and exit at ASK. financing assumptions from the retained cost table and commission are applied separately. **Slippage and currency conversion are excluded**, so reports explicitly mark transaction costs as incomplete. This is a Dukascopy execution-price proxy with financing assumptions from the retained cost table, not a broker-specific historical execution backtest. The raw `/data/dukascopy/` download directory is ignored by Git and should be retained as a local data artifact rather than committed to source control.
 
+### Old vs new entry-gate walk-forward (2026-12-06)
+
+The paired entry-gate experiment uses the same Dukascopy BID/ASK bars and four expanding OOS folds for both variants. It freezes confidence at 0.60 and compares the deterministic baseline scorer against the same scorer with the production `validate_pullback_entry` gate. Reproduce it with:
+
+```bash
+python walk_forward_experiment.py --markets 'EUR/USD' 'S&P500' DAX GOLD BITCOIN ETHEREUM --bid-ask-dir data/dukascopy --bid-ask-source dukascopy --cost-snapshot cost_assumptions.json --train-size 6000 --validation-size 250 --test-size 1000 --step 6000 --horizon 24 --no-sr --fixed-threshold 0.60 --output-dir walk_forward_reports_old_vs_new_entry_20261206
+```
+
+The report is in `walk_forward_reports_old_vs_new_entry_20261206/RESULTS.md`. This is an entry-gate ablation, not exact parity with the full live strategy: news/macro/Vision, online feature weights, S/R scoring, EOD/weekend exits and daily risk limits are not fully reconstructed. Dukascopy BID/ASK is an external execution proxy; slippage and FX conversion are excluded.
+
 Latest 3-year Dukascopy BID/ASK experiment (2024-01-01 to 2026-12-03): see [`walk_forward_reports_dukascopy_extended_test_20261204/RESULTS.md`](walk_forward_reports_dukascopy_extended_test_20261204/RESULTS.md), using 1,000-bar OOS test windows. The earlier 250-bar test-window sensitivity run is retained in [`walk_forward_reports_dukascopy_20261204/RESULTS.md`](walk_forward_reports_dukascopy_20261204/RESULTS.md). Both include `summary.csv`, full `summary.json`, and a data-quality manifest. Raw quote CSVs remain local and Git-ignored.
 
 ### Empirical execution slippage calibration

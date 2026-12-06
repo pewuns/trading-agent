@@ -1,0 +1,76 @@
+{
+  "provider": "Dukascopy",
+  "source_type": "external CFD/market BID/ASK quote proxy",
+  "timeframe": "1h",
+  "download_period_utc": [
+    "2024-01-01",
+    "2026-12-04"
+  ],
+  "execution": "Long ASK entry/BID exit; short BID entry/ASK exit",
+  "instruments": {
+    "EUR/USD": {
+      "file": "EUR_USD.csv",
+      "bars": 25455,
+      "first_utc": "2024-01-01T00:00:00+00:00",
+      "last_utc": "2026-12-03T23:00:00+00:00",
+      "median_close_spread_bps": 0.3699,
+      "p95_close_spread_bps": 6.3081
+    },
+    "S&P500": {
+      "file": "S_P500.csv",
+      "bars": 25453,
+      "first_utc": "2024-01-01T00:00:00+00:00",
+      "last_utc": "2026-12-03T23:00:00+00:00",
+      "median_close_spread_bps": 0.9171,
+      "p95_close_spread_bps": 1.1679
+    },
+    "DAX": {
+      "file": "DAX.csv",
+      "bars": 25445,
+      "first_utc": "2024-01-01T00:00:00+00:00",
+      "last_utc": "2026-12-03T23:00:00+00:00",
+      "median_close_spread_bps": 1.7244,
+      "p95_close_spread_bps": 4.1261
+    },
+    "GOLD": {
+      "file": "GOLD.csv",
+      "bars": 25452,
+      "first_utc": "2024-01-01T00:00:00+00:00",
+      "last_utc": "2026-12-03T23:00:00+00:00",
+      "median_close_spread_bps": 1.7764,
+      "p95_close_spread_bps": 7.4717
+    },
+    "BITCOIN": {
+      "file": "BITCOIN.csv",
+      "bars": 25613,
+      "first_utc": "2024-01-01T00:00:00+00:00",
+      "last_utc": "2026-12-03T23:00:00+00:00",
+      "median_close_spread_bps": 7.4425,
+      "p95_close_spread_bps": 16.9763
+    },
+    "ETHEREUM": {
+      "file": "ETHEREUM.csv",
+      "bars": 25614,
+      "first_utc": "2024-01-01T00:00:00+00:00",
+      "last_utc": "2026-12-03T23:00:00+00:00",
+      "median_close_spread_bps": 17.8587,
+      "p95_close_spread_bps": 32.3709
+    }
+  },
+  "methodology": {
+    "train_size_rows": 6000,
+    "validation_size_rows": 250,
+    "oos_test_size_rows": 1000,
+    "step_rows": 6000,
+    "embargo_bars": 24,
+    "label_horizon_bars": 24,
+    "fixed_confidence_threshold": 0.6,
+    "folds": 4,
+    "slippage_bps_per_side": null,
+    "commission_bps_per_side": 0.0,
+    "financing": "XTB Standard static daily financing assumptions from cost_assumptions.json; UTC rollover proxy",
+    "fx_conversion": false,
+    "spread": "Embedded in historical BID/ASK execution prices",
+    "strategy_comparison": "Same deterministic baseline direction/scoring and identical OOS folds; new variant adds live validate_pullback_entry gate (two-candle reversal, RSI bounds, SMA20 distance <=1.5 ATR)."
+  }
+}

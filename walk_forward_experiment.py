@@ -390,7 +390,8 @@ def _evaluate(rows, bars, model, threshold, horizon, cost_bps, boundary_index=No
 
 def compare_strategies(bars, *, train_size=1500, validation_size=250, test_size=250,
                        step=1000, lookback=50, horizon=24, min_validation_trades=5,
-                       cost_bps=4.0, embargo_bars=None, include_sr=False, cost_profile=None):
+                       cost_bps=4.0, embargo_bars=None, include_sr=False, cost_profile=None, thresholds=None):
+    thresholds = list(thresholds or DEFAULT_THRESHOLDS)
     rows = build_feature_rows(bars, lookback, horizon, include_sr=include_sr)
     if embargo_bars is None:
         embargo_bars = horizon
@@ -413,7 +414,7 @@ def compare_strategies(bars, *, train_size=1500, validation_size=250, test_size=
         for name, candidate in candidates:
             entry_gate = pullback_entry_gate if name == 'baseline_new_entry' else None
             choices = []
-            for threshold in DEFAULT_THRESHOLDS:
+            for threshold in thresholds:
                 scoring_rows = val_rows
                 if name == 'adaptive':
                     scoring_rows = [{**r, 'features': {k: v for k, v in r['features'].items() if k not in sum(SR_FEATURE_GROUPS.values(), [])}} for r in val_rows]
@@ -453,7 +454,7 @@ def compare_strategies(bars, *, train_size=1500, validation_size=250, test_size=
                 ablated_model = LogisticModel.fit(train_rows)
                 choices = []
                 val_boundary = rows[validation.stop-embargo_bars-1]['index'] if validation.stop-embargo_bars > validation.start+embargo_bars else None
-                for threshold in DEFAULT_THRESHOLDS:
+                for threshold in thresholds:
                     metrics = _evaluate(val_rows, bars, ablated_model, threshold, horizon, cost_bps, val_boundary, cost_profile)
                     if metrics['n_trades'] >= min_validation_trades:
                         choices.append((metrics['expectancy_r'], threshold))
@@ -563,7 +564,7 @@ def fetch_market_bars(market, interval='60m', period='2y'):
 def run_universe(markets=DEFAULT_MARKETS, *, interval='60m', period='2y',
                  train_size=1500, validation_size=250, test_size=250,
                  step=1000, lookback=50, horizon=24, cost_bps=4.0,
-                 min_validation_trades=5, output_dir='walk_forward_reports', cost_profiles=None, assumed_cost_profiles=None, bid_ask_dir=None, bid_ask_source=None):
+                 min_validation_trades=5, output_dir='walk_forward_reports', cost_profiles=None, assumed_cost_profiles=None, bid_ask_dir=None, bid_ask_source=None, include_sr=True, thresholds=None):
     output = Path(output_dir)
     output.mkdir(parents=True, exist_ok=True)
     rows_out = []
@@ -604,8 +605,8 @@ def run_universe(markets=DEFAULT_MARKETS, *, interval='60m', period='2y',
             result = compare_strategies(bars, train_size=train_size,
                 validation_size=validation_size, test_size=test_size, step=step,
                 lookback=lookback, horizon=horizon, cost_bps=cost_profile.get('round_trip_bps', 0.0),
-                min_validation_trades=min_validation_trades, include_sr=True,
-                cost_profile=cost_profile if cost_profile.get('broker') in ('INSTRUMENT_COST_TABLE', 'EXTERNAL_BID_ASK_PROXY') else None)
+                min_validation_trades=min_validation_trades, include_sr=include_sr,
+                cost_profile=cost_profile if cost_profile.get('broker') in ('INSTRUMENT_COST_TABLE', 'EXTERNAL_BID_ASK_PROXY') else None, thresholds=thresholds)
             rows_out.append({'market': market, 'source': source, 'bars': len(bars), 'cost_profile': cost_profile,
                 'baseline': result['baseline'], 'baseline_new_entry': result['baseline_new_entry'], 'adaptive': result['adaptive'],
                 'adaptive_plus_sr': result.get('adaptive_plus_sr', {}),
@@ -660,6 +661,8 @@ def main():
     parser.add_argument('--slippage-bps-per-side', type=float, help='Explicit slippage assumption per instrument; never inferred from volatility')
     parser.add_argument('--min-validation-trades', type=int, default=5)
     parser.add_argument('--output-dir', default='walk_forward_reports')
+    parser.add_argument('--no-sr', action='store_true', help='Skip S/R feature ablation for entry-gate comparisons')
+    parser.add_argument('--fixed-threshold', type=float, help='Use one pre-frozen confidence threshold instead of validation tuning')
     args = parser.parse_args()
     if args.cost_bps < 0:
         parser.error('--cost-bps must be >= 0')
@@ -675,13 +678,13 @@ def main():
         train_size=args.train_size, validation_size=args.validation_size,
         test_size=args.test_size, step=args.step, lookback=args.lookback,
         horizon=args.horizon, cost_bps=args.cost_bps,
-        min_validation_trades=args.min_validation_trades, output_dir=args.output_dir, cost_profiles=profiles,
+        output_dir=args.output_dir, cost_profiles=profiles,
         assumed_cost_profiles=assumed_cost_profiles, bid_ask_dir=args.bid_ask_dir,
-        bid_ask_source=args.bid_ask_source)
+        bid_ask_source=args.bid_ask_source, include_sr=not args.no_sr, thresholds=[args.fixed_threshold] if args.fixed_threshold is not None else None, min_validation_trades=0 if args.fixed_threshold is not None else args.min_validation_trades)
     for row in results:
         print(f"{row['market']}: source={row['source']} bars={row['bars']} error={row['error']}")
         if not row['error']:
-            for strategy in ('baseline','baseline_new_entry','adaptive','adaptive_plus_sr'):
+            for strategy in ('baseline','baseline_new_entry','adaptive') + (('adaptive_plus_sr',) if row.get('adaptive_plus_sr') else ()):
                 m=row[strategy]
                 print(f"  {strategy}: trades={m['n_trades']} expectancy={m['expectancy_r']:.4f}R win={m['win_rate']:.1%} total={m['total_r']:.2f}R")
     print(f"Reports: {args.output_dir}/summary.csv and summary.json")
