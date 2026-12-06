@@ -151,6 +151,35 @@ class ShadowLedger:
             fcntl.flock(stream.fileno(), fcntl.LOCK_UN)
         return appended, len(known)
 
+    def validate_cycle_identity(self, instrument, timeframe, bars, timestamps_by_index,
+                                selector_sha256, strategy_versions):
+        previous = [
+            row for row in self._read_existing()
+            if row.get('event_type') == 'SHADOW_CYCLE'
+            and row.get('instrument') == instrument
+            and row.get('timeframe') == timeframe
+        ]
+        if not previous:
+            return
+        previous.sort(key=lambda row: row.get('as_of', ''))
+        latest = previous[-1]
+        if latest.get('selector_sha256') != selector_sha256:
+            raise ValueError('shadow selector changed; start a new ledger for a new frozen selection')
+        if latest.get('strategy_versions') != strategy_versions:
+            raise ValueError('shadow strategy version changed; start a new ledger for a new frozen version')
+        previous_as_of = latest.get('as_of')
+        matching_index = next(
+            (index for index, timestamp in timestamps_by_index.items()
+             if timestamp == previous_as_of), None,
+        )
+        if matching_index is None:
+            raise ValueError('shadow history no longer contains the previous checkpoint')
+        prefix_hash = _canonical_hash([
+            {key: bar[key] for key in sorted(bar)} for bar in bars[:matching_index + 1]
+        ])
+        if prefix_hash != latest.get('data_sha256'):
+            raise ValueError('historical BID/ASK prefix changed; refusing to rewrite shadow history')
+
     def read(self):
         return self._read_existing()
 
@@ -259,6 +288,7 @@ def run_shadow_cycle(
     tracker = RegimeHysteresis(confirm_bars=hysteresis_confirm_bars)
     regimes_by_index = {}
     index_by_timestamp = {}
+    timestamps_by_index = {}
     for index in range(len(quote_bars)):
         snapshot = snapshot_factory(index)
         if not isinstance(snapshot, MarketSnapshot) or snapshot.instrument != instrument:
@@ -267,6 +297,7 @@ def run_shadow_cycle(
         if timestamp in index_by_timestamp:
             raise ValueError('snapshot timestamps must be unique')
         index_by_timestamp[timestamp] = index
+        timestamps_by_index[index] = timestamp
         regimes_by_index[index] = tracker.update(instrument, classify_market_regime(snapshot))
 
     captured_signals = []
@@ -286,6 +317,11 @@ def run_shadow_cycle(
     data_hash = _canonical_hash([
         {key: bar[key] for key in sorted(bar)} for bar in quote_bars
     ])
+    ledger = ShadowLedger(ledger_path)
+    ledger.validate_cycle_identity(
+        instrument, timeframe, quote_bars, timestamps_by_index,
+        selector_hash, strategy_version_map,
+    )
     cycle_id = cycle_id or _canonical_hash([
         instrument, timeframe, as_of, selector_hash, data_hash,
     ])[:24]
@@ -386,7 +422,6 @@ def run_shadow_cycle(
                             for result in backtest['strategies'].values()),
     )
     events.append(cycle_event)
-    ledger = ShadowLedger(ledger_path)
     appended, total = ledger.append_events(events)
     return {
         'mode': 'STRATEGY_SHADOW',
