@@ -150,6 +150,25 @@ class MultiStrategyBacktestTests(unittest.TestCase):
         self.assertEqual(result['summary']['candidate_a']['folds_evaluated'],
                          result['summary']['candidate_b']['folds_evaluated'])
 
+    def test_walk_forward_attaches_integrated_robustness_diagnostics(self):
+        result = run_multi_strategy_walk_forward(
+            self.bars, 'DAX', [FixedStrategy('robust_candidate')],
+            snapshots_for(self.bars, signal_indices=range(len(self.bars))),
+            self.profile, train_size=6, validation_size=3, test_size=4, step=4,
+            embargo_bars=1, execution_options={'slippage_bps_per_side': 0.0,
+                                                'eod_close': False, 'weekend_close': False},
+        )
+        robustness = result['robustness']['robust_candidate']
+        self.assertIn('wfe', robustness)
+        self.assertEqual(robustness['monte_carlo']['iterations'], 1000)
+        self.assertIn('plateau', robustness)
+        self.assertEqual(robustness['plateau']['status'], 'COMPLETED')
+        self.assertGreater(robustness['plateau']['evaluated_folds'], 0)
+        self.assertTrue(result['methodology']['timestamp_integrity']['pass'])
+        self.assertTrue(result['methodology']['dst_session_checks']['pass'])
+        self.assertNotEqual(robustness['critic']['verdict'], 'PASS')
+        self.assertIn('execution_costs_incomplete', robustness['critic']['reasons'])
+
     def test_no_future_bar_can_be_used_to_generate_a_signal(self):
         class FutureLookingStrategy(FixedStrategy):
             def generate_signal(self, snapshot, context):

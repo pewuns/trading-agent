@@ -48,14 +48,27 @@ class MultiStrategyReportTests(unittest.TestCase):
                         'max_drawdown_r': 3.0, 'win_rate': 0.55,
                         'costs_complete': False,
                     }
-                }
+                },
+                'robustness': {
+                    'candidate': {
+                        'wfe': {'mean_wfe': 0.7, 'pass': True},
+                        'plateau': {'passing_folds': 2, 'evaluated_folds': 4},
+                        'monte_carlo': {'expectancy_p05_r': -0.1, 'max_drawdown_p95_r': 4.0},
+                        'critic': {'verdict': 'REVISE'},
+                    }
+                },
             }
         }
         with tempfile.TemporaryDirectory() as directory:
             write_report(results, {'provider': 'test'}, directory)
             for filename in ('summary.csv', 'summary.json', 'data_manifest.json', 'RESULTS.md'):
                 self.assertTrue((Path(directory) / filename).is_file())
-            self.assertIn('candidate', (Path(directory) / 'RESULTS.md').read_text())
+            report = (Path(directory) / 'RESULTS.md').read_text()
+            self.assertIn('candidate', report)
+            self.assertIn('Robustness Suite', report)
+            self.assertIn('70.0%', report)
+            with (Path(directory) / 'summary.csv').open() as handle:
+                self.assertIn('critic_verdict', next(csv.DictReader(handle)).keys())
 
 
 if __name__ == '__main__':

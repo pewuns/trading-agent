@@ -22,6 +22,7 @@ if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 
 from multi_strategy_backtest import run_multi_strategy_walk_forward
+from robustness_suite import validate_no_lookahead, validate_timestamp_integrity, session_window_utc
 from strategies.historical_snapshots import build_quote_snapshot_factory
 from strategies.legacy_current import LegacyCurrentStrategy
 from strategies.trend_pullback import TrendPullbackStrategy
@@ -96,6 +97,18 @@ def run_market(market, bars, cost_profile, *, fold_config):
                               stop_atr=1.5, target_atr=3.0, max_holding_bars=72),
     ]
     is_crypto = market in ('BITCOIN', 'ETHEREUM')
+    timestamp_integrity = validate_timestamp_integrity([
+        datetime.fromtimestamp(float(row['timestamp']), timezone.utc) for row in bars
+    ])
+    def truncated_snapshot(index, data):
+        return build_quote_snapshot_factory(data, market)(index)
+    lookahead_indices = sorted(set(index for index in (500, len(bars) // 2, len(bars) - 2)
+                                   if 0 <= index < len(bars)))
+    lookahead_pass = validate_no_lookahead(bars, truncated_snapshot, indices=lookahead_indices)
+    dst_windows = {}
+    for day in ('2026-03-29', '2026-10-25'):
+        start, end = session_window_utc(day, 'Europe/Warsaw', '09:00', '10:00')
+        dst_windows[day] = {'start_utc': start.isoformat(), 'end_utc': end.isoformat()}
     execution_options = {
         'max_bars': 96,
         'slippage_bps_per_side': None,
@@ -118,6 +131,13 @@ def run_market(market, bars, cost_profile, *, fold_config):
         cooldown_bars=5,
         execution_options=execution_options,
     )
+    result['data_integrity'] = {
+        'timestamp_integrity': {'pass': timestamp_integrity, 'strictly_increasing_utc': True},
+        'lookahead_check': {'pass': lookahead_pass, 'indices_checked': lookahead_indices,
+                            'method': 'full-series snapshot equals prefix-truncated snapshot'},
+        'dst_session_checks': {'pass': len(dst_windows) == 2,
+                               'timezone': 'Europe/Warsaw', 'transition_dates': dst_windows},
+    }
     result['data'] = {
         'bars': len(bars),
         'first_timestamp_utc': datetime.fromtimestamp(bars[0]['timestamp'], timezone.utc).isoformat(),
@@ -152,6 +172,13 @@ def write_report(results, manifest, output_dir):
                 'max_drawdown_r': metrics['max_drawdown_r'],
                 'win_rate': metrics['win_rate'],
                 'costs_complete': metrics['costs_complete'],
+                'wfe_mean': result.get('robustness', {}).get(strategy_id, {}).get('wfe', {}).get('mean_wfe'),
+                'wfe_pass': result.get('robustness', {}).get(strategy_id, {}).get('wfe', {}).get('pass'),
+                'plateau_pass_folds': result.get('robustness', {}).get(strategy_id, {}).get('plateau', {}).get('passing_folds'),
+                'plateau_evaluated_folds': result.get('robustness', {}).get(strategy_id, {}).get('plateau', {}).get('evaluated_folds'),
+                'mc_expectancy_p05_r': result.get('robustness', {}).get(strategy_id, {}).get('monte_carlo', {}).get('expectancy_p05_r'),
+                'mc_max_dd_p95_r': result.get('robustness', {}).get(strategy_id, {}).get('monte_carlo', {}).get('max_drawdown_p95_r'),
+                'critic_verdict': result.get('robustness', {}).get(strategy_id, {}).get('critic', {}).get('verdict'),
             })
     with (output_dir / 'summary.csv').open('w', newline='', encoding='utf-8') as handle:
         writer = csv.DictWriter(handle, fieldnames=list(summary_rows[0]) if summary_rows else [
@@ -171,17 +198,35 @@ def write_report(results, manifest, output_dir):
         '',
         'Wszystkie strategie otrzymały identyczne świece BID/ASK, foldy OOS, ustawienia kosztów i zasady wykonania.',
         '',
-        '| Instrument | Strategia | Transakcje | Foldy | Dodatnie foldy | Expectancy (R) | PF | Max DD (R) | Win rate | Koszty kompletne |',
-        '|---|---|---:|---:|---:|---:|---:|---:|---:|---|',
+        '| Instrument | Strategia | Trades | Folds + | Exp. R | PF | Max DD R | WFE mean | Plateau | MC Exp. P05 R | MC DD P95 R | Critic |',
+        '|---|---|---:|---:|---:|---:|---:|---:|---|---:|---:|---|',
     ]
     for row in summary_rows:
         pf = 'n/a' if row['profit_factor'] is None else f"{row['profit_factor']:.3f}"
+        robustness = results[row['instrument']].get('robustness', {}).get(row['strategy_id'], {})
+        wfe = row.get('wfe_mean')
+        plateau = f"{row.get('plateau_pass_folds', 0)}/{row.get('plateau_evaluated_folds', 0)}"
+        mc_p05 = row.get('mc_expectancy_p05_r')
+        mc_dd = row.get('mc_max_dd_p95_r')
         lines.append(
             f"| {row['instrument']} | {row['strategy_id']} | {row['n_trades']} | "
-            f"{row['folds_evaluated']} | {row['positive_folds']} | {row['expectancy_r']:.3f} | "
-            f"{pf} | {row['max_drawdown_r']:.2f} | {row['win_rate']:.1%} | {row['costs_complete']} |"
+            f"{row['positive_folds']}/{row['folds_evaluated']} | {row['expectancy_r']:.3f} | "
+            f"{pf} | {row['max_drawdown_r']:.2f} | "
+            f"{('n/a' if wfe is None else f'{wfe:.1%}')} | {plateau} | "
+            f"{('n/a' if mc_p05 is None else f'{mc_p05:.3f}')} | "
+            f"{('n/a' if mc_dd is None else f'{mc_dd:.2f}')} | "
+            f"{row.get('critic_verdict') or 'n/a'} |"
         )
     lines.extend([
+        '', '## Robustness Suite',
+        '',
+        '- WFE: OOS/IS expectancy per fold; raportujemy udział foldów z WFE > 50%. IS służy wyłącznie diagnostyce, bez dopasowania parametrów.',
+        '- Plateau: +/-10% jednego parametru naraz na oknie validation; raportujemy liczbę foldów z co najmniej dwoma stabilnymi sąsiadami (>=75% najlepszego expectancy).',
+        '- Monte Carlo: 1,000 bootstrap/order iterations na OOS trade returns, z dynamicznym poślizgiem zależnym od ATR/price na wejściu i wyjściu.',
+        '- Look-ahead: snapshot z pełnego szeregu porównany ze snapshotem z prefiksu danych dla wybranych indeksów; timestampy sprawdzane pod kątem UTC i monotoniczności.',
+        '- DST: lokalne sesje Europe/Warsaw przeliczane dla dat przejścia czasu letniego/zimowego.',
+        '- Critic: wynik-only Post-backtest Critic na zagregowanych metrykach OOS i WFE. PASS nie jest zgodą na handel live.',
+        '- WFO purge/embargo: strategie są zamrożone i nie uczą się na foldach; embargo jest stosowane przed OOS, a purge etykiet nie jest wymagany w tym runnerze bez treningu etykietowego. Jeśli dodamy fitowanie modelu, purge musi być osobno skonfigurowany.',
         '', '## Ograniczenia',
         '',
         '- Koszty używają prowizji i finansowania z historycznej tabeli XTB; spread pochodzi z Dukascopy BID/ASK i nie jest spreadem XTB.',

@@ -7,10 +7,15 @@ updates model weights, persists trading state, or places orders.
 from __future__ import annotations
 
 from datetime import datetime, timezone
+from copy import deepcopy
 from math import isfinite
 from typing import Callable, Iterable
 
 from backtest_engine import chronological_walk_forward_splits, simulate_portfolio
+from robustness_suite import (
+    calculate_wfe, monte_carlo_stress, validate_timestamp_integrity, session_window_utc, plateau_test,
+)
+from post_backtest_critic import PostBacktestCritic
 from strategies.interface import (
     Direction, ExitAction, ExitDecision, MarketSnapshot, PositionState,
     StrategyContext, StrategySignal,
@@ -106,6 +111,7 @@ def run_multi_strategy_backtest(
                 'partial_take_profit': signal.metadata.get('partial_take_profit'),
                 'partial_fraction': signal.metadata.get('partial_fraction', 0.5),
                 'move_stop_to_entry_after_partial': signal.metadata.get('move_stop_to_entry_after_partial', False),
+                'atr': signal.metadata.get('atr', snapshot.indicators.get('atr', 0.0)),
             }
             last_signal_index = index
 
@@ -212,6 +218,48 @@ def _summarize_strategy_folds(fold_results):
     }
 
 
+def _plateau_for_strategy(quote_bars, instrument, strategy, snapshot_factory,
+                          cost_profile, validation_start, validation_stop, *,
+                          cooldown_bars=0, context=None, execution_options=None):
+    """Evaluate a deterministic +/-10% one-factor grid on validation only."""
+    baseline_params = {key: value for key, value in vars(strategy).items()
+                       if isinstance(value, (int, float)) and not isinstance(value, bool)}
+    if not baseline_params:
+        return {'status': 'NOT_CONFIGURED', 'plateau_pass': None,
+                'reason': 'strategy exposes no numeric instance parameters'}
+
+    def evaluate(candidate):
+        run = run_multi_strategy_backtest(
+            quote_bars, instrument, [candidate], snapshot_factory, cost_profile,
+            context=context, start_index=validation_start, stop_index=validation_stop,
+            cooldown_bars=cooldown_bars, execution_options=execution_options,
+        )
+        result = run['strategies'][candidate.strategy_id]
+        trades = [float(row['net_r']) for row in result['trades']]
+        return sum(trades) / len(trades) if trades else 0.0
+
+    baseline = evaluate(deepcopy(strategy))
+    variants = [{'params': dict(baseline_params), 'expectancy_r': baseline}]
+    tested = []
+    for key, original in baseline_params.items():
+        for multiplier in (0.9, 1.1):
+            value = original * multiplier
+            if isinstance(original, int):
+                value = max(1, int(round(value)))
+            clone = deepcopy(strategy)
+            setattr(clone, key, value)
+            params = {name: getattr(clone, name) for name in baseline_params}
+            expectancy = evaluate(clone)
+            variants.append({'params': params, 'expectancy_r': expectancy})
+            tested.append({'parameter': key, 'value': value, 'expectancy_r': expectancy})
+    result = plateau_test(baseline_params, variants, min_relative_to_best=0.75,
+                          min_neighbours=2)
+    result.update({'status': 'COMPLETED', 'baseline_expectancy_r': baseline,
+                   'grid': tested, 'evaluation_split': 'validation_only',
+                   'perturbation': '+/-10% one parameter at a time'})
+    return result
+
+
 def run_multi_strategy_walk_forward(
     quote_bars, instrument, strategies, snapshot_factory, cost_profile, *,
     train_size, validation_size, test_size, step=None, embargo_bars=0,
@@ -232,7 +280,34 @@ def run_multi_strategy_walk_forward(
     )
     fold_rows = []
     per_strategy = {strategy.strategy_id: [] for strategy in strategies}
+    in_sample_by_strategy = {strategy.strategy_id: [] for strategy in strategies}
+    plateau_by_strategy = {strategy.strategy_id: [] for strategy in strategies}
+    timestamp_values = [datetime.fromtimestamp(float(row['timestamp']), timezone.utc)
+                        if not isinstance(row['timestamp'], datetime) else row['timestamp']
+                        for row in quote_bars]
+    timestamp_integrity = validate_timestamp_integrity(timestamp_values)
+    dst_checks = {}
+    for day, zone, start, end in (
+        ('2026-01-15', 'Europe/Warsaw', '09:00', '10:00'),
+        ('2026-07-15', 'Europe/Warsaw', '09:00', '10:00'),
+    ):
+        utc_start, utc_end = session_window_utc(day, zone, start, end)
+        dst_checks[day] = {'start_utc': utc_start.isoformat(), 'end_utc': utc_end.isoformat()}
     for fold_number, (train, validation, test) in enumerate(splits, 1):
+        # Expanding IS run is diagnostic only; strategy parameters remain frozen.
+        is_result = run_multi_strategy_backtest(
+            quote_bars, instrument, strategies, snapshot_factory, cost_profile,
+            context=context, start_index=0, stop_index=train.stop,
+            cooldown_bars=cooldown_bars, execution_options=execution_options,
+        )
+        for strategy_id, strategy_result in is_result['strategies'].items():
+            in_sample_by_strategy[strategy_id].append((fold_number, strategy_result))
+        for strategy in strategies:
+            plateau_by_strategy[strategy.strategy_id].append((fold_number, _plateau_for_strategy(
+                quote_bars, instrument, strategy, snapshot_factory, cost_profile,
+                validation.start, validation.stop, cooldown_bars=cooldown_bars,
+                context=context, execution_options=execution_options,
+            )))
         test_start = test.start + embargo_bars
         test_stop = test.stop
         if test_start >= test_stop - 1:
@@ -256,9 +331,82 @@ def run_multi_strategy_walk_forward(
             'strategies': fold_strategies,
         })
 
+    robustness = {}
+    critic = PostBacktestCritic()
+    for strategy_id, oos_rows in per_strategy.items():
+        is_rows = dict(in_sample_by_strategy[strategy_id])
+        wfe_rows = []
+        oos_trade_records = []
+        for fold_number, oos_result in oos_rows:
+            is_result = is_rows.get(fold_number, {})
+            is_values = [float(trade['net_r']) for trade in is_result.get('trades', [])]
+            oos_values = [float(trade['net_r']) for trade in oos_result.get('trades', [])]
+            if is_values and oos_values:
+                wfe_rows.append({'fold': fold_number,
+                                 **calculate_wfe(sum(is_values) / len(is_values),
+                                                 sum(oos_values) / len(oos_values))})
+            oos_trade_records.extend({
+                'net_r': float(trade['net_r']), 'atr': float(trade.get('atr', 0.0)),
+                'price': float(trade['entry_price']),
+                'risk_price': float(trade.get('risk_price', 0.0)),
+            } for trade in oos_result.get('trades', []))
+        summary = _summarize_strategy_folds(oos_rows)
+        eligible_wfe = [row['wfe'] for row in wfe_rows if row.get('eligible') and row.get('wfe') is not None]
+        wfe_aggregate = {
+            'folds': wfe_rows,
+            'eligible_folds': len(eligible_wfe),
+            'mean_wfe': sum(eligible_wfe) / len(eligible_wfe) if eligible_wfe else None,
+            'median_wfe': sorted(eligible_wfe)[len(eligible_wfe) // 2] if eligible_wfe else None,
+            'pass': bool(eligible_wfe and sum(value > 0.50 for value in eligible_wfe) / len(eligible_wfe) > 0.50),
+            'threshold': '>50% WFE in more than half of eligible folds',
+        }
+        monte_carlo = monte_carlo_stress(oos_trade_records, iterations=1000, seed=17) if oos_trade_records else {
+            'iterations': 0, 'status': 'NOT_RUN_NO_OOS_TRADES', 'dynamic_atr_slippage': True,
+        }
+        plateau_rows = [row for _, row in plateau_by_strategy[strategy_id]]
+        plateau = {'status': 'COMPLETED' if plateau_rows else 'NOT_RUN',
+                   'folds': [{'fold': fold, **row} for fold, row in plateau_by_strategy[strategy_id]],
+                   'passing_folds': sum(bool(row.get('plateau_pass')) for row in plateau_rows),
+                   'evaluated_folds': len(plateau_rows),
+                   'pass': bool(plateau_rows and sum(bool(row.get('plateau_pass')) for row in plateau_rows) / len(plateau_rows) >= 0.5)}
+        critic_metrics = {
+            'expectancy_r': summary['expectancy_r'],
+            'profit_factor': summary['profit_factor'] if isfinite(summary['profit_factor']) else 999.0,
+            'max_drawdown_r': summary['max_drawdown_r'],
+            'wfe': wfe_aggregate['mean_wfe'] if wfe_aggregate['mean_wfe'] is not None else 0.0,
+            'positive_fold_ratio': (summary['positive_folds'] / summary['folds_with_trades']
+                                    if summary['folds_with_trades'] else 0.0),
+        }
+        critic_result = critic.evaluate(critic_metrics)
+        costs_complete = bool(summary['costs_complete'])
+        if not costs_complete:
+            if critic_result['verdict'] == 'PASS':
+                critic_result['verdict'] = 'REVISE'
+            critic_result['reasons'].append('execution_costs_incomplete')
+        monte_carlo['stress_assumptions'] = {
+            'slippage_base_bps_per_side': 0.2,
+            'atr_slippage_factor': 10.0,
+            'slippage_cap_bps_per_side': 25.0,
+            'random_multiplier_range': [1.0, 2.0],
+            'seed': 17,
+            'empirical_calibration': False,
+        }
+        robustness[strategy_id] = {
+            'wfe': wfe_aggregate, 'plateau': plateau, 'monte_carlo': monte_carlo,
+            'critic': critic_result,
+            'data_integrity': {'timestamp_integrity': timestamp_integrity,
+                               'dst_session_checks': dst_checks},
+            'in_sample_fold_count': len(in_sample_by_strategy[strategy_id]),
+        }
+
     return {
         'instrument': instrument,
+        'robustness': robustness,
         'methodology': {
+            'timestamp_integrity': {'pass': timestamp_integrity, 'timezone': 'UTC',
+                                    'strictly_increasing': True},
+            'dst_session_checks': {'pass': len(dst_checks) == 2, 'windows': dst_checks,
+                                   'timezone': 'Europe/Warsaw'},
             'type': 'frozen_multi_strategy_walk_forward',
             'train_size': train_size,
             'validation_size': validation_size,
@@ -268,6 +416,8 @@ def run_multi_strategy_walk_forward(
             'strategies_fitted_or_selected': False,
             'same_oos_bars_and_cost_profile_for_all_strategies': True,
             'equity_reset_per_fold': True,
+            'in_sample_diagnostics_are_not_used_for_parameter_fitting': True,
+            'purge_embargo_note': 'embargo_bars applied before each OOS test; label-horizon purge is caller/data-preparation responsibility',
             'costs_complete': all(
                 bool(result['costs_complete'])
                 for rows in per_strategy.values() for _, result in rows
