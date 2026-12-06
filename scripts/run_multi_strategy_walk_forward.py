@@ -262,14 +262,15 @@ def write_report(results, manifest, output_dir):
         '- Kryteria: min. 30 transakcji, min. 3 aktywne foldy, >=60% dodatnich foldów, dodatnia jednostronna granica t-Studenta expectancy, DD <=20R, kompletne koszty oraz WFE >50% w ponad połowie min. 3 kwalifikujących się foldów.',
         '- TRANSITION/UNKNOWN zawsze daje NO_STRATEGY; brak spełnienia kryteriów również daje NO_STRATEGY.',
         '- Decyzja dla foldu jest ustalana na pierwszym barze OOS; bieżący fold nie bierze udziału w wyborze.',
-        ...Object.entries(results).flatMap(([market, item]) => {
-            const selector = item.get('regime_selector', {});
-            const rows = selector.get('selections', []);
-            return [
-                `- ${market}: NO_STRATEGY w ${selector.get('no_strategy_folds', rows.length)}/${rows.length} foldach.`,
-                ...rows.map(row => `  - Fold ${row['fold']}: ${row['market_regime']} → ${row['oos_strategy_id'] or 'NO_STRATEGY'} (${row['selection_status']}).`)
-            ];
-        }),
+    ])
+    for market, item in results.items():
+        selector = item.get('regime_selector', {})
+        rows = selector.get('selections', [])
+        lines.append(f"- {market}: NO_STRATEGY w {selector.get('no_strategy_folds', len(rows))}/{len(rows)} foldach.")
+        for row in rows:
+            selected = row.get('oos_strategy_id') or 'NO_STRATEGY'
+            lines.append(f"  - Fold {row['fold']}: {row['market_regime']} → {selected} ({row['selection_status']}).")
+    lines.extend([
         '', '## Robustness Suite',
         '',
         '- WFE: OOS/IS expectancy per fold; tabela pokazuje medianę i liczbę eligible folds. WFE pass ratio to udział eligible folds z WFE > 50%; Critic wymaga pass ratio > 50%. Nie używamy średniej ilorazów jako bramki, bo małe IS expectancy może sztucznie zawyżać średnią.',
