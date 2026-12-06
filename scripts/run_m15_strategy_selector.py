@@ -22,6 +22,7 @@ from strategies.historical_snapshots import build_quote_snapshot_factory
 from strategies.legacy_current import LegacyCurrentStrategy
 from strategies.trend_pullback import TrendPullbackStrategy
 from strategies.mean_reversion_trend import MeanReversionTrendM15Strategy
+from research_tracking import record_walk_forward_research, file_fingerprint, current_source_revision
 from scripts.run_multi_strategy_walk_forward import (
     MARKETS, REQUIRED_FIELDS, load_cost_profile, market_filename,
 )
@@ -110,6 +111,11 @@ def run_market(market, bars, cost_profile, *, fold_config, require_volume=True):
         'source': 'Dukascopy external BID/ASK CFD proxy',
     }
     selector['execution_options'] = execution_options
+    selector['strategy_definitions'] = [
+        {'strategy_id': strategy.strategy_id,
+         'parameters': {key: value for key, value in vars(strategy).items() if key != 'strategy_id'}}
+        for strategy in strategies
+    ]
     return selector
 
 
@@ -213,9 +219,14 @@ def main():
         cost = load_cost_profile(market, args.cost_config)
         result = run_market(market, bars, cost, fold_config=fold_config,
                             require_volume=not args.disable_volume_filter)
+        tracking = record_walk_forward_research(
+            market, result['strategy_definitions'], result, file_fingerprint(path),
+            current_source_revision(),
+        )
+        result['research_tracking'] = tracking
         results[market] = result
         manifest['markets'][market] = result['data']
-        print(f"{market}: bars={len(bars)}, selector_NO_STRATEGY_folds={result['no_strategy_folds']}/{len(result['selections'])}")
+        print(f"{market}: bars={len(bars)}, logged {tracking['fold_trials_recorded']} fold trials, selector_NO_STRATEGY_folds={result['no_strategy_folds']}/{len(result['selections'])}")
     write_report(results, manifest, args.output_dir)
     print(f"Report saved to {args.output_dir}")
 

@@ -13,7 +13,7 @@ Lista kontrolna rzeczy celowo odłożonych na późniejszy etap. Nie traktować 
 - [ ] Zmierzyć wpływ opóźnienia feedu, rozjazdu timestampów i dostępności BID/ASK na wykonanie.
 
 ## Silnik i walidacja strategii
-- [ ] Zbudować nietknięty, późniejszy holdout po zamrożeniu strategii, progów i kosztów.
+- [ ] Zbudować nietknięty, późniejszy holdout po zamrożeniu strategii, progów i kosztów; agent-visible Experiment Log blokuje już `sealed_holdout`, ale osobny evaluator/vault jeszcze nie istnieje.
 - [ ] Wykonać analizę wrażliwości na poślizg (per side), spread, finansowanie, opóźnienie wejścia i gorsze wykonanie stopów.
 - [ ] Sprawdzić stabilność wyników przy różnych długościach OOS, liczbie foldów i horyzontach; raportować rozrzut foldów, nie tylko agregat.
 - [ ] Dodać testy intrabar SL/TP dla świec 1H, luk, częściowego wykonania i konfliktu z zamknięciem sesji.
@@ -79,3 +79,15 @@ Lista kontrolna rzeczy celowo odłożonych na późniejszy etap. Nie traktować 
 - [ ] Powtórzyć test po pozyskaniu rzeczywistych kosztów XTB (spread/slippage) i na późniejszym, nietkniętym holdoucie.
 
 | 2026-12-06 | M15 selector + mean reversion candidate | 480,477 M15 BID/ASK bars / 6 markets; 111 OOS folds. Selector `NO_STRATEGY` in all folds. Mean-reversion candidate S&P500 +0.192R / PF1.577, but only 9 trades; not statistically sufficient. Current proxy and trend pullback negative on all six. Costs incomplete; no production activation. | `walk_forward_reports_m15_selector_20261206/RESULTS.md`; `mean_reversion_trend_m15_v1` |
+
+
+## Etap 1 — Research Registry (2026-12-06)
+- [x] Append-only Experiment Log per instrument: agregaty strategii i wszystkie foldy z runnerów 1H/M15; statusy obejmują również rejected/failed/cancelled.
+- [x] Deduplikacja `experiment_id`, walidacja timezone-aware timestamp i SHA-256 fingerprintu danych.
+- [x] Immutable Strategy Archive per instrument, z parametrami, config hash, wersją, source experiment i source revision.
+- [x] Blokada zapisu wyników `sealed_holdout` do rejestru widocznego dla agentów.
+- [x] Runtime ledgers objęte zaszyfrowanym Actions cache; katalogi ignorowane przez Git.
+- [ ] Podłączyć rejestr do generowania hipotez, iteracji Reject/Revise oraz ręcznych eksperymentów; obecny etap rejestruje automatyczne runy WFO 1H/M15.
+- [ ] Zbudować osobny sealed holdout vault/evaluator z kontrolą dostępu i jednorazowym ujawnianiem wyników.
+
+| 2026-12-06 | Research Registry stage 1 | Dodano Experiment Log i per-instrument Strategy Archive; oba runner'y WFO zapisują aggregate + każdy fold, wraz z SHA-256 dataset fingerprint i source revision. Holdout results rejected by agent-visible log. | `experiment_log.py`, `strategy_archive.py`, `research_tracking.py` |

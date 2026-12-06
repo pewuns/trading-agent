@@ -112,7 +112,7 @@ jobs:
           api_usage.json price_request_cache.json \
           data_fetch_errors.jsonl near_miss_log.jsonl near_miss_log_summary.jsonl \
           shadow_near_miss_log.jsonl shadow_near_miss_log_summary.jsonl \
-          shadow_scoring_log_summary.jsonl
+          shadow_scoring_log_summary.jsonl research_experiments strategy_archive
         rm -f .runtime-state.enc .runtime-state.mac
         openssl enc -aes-256-cbc -pbkdf2 -iter 200000 -md sha256 -salt -pass env:STATE_ENCRYPTION_KEY \
           -in .runtime-state.tar.gz -out .runtime-state.enc

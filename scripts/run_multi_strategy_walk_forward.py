@@ -25,6 +25,7 @@ from multi_strategy_backtest import run_multi_strategy_walk_forward
 from strategies.historical_snapshots import build_quote_snapshot_factory
 from strategies.legacy_current import LegacyCurrentStrategy
 from strategies.trend_pullback import TrendPullbackStrategy
+from research_tracking import record_walk_forward_research, file_fingerprint, current_source_revision
 
 MARKETS = ('EUR/USD', 'S&P500', 'DAX', 'GOLD', 'BITCOIN', 'ETHEREUM')
 REQUIRED_FIELDS = (
@@ -125,6 +126,11 @@ def run_market(market, bars, cost_profile, *, fold_config):
         'source': 'Dukascopy external BID/ASK CFD proxy',
     }
     result['execution_options'] = execution_options
+    result['strategy_definitions'] = [
+        {'strategy_id': strategy.strategy_id,
+         'parameters': {key: value for key, value in vars(strategy).items() if key != 'strategy_id'}}
+        for strategy in strategies
+    ]
     return result
 
 
@@ -221,12 +227,17 @@ def main():
         bars = load_quote_csv(path)
         profile = load_cost_profile(market, args.cost_config)
         result = run_market(market, bars, profile, fold_config=fold_config)
+        tracking = record_walk_forward_research(
+            market, result['strategy_definitions'], result, file_fingerprint(path),
+            current_source_revision(),
+        )
+        result['research_tracking'] = tracking
         all_results[market] = result
         market_manifest[market] = {
             'path': str(path), 'bars': len(bars), **result['data'],
             'cost_profile': profile,
         }
-        print(f"{market}: {len(bars)} bars; " + '; '.join(
+        print(f"{market}: {len(bars)} bars; logged {tracking['fold_trials_recorded']} fold trials; " + '; '.join(
             f"{key}={value['n_trades']} trades, expectancy={value['expectancy_r']:.3f}R"
             for key, value in result['summary'].items()
         ))
