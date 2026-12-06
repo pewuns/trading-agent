@@ -58,6 +58,14 @@ class MultiStrategyReportTests(unittest.TestCase):
                         'critic': {'verdict': 'REVISE'},
                     }
                 },
+                'regime_selector': {
+                    'no_strategy_folds': 1,
+                    'selections': [{
+                        'fold': 1, 'market_regime': 'TREND',
+                        'oos_strategy_id': None, 'selection_status': 'NO_STRATEGY',
+                        'costs_complete': False, 'oos_regime_result': None,
+                    }],
+                },
             }
         }
         with tempfile.TemporaryDirectory() as directory:
@@ -67,12 +75,21 @@ class MultiStrategyReportTests(unittest.TestCase):
             report = (Path(directory) / 'RESULTS.md').read_text()
             self.assertIn('candidate', report)
             self.assertIn('Robustness Suite', report)
+            self.assertIn('Regime-aware Strategy Selector', report)
+            self.assertIn('NO_STRATEGY w 1/1 foldach', report)
             self.assertIn('70.0%', report)
             self.assertIn('75.0%', report)
             with (Path(directory) / 'summary.csv').open() as handle:
                 row = next(csv.DictReader(handle))
                 self.assertIn('critic_verdict', row.keys())
                 self.assertEqual(row['wfe_eligible_folds'], '4')
+                self.assertEqual(row['market_regime'], 'ALL')
+                selection_row = next(csv.DictReader(handle)) if False else None
+            with (Path(directory) / 'summary.csv').open() as handle:
+                csv_rows = list(csv.DictReader(handle))
+                self.assertEqual(csv_rows[1]['strategy_id'], 'REGIME_SELECTION')
+                self.assertEqual(csv_rows[1]['market_regime'], 'TREND')
+                self.assertEqual(csv_rows[1]['selected_strategy_id'], 'NO_STRATEGY')
 
 
 if __name__ == '__main__':
