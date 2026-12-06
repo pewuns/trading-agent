@@ -140,7 +140,8 @@
             "mean_wfe": null,
             "median_wfe": null,
             "pass": false,
-            "threshold": ">50% WFE in more than half of eligible folds"
+            "threshold": "WFE > 50% in more than 50% of eligible folds",
+            "pass_ratio": null
           },
           "plateau": {
             "status": "COMPLETED",
@@ -1046,15 +1047,17 @@
               "expectancy_r": -0.14472954353363407,
               "profit_factor": 0.7819495914937707,
               "max_drawdown_r": 164.5832186810768,
-              "wfe": 0.0,
               "positive_fold_ratio": 0.25
             },
-            "missing_metrics": [],
+            "missing_metrics": [
+              "wfe",
+              "wfe_pass_ratio"
+            ],
             "thresholds": {
               "min_expectancy_r": 0.0,
               "min_profit_factor": 1.0,
               "max_drawdown_r": 20.0,
-              "min_wfe": 0.5,
+              "min_wfe_pass_ratio": 0.5,
               "min_positive_fold_ratio": 0.5,
               "hard_drawdown_r": 30.0,
               "hard_min_profit_factor": 0.5,
@@ -1213,7 +1216,8 @@
             "mean_wfe": null,
             "median_wfe": null,
             "pass": false,
-            "threshold": ">50% WFE in more than half of eligible folds"
+            "threshold": "WFE > 50% in more than 50% of eligible folds",
+            "pass_ratio": null
           },
           "plateau": {
             "status": "COMPLETED",
@@ -2279,15 +2283,17 @@
               "expectancy_r": -0.0700335842849175,
               "profit_factor": 0.8848266449830949,
               "max_drawdown_r": 49.93240433309685,
-              "wfe": 0.0,
               "positive_fold_ratio": 0.375
             },
-            "missing_metrics": [],
+            "missing_metrics": [
+              "wfe",
+              "wfe_pass_ratio"
+            ],
             "thresholds": {
               "min_expectancy_r": 0.0,
               "min_profit_factor": 1.0,
               "max_drawdown_r": 20.0,
-              "min_wfe": 0.5,
+              "min_wfe_pass_ratio": 0.5,
               "min_positive_fold_ratio": 0.5,
               "hard_drawdown_r": 30.0,
               "hard_min_profit_factor": 0.5,
@@ -2317,7 +2323,8 @@
             "mean_wfe": null,
             "median_wfe": null,
             "pass": false,
-            "threshold": ">50% WFE in more than half of eligible folds"
+            "threshold": "WFE > 50% in more than 50% of eligible folds",
+            "pass_ratio": null
           },
           "plateau": {
             "status": "COMPLETED",
@@ -3224,15 +3231,17 @@
               "expectancy_r": -0.3948908189794584,
               "profit_factor": 0.4076637715308125,
               "max_drawdown_r": 1.184672456938375,
-              "wfe": 0.0,
               "positive_fold_ratio": 0.0
             },
-            "missing_metrics": [],
+            "missing_metrics": [
+              "wfe",
+              "wfe_pass_ratio"
+            ],
             "thresholds": {
               "min_expectancy_r": 0.0,
               "min_profit_factor": 1.0,
               "max_drawdown_r": 20.0,
-              "min_wfe": 0.5,
+              "min_wfe_pass_ratio": 0.5,
               "min_positive_fold_ratio": 0.5,
               "hard_drawdown_r": 30.0,
               "hard_min_profit_factor": 0.5,
@@ -57701,7 +57710,8 @@
             "mean_wfe": null,
             "median_wfe": null,
             "pass": false,
-            "threshold": ">50% WFE in more than half of eligible folds"
+            "threshold": "WFE > 50% in more than 50% of eligible folds",
+            "pass_ratio": null
           },
           "plateau": {
             "status": "COMPLETED",
@@ -58499,15 +58509,17 @@
               "expectancy_r": -0.05181513416148878,
               "profit_factor": 0.9169002384851352,
               "max_drawdown_r": 70.99240502764457,
-              "wfe": 0.0,
               "positive_fold_ratio": 0.14285714285714285
             },
-            "missing_metrics": [],
+            "missing_metrics": [
+              "wfe",
+              "wfe_pass_ratio"
+            ],
             "thresholds": {
               "min_expectancy_r": 0.0,
               "min_profit_factor": 1.0,
               "max_drawdown_r": 20.0,
-              "min_wfe": 0.5,
+              "min_wfe_pass_ratio": 0.5,
               "min_positive_fold_ratio": 0.5,
               "hard_drawdown_r": 30.0,
               "hard_min_profit_factor": 0.5,
@@ -58650,7 +58662,8 @@
             "mean_wfe": null,
             "median_wfe": null,
             "pass": false,
-            "threshold": ">50% WFE in more than half of eligible folds"
+            "threshold": "WFE > 50% in more than 50% of eligible folds",
+            "pass_ratio": null
           },
           "plateau": {
             "status": "COMPLETED",
@@ -59588,15 +59601,17 @@
               "expectancy_r": -0.027236599989968885,
               "profit_factor": 0.9558348129447654,
               "max_drawdown_r": 30.73933166280288,
-              "wfe": 0.0,
               "positive_fold_ratio": 0.42857142857142855
             },
-            "missing_metrics": [],
+            "missing_metrics": [
+              "wfe",
+              "wfe_pass_ratio"
+            ],
             "thresholds": {
               "min_expectancy_r": 0.0,
               "min_profit_factor": 1.0,
               "max_drawdown_r": 20.0,
-              "min_wfe": 0.5,
+              "min_wfe_pass_ratio": 0.5,
               "min_positive_fold_ratio": 0.5,
               "hard_drawdown_r": 30.0,
               "hard_min_profit_factor": 0.5,
@@ -59680,10 +59695,11 @@
               }
             ],
             "eligible_folds": 5,
-            "mean_wfe": 18.42903220337636,
+            "mean_wfe": 18.429032203376362,
             "median_wfe": -2.787123116279286,
             "pass": false,
-            "threshold": ">50% WFE in more than half of eligible folds"
+            "threshold": "WFE > 50% in more than 50% of eligible folds",
+            "pass_ratio": 0.4
           },
           "plateau": {
             "status": "COMPLETED",
@@ -60474,13 +60490,15 @@
           "critic": {
             "verdict": "REVISE",
             "reasons": [
+              "wfe_pass_ratio_not_above_50_percent",
               "execution_costs_incomplete"
             ],
             "observed_metrics": {
               "expectancy_r": 0.1922308439454403,
               "profit_factor": 1.576692531836321,
               "max_drawdown_r": 2.0,
-              "wfe": 18.42903220337636,
+              "wfe": -2.787123116279286,
+              "wfe_pass_ratio": 0.4,
               "positive_fold_ratio": 0.5714285714285714
             },
             "missing_metrics": [],
@@ -60488,7 +60506,7 @@
               "min_expectancy_r": 0.0,
               "min_profit_factor": 1.0,
               "max_drawdown_r": 20.0,
-              "min_wfe": 0.5,
+              "min_wfe_pass_ratio": 0.5,
               "min_positive_fold_ratio": 0.5,
               "hard_drawdown_r": 30.0,
               "hard_min_profit_factor": 0.5,
@@ -110281,7 +110299,8 @@
             "mean_wfe": null,
             "median_wfe": null,
             "pass": false,
-            "threshold": ">50% WFE in more than half of eligible folds"
+            "threshold": "WFE > 50% in more than 50% of eligible folds",
+            "pass_ratio": null
           },
           "plateau": {
             "status": "COMPLETED",
@@ -111079,15 +111098,17 @@
               "expectancy_r": -0.16954883549781413,
               "profit_factor": 0.7456171400859124,
               "max_drawdown_r": 166.23528407065214,
-              "wfe": 0.0,
               "positive_fold_ratio": 0.21428571428571427
             },
-            "missing_metrics": [],
+            "missing_metrics": [
+              "wfe",
+              "wfe_pass_ratio"
+            ],
             "thresholds": {
               "min_expectancy_r": 0.0,
               "min_profit_factor": 1.0,
               "max_drawdown_r": 20.0,
-              "min_wfe": 0.5,
+              "min_wfe_pass_ratio": 0.5,
               "min_positive_fold_ratio": 0.5,
               "hard_drawdown_r": 30.0,
               "hard_min_profit_factor": 0.5,
@@ -111230,7 +111251,8 @@
             "mean_wfe": -4.140660491228655,
             "median_wfe": -4.140660491228655,
             "pass": false,
-            "threshold": ">50% WFE in more than half of eligible folds"
+            "threshold": "WFE > 50% in more than 50% of eligible folds",
+            "pass_ratio": 0.0
           },
           "plateau": {
             "status": "COMPLETED",
@@ -112169,6 +112191,7 @@
               "profit_factor": 0.9020979260440575,
               "max_drawdown_r": 38.75904304835958,
               "wfe": -4.140660491228655,
+              "wfe_pass_ratio": 0.0,
               "positive_fold_ratio": 0.2857142857142857
             },
             "missing_metrics": [],
@@ -112176,7 +112199,7 @@
               "min_expectancy_r": 0.0,
               "min_profit_factor": 1.0,
               "max_drawdown_r": 20.0,
-              "min_wfe": 0.5,
+              "min_wfe_pass_ratio": 0.5,
               "min_positive_fold_ratio": 0.5,
               "hard_drawdown_r": 30.0,
               "hard_min_profit_factor": 0.5,
@@ -112231,7 +112254,8 @@
             "mean_wfe": null,
             "median_wfe": null,
             "pass": false,
-            "threshold": ">50% WFE in more than half of eligible folds"
+            "threshold": "WFE > 50% in more than 50% of eligible folds",
+            "pass_ratio": null
           },
           "plateau": {
             "status": "COMPLETED",
@@ -113022,24 +113046,27 @@
           "critic": {
             "verdict": "REVISE",
             "reasons": [
+              "missing_wfe",
+              "missing_wfe_pass_ratio",
               "expectancy_not_positive",
               "profit_factor_not_above_one",
-              "wfe_not_above_50_percent",
               "execution_costs_incomplete"
             ],
             "observed_metrics": {
               "expectancy_r": -0.04414837554967007,
               "profit_factor": 0.8675548733509898,
               "max_drawdown_r": 1.0,
-              "wfe": 0.0,
               "positive_fold_ratio": 0.6666666666666666
             },
-            "missing_metrics": [],
+            "missing_metrics": [
+              "wfe",
+              "wfe_pass_ratio"
+            ],
             "thresholds": {
               "min_expectancy_r": 0.0,
               "min_profit_factor": 1.0,
               "max_drawdown_r": 20.0,
-              "min_wfe": 0.5,
+              "min_wfe_pass_ratio": 0.5,
               "min_positive_fold_ratio": 0.5,
               "hard_drawdown_r": 30.0,
               "hard_min_profit_factor": 0.5,
@@ -163570,7 +163597,8 @@
             "mean_wfe": null,
             "median_wfe": null,
             "pass": false,
-            "threshold": ">50% WFE in more than half of eligible folds"
+            "threshold": "WFE > 50% in more than 50% of eligible folds",
+            "pass_ratio": null
           },
           "plateau": {
             "status": "COMPLETED",
@@ -164422,15 +164450,17 @@
               "expectancy_r": -0.10192155104653579,
               "profit_factor": 0.8401579683865305,
               "max_drawdown_r": 108.82371902273974,
-              "wfe": 0.0,
               "positive_fold_ratio": 0.13333333333333333
             },
-            "missing_metrics": [],
+            "missing_metrics": [
+              "wfe",
+              "wfe_pass_ratio"
+            ],
             "thresholds": {
               "min_expectancy_r": 0.0,
               "min_profit_factor": 1.0,
               "max_drawdown_r": 20.0,
-              "min_wfe": 0.5,
+              "min_wfe_pass_ratio": 0.5,
               "min_positive_fold_ratio": 0.5,
               "hard_drawdown_r": 30.0,
               "hard_min_profit_factor": 0.5,
@@ -164581,7 +164611,8 @@
             "mean_wfe": null,
             "median_wfe": null,
             "pass": false,
-            "threshold": ">50% WFE in more than half of eligible folds"
+            "threshold": "WFE > 50% in more than 50% of eligible folds",
+            "pass_ratio": null
           },
           "plateau": {
             "status": "COMPLETED",
@@ -165583,15 +165614,17 @@
               "expectancy_r": -0.10206866262959588,
               "profit_factor": 0.8372392111265895,
               "max_drawdown_r": 63.095985292550296,
-              "wfe": 0.0,
               "positive_fold_ratio": 0.2
             },
-            "missing_metrics": [],
+            "missing_metrics": [
+              "wfe",
+              "wfe_pass_ratio"
+            ],
             "thresholds": {
               "min_expectancy_r": 0.0,
               "min_profit_factor": 1.0,
               "max_drawdown_r": 20.0,
-              "min_wfe": 0.5,
+              "min_wfe_pass_ratio": 0.5,
               "min_positive_fold_ratio": 0.5,
               "hard_drawdown_r": 30.0,
               "hard_min_profit_factor": 0.5,
@@ -165621,7 +165654,8 @@
             "mean_wfe": null,
             "median_wfe": null,
             "pass": false,
-            "threshold": ">50% WFE in more than half of eligible folds"
+            "threshold": "WFE > 50% in more than 50% of eligible folds",
+            "pass_ratio": null
           },
           "plateau": {
             "status": "COMPLETED",
@@ -166467,15 +166501,17 @@
               "expectancy_r": 0.0,
               "profit_factor": 0.0,
               "max_drawdown_r": 0.0,
-              "wfe": 0.0,
               "positive_fold_ratio": 0.0
             },
-            "missing_metrics": [],
+            "missing_metrics": [
+              "wfe",
+              "wfe_pass_ratio"
+            ],
             "thresholds": {
               "min_expectancy_r": 0.0,
               "min_profit_factor": 1.0,
               "max_drawdown_r": 20.0,
-              "min_wfe": 0.5,
+              "min_wfe_pass_ratio": 0.5,
               "min_positive_fold_ratio": 0.5,
               "hard_drawdown_r": 30.0,
               "hard_min_profit_factor": 0.5,
@@ -220702,7 +220738,8 @@
             "mean_wfe": null,
             "median_wfe": null,
             "pass": false,
-            "threshold": ">50% WFE in more than half of eligible folds"
+            "threshold": "WFE > 50% in more than 50% of eligible folds",
+            "pass_ratio": null
           },
           "plateau": {
             "status": "COMPLETED",
@@ -222148,15 +222185,17 @@
               "expectancy_r": -0.18579645949643467,
               "profit_factor": 0.7205537331791708,
               "max_drawdown_r": 305.6303723737853,
-              "wfe": 0.0,
               "positive_fold_ratio": 0.11538461538461539
             },
-            "missing_metrics": [],
+            "missing_metrics": [
+              "wfe",
+              "wfe_pass_ratio"
+            ],
             "thresholds": {
               "min_expectancy_r": 0.0,
               "min_profit_factor": 1.0,
               "max_drawdown_r": 20.0,
-              "min_wfe": 0.5,
+              "min_wfe_pass_ratio": 0.5,
               "min_positive_fold_ratio": 0.5,
               "hard_drawdown_r": 30.0,
               "hard_min_profit_factor": 0.5,
@@ -222395,7 +222434,8 @@
             "mean_wfe": null,
             "median_wfe": null,
             "pass": false,
-            "threshold": ">50% WFE in more than half of eligible folds"
+            "threshold": "WFE > 50% in more than 50% of eligible folds",
+            "pass_ratio": null
           },
           "plateau": {
             "status": "COMPLETED",
@@ -224101,15 +224141,17 @@
               "expectancy_r": -0.10954326180317664,
               "profit_factor": 0.8363902043178822,
               "max_drawdown_r": 123.83679764925436,
-              "wfe": 0.0,
               "positive_fold_ratio": 0.34615384615384615
             },
-            "missing_metrics": [],
+            "missing_metrics": [
+              "wfe",
+              "wfe_pass_ratio"
+            ],
             "thresholds": {
               "min_expectancy_r": 0.0,
               "min_profit_factor": 1.0,
               "max_drawdown_r": 20.0,
-              "min_wfe": 0.5,
+              "min_wfe_pass_ratio": 0.5,
               "min_positive_fold_ratio": 0.5,
               "hard_drawdown_r": 30.0,
               "hard_min_profit_factor": 0.5,
@@ -224148,7 +224190,8 @@
             "mean_wfe": -1.0211509602189333,
             "median_wfe": -1.0211509602189333,
             "pass": false,
-            "threshold": ">50% WFE in more than half of eligible folds"
+            "threshold": "WFE > 50% in more than 50% of eligible folds",
+            "pass_ratio": 0.0
           },
           "plateau": {
             "status": "COMPLETED",
@@ -225596,6 +225639,7 @@
               "profit_factor": 0.0,
               "max_drawdown_r": 2.0,
               "wfe": -1.0211509602189333,
+              "wfe_pass_ratio": 0.0,
               "positive_fold_ratio": 0.0
             },
             "missing_metrics": [],
@@ -225603,7 +225647,7 @@
               "min_expectancy_r": 0.0,
               "min_profit_factor": 1.0,
               "max_drawdown_r": 20.0,
-              "min_wfe": 0.5,
+              "min_wfe_pass_ratio": 0.5,
               "min_positive_fold_ratio": 0.5,
               "hard_drawdown_r": 30.0,
               "hard_min_profit_factor": 0.5,
@@ -316421,7 +316465,8 @@
             "mean_wfe": null,
             "median_wfe": null,
             "pass": false,
-            "threshold": ">50% WFE in more than half of eligible folds"
+            "threshold": "WFE > 50% in more than 50% of eligible folds",
+            "pass_ratio": null
           },
           "plateau": {
             "status": "COMPLETED",
@@ -317868,15 +317913,17 @@
               "expectancy_r": -0.3154349297114225,
               "profit_factor": 0.5494491848102274,
               "max_drawdown_r": 509.7766003516482,
-              "wfe": 0.0,
               "positive_fold_ratio": 0.0
             },
-            "missing_metrics": [],
+            "missing_metrics": [
+              "wfe",
+              "wfe_pass_ratio"
+            ],
             "thresholds": {
               "min_expectancy_r": 0.0,
               "min_profit_factor": 1.0,
               "max_drawdown_r": 20.0,
-              "min_wfe": 0.5,
+              "min_wfe_pass_ratio": 0.5,
               "min_positive_fold_ratio": 0.5,
               "hard_drawdown_r": 30.0,
               "hard_min_profit_factor": 0.5,
@@ -318115,7 +318162,8 @@
             "mean_wfe": null,
             "median_wfe": null,
             "pass": false,
-            "threshold": ">50% WFE in more than half of eligible folds"
+            "threshold": "WFE > 50% in more than 50% of eligible folds",
+            "pass_ratio": null
           },
           "plateau": {
             "status": "COMPLETED",
@@ -319822,15 +319870,17 @@
               "expectancy_r": -0.29860096233246364,
               "profit_factor": 0.5841830475488597,
               "max_drawdown_r": 301.2094245478349,
-              "wfe": 0.0,
               "positive_fold_ratio": 0.11538461538461539
             },
-            "missing_metrics": [],
+            "missing_metrics": [
+              "wfe",
+              "wfe_pass_ratio"
+            ],
             "thresholds": {
               "min_expectancy_r": 0.0,
               "min_profit_factor": 1.0,
               "max_drawdown_r": 20.0,
-              "min_wfe": 0.5,
+              "min_wfe_pass_ratio": 0.5,
               "min_positive_fold_ratio": 0.5,
               "hard_drawdown_r": 30.0,
               "hard_min_profit_factor": 0.5,
@@ -319875,9 +319925,10 @@
             ],
             "eligible_folds": 2,
             "mean_wfe": -1.0660721434460363,
-            "median_wfe": 0.4155970324887296,
+            "median_wfe": -1.0660721434460363,
             "pass": false,
-            "threshold": ">50% WFE in more than half of eligible folds"
+            "threshold": "WFE > 50% in more than 50% of eligible folds",
+            "pass_ratio": 0.0
           },
           "plateau": {
             "status": "COMPLETED",
@@ -321325,6 +321376,7 @@
               "profit_factor": 0.20258807353699332,
               "max_drawdown_r": 1.0,
               "wfe": -1.0660721434460363,
+              "wfe_pass_ratio": 0.0,
               "positive_fold_ratio": 0.5
             },
             "missing_metrics": [],
@@ -321332,7 +321384,7 @@
               "min_expectancy_r": 0.0,
               "min_profit_factor": 1.0,
               "max_drawdown_r": 20.0,
-              "min_wfe": 0.5,
+              "min_wfe_pass_ratio": 0.5,
               "min_positive_fold_ratio": 0.5,
               "hard_drawdown_r": 30.0,
               "hard_min_profit_factor": 0.5,

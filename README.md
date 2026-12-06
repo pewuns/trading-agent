@@ -517,9 +517,9 @@ Example APIs: `calculate_wfe`, `plateau_test`, `monte_carlo_stress`, `atr_dynami
 
 ## Post-backtest Critic and bounded Reject/Revise loop
 
-`post_backtest_critic.py` adds a results-only critic. Its input contract is limited to five numeric backtest fields: net expectancy (R), Profit Factor, maximum drawdown (R), WFE and positive-fold ratio. Builder rationale, prompts and narrative explanations are ignored and never copied into the critic decision. Missing metrics cannot pass. Hard risk failures are rejected; softer failures request a revision; passing candidates are terminal.
+`post_backtest_critic.py` adds a results-only critic. Its input contract is limited to six numeric backtest fields: net expectancy (R), Profit Factor, maximum drawdown (R), median WFE, WFE pass ratio (share of eligible folds with WFE >50%) and positive-fold ratio. Builder rationale, prompts and narrative explanations are ignored and never copied into the critic decision. Missing metrics cannot pass. Hard risk failures are rejected; softer failures request a revision; passing candidates are terminal.
 
-Default research thresholds: expectancy > 0R, Profit Factor > 1, max drawdown <= 20R, WFE > 50%, and at least 50% positive folds. Hard rejection defaults: drawdown > 30R, Profit Factor < 0.50, or expectancy < -0.25R. These are configurable research gates, not live-trading permissions.
+Default research thresholds: expectancy > 0R, Profit Factor > 1, max drawdown <= 20R, WFE pass ratio > 50% of eligible folds, and at least 50% positive folds. Hard rejection defaults: drawdown > 30R, Profit Factor < 0.50, or expectancy < -0.25R. These are configurable research gates, not live-trading permissions.
 
 `RejectReviseController` records each attempt in the per-instrument append-only `ExperimentLog`, including hypothesis ID, sequential iteration, immutable strategy version, parameter snapshot, dataset fingerprint, source revision, critic verdict and rejection reasons. The default cap is three total attempts: at most two REVISE decisions; the third unresolved attempt is archived. PASS, REJECT and ARCHIVE are terminal. Every revision must use a new immutable strategy version and pass the normal research/validation pipeline again. This module does not invoke an LLM or modify strategy parameters automatically.
 
@@ -527,7 +527,7 @@ Default research thresholds: expectancy > 0R, Profit Factor > 1, max drawdown <=
 
 Both the 1H multi-strategy runner and the M15 sequential-selector runner now attach robustness diagnostics per instrument and strategy:
 
-- **WFE** compares expanding in-sample training expectancy with that fold's OOS expectancy. It is reported per fold and aggregated; a WFE pass requires >50% in more than half of eligible folds. IS runs are diagnostic only and never fit or select parameters.
+- **WFE** compares expanding in-sample training expectancy with that fold's OOS expectancy. Reports show median WFE, eligible-fold count and the fraction of eligible folds with WFE >50%; the Critic requires that fraction to exceed 50%. IS runs are diagnostic only and never fit or select parameters.
 - **Plateau** evaluates the baseline and deterministic +/-10% one-parameter-at-a-time variants on the fold's validation window only. It reports stable neighbouring variants (>=75% of the best validation expectancy); these variants do not alter the frozen OOS candidate.
 - **Monte Carlo** performs 1,000 deterministic-seed bootstrap/order iterations over OOS trades. It applies an additional two-sided stress slippage model based on each signal's ATR/entry price, with 0.2 bps base, ATR factor 10 and 25 bps per-side cap; random stress multiplier 1.0–2.0. These are assumptions, not measured XTB fills.
 - The execution ledger now carries signal ATR and initial price risk into each closed trade so the stress model can calculate a per-trade slippage penalty.
@@ -535,3 +535,22 @@ Both the 1H multi-strategy runner and the M15 sequential-selector runner now att
 - **Post-backtest Critic** receives only aggregated numeric OOS metrics plus WFE. Incomplete execution costs prevent a PASS verdict, even if the numeric strategy thresholds otherwise pass.
 
 The 1H and M15 CSV/Markdown reports expose WFE, Plateau, Monte Carlo percentiles and Critic verdict. Detailed fold-level diagnostics, parameter grids, stress assumptions and integrity results remain in `summary.json`/`data_manifest.json`. Purge and embargo are not interchangeable: these frozen-strategy runners apply the configured pre-OOS embargo; a separate label-horizon purge must be added if future versions fit models or create overlapping forward labels inside a fold.
+
+## Fresh Dukascopy robustness reports — 2026-12-06
+
+New BID/ASK quote snapshots were downloaded for 2024-01-01 through 2026-12-06 (CFD sessions generally end 2026-12-04; crypto quotes extend to 2026-12-06):
+
+- **1H:** 121,366 bars across six markets; 33 expanding walk-forward folds (train 4,000, validation 250, OOS 1,000, step 3,000, embargo 24 bars). Report: `walk_forward_reports_multi_strategy_robustness_20261206/RESULTS.md`.
+- **M15:** 481,350 bars across six markets; 111 folds (train 20,000, validation 3,000, OOS 3,000, step 3,000, embargo 96 bars). Provider volume was present on all bars, but is Dukascopy volume/tick-volume proxy, not XTB traded volume. Report: `walk_forward_reports_m15_selector_robustness_20261206/RESULTS.md`.
+
+No strategy has a robust, validated edge in these new runs. On 1H, the only positive aggregate expectancy was the current-strategy historical proxy on S&P500 (+0.042R, PF 1.085), but it had only one eligible WFE fold, a negative WFE ratio, negative Monte Carlo P05 expectancy and incomplete costs. The other market/strategy pairs were negative or near zero.
+
+On M15, both the current-input proxy and trend-pullback were negative on all six markets. The separate mean-reversion candidate produced only 0–9 trades per market; its S&P500 result was +0.192R on nine trades (PF 1.577), but the WFE median was -2.787, only 40% of eligible folds cleared WFE >50%, and costs remain incomplete. This is not sufficient evidence of an edge.
+
+The sequential selector returned `NO_STRATEGY` in all 111 M15 folds. This is expected under the current conservative rule requiring complete costs; do not lower that rule just to force a selection. The M15 current/trend results are portability tests only because those two parameter sets were designed mainly for 1H.
+
+### WFE aggregation correction
+
+WFE is OOS expectancy / IS expectancy per eligible fold. Reports now show the **median WFE**, eligible-fold count, and the share of eligible folds with WFE >50%. The Critic gates on that share being >50%, not on arithmetic mean WFE. This avoids a tiny positive IS denominator creating an apparently exceptional average ratio (as happened in the nine-trade S&P500 M15 mean-reversion sample).
+
+These are research reports, not a live deployment decision. Dukascopy spreads are external executable-quote proxies, not actual XTB spreads; base slippage remains uncalibrated; Monte Carlo ATR slippage is only a stress assumption. No untouched sealed hold-out was used: these historical dates are already part of the research dataset.

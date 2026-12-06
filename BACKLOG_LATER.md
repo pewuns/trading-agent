@@ -119,3 +119,12 @@ Lista kontrolna rzeczy celowo odłożonych na późniejszy etap. Nie traktować 
 - Both 1H and M15 runners now report WFE, Plateau, Monte Carlo and results-only Critic metrics; data checks include UTC monotonicity, prefix-truncation look-ahead tests and Warsaw DST windows.
 - Critic PASS is blocked while spread/slippage cost inputs remain incomplete.
 - Still required: rerun and publish fresh 1H/M15 six-market reports against raw historical quote files. Those raw `data/dukascopy*` directories were not present in the ProductOS checkout at integration time, so no new empirical market results are claimed.
+
+## Fresh six-market robustness runs (2026-12-06)
+- Downloaded new 1H and M15 Dukascopy BID/ASK snapshots for 2024-01-01 through 2026-12-06. Raw data stays gitignored; manifests and reports are tracked.
+- 1H: 121,366 bars, 33 folds, expanding train 4,000 / validation 250 / OOS 1,000 / step 3,000 / embargo 24.
+- M15: 481,350 bars, 111 folds, train 20,000 / validation 3,000 / OOS 3,000 / step 3,000 / embargo 96. Provider volume coverage 100%, but it is not XTB traded volume.
+- No candidate is validated. The current proxy and trend pullback are mostly negative; the M15 mean-reversion candidate has only 0–9 trades per market. S&P500 mean reversion is +0.192R on 9 trades but median WFE -2.787 and only 40% of eligible folds have WFE >50%.
+- Sequential M15 selector returned NO_STRATEGY in all 111 folds due conservative complete-cost requirement; do not force a champion while actual broker spread and slippage remain unknown.
+- Corrected WFE aggregation: median WFE + eligible-fold count + fraction of eligible folds with WFE >50%. Critic uses this pass fraction, not mean ratio, to avoid tiny IS denominators inflating the result.
+- Data are not an untouched sealed hold-out; all downloaded dates are part of the research history and must not be used to claim hold-out validation.

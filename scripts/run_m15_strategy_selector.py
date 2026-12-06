@@ -171,6 +171,9 @@ def write_report(results, manifest, output_dir):
                 'max_drawdown_r': metrics['max_drawdown_r'],
                 'costs_complete': metrics['costs_complete'],
                 'wfe_mean': result['candidate_report'].get('robustness', {}).get(strategy_id, {}).get('wfe', {}).get('mean_wfe'),
+                'wfe_median': result['candidate_report'].get('robustness', {}).get(strategy_id, {}).get('wfe', {}).get('median_wfe'),
+                'wfe_pass_ratio': result['candidate_report'].get('robustness', {}).get(strategy_id, {}).get('wfe', {}).get('pass_ratio'),
+                'wfe_eligible_folds': result['candidate_report'].get('robustness', {}).get(strategy_id, {}).get('wfe', {}).get('eligible_folds'),
                 'wfe_pass': result['candidate_report'].get('robustness', {}).get(strategy_id, {}).get('wfe', {}).get('pass'),
                 'plateau_pass_folds': result['candidate_report'].get('robustness', {}).get(strategy_id, {}).get('plateau', {}).get('passing_folds'),
                 'plateau_evaluated_folds': result['candidate_report'].get('robustness', {}).get(strategy_id, {}).get('plateau', {}).get('evaluated_folds'),
@@ -192,24 +195,27 @@ def write_report(results, manifest, output_dir):
             'costs_complete': result['selected_oos_summary']['costs_complete'],
         })
     with (output_dir / 'summary.csv').open('w', newline='', encoding='utf-8') as handle:
-        writer = csv.DictWriter(handle, fieldnames=list(rows[0]) if rows else [])
+        writer = csv.DictWriter(handle, fieldnames=list(rows[0]) if rows else [], lineterminator='\n')
         writer.writeheader(); writer.writerows(rows)
     (output_dir / 'summary.json').write_text(json.dumps(json_safe(results), indent=2, allow_nan=False), encoding='utf-8')
     (output_dir / 'data_manifest.json').write_text(json.dumps(json_safe(manifest), indent=2, allow_nan=False), encoding='utf-8')
     lines = [
         '# M15 Multi-Strategy + Sequential Selector', '',
         'Wybór dla foldu używa wyłącznie wcześniejszych foldów OOS; bieżący fold nie wpływa na własny wybór.', '',
-        '| Instrument | Strategia | Sygnały | Transakcje | Expectancy R | PF | Dodatnie foldy | Max DD R | WFE | Plateau | MC P05 R | MC DD P95 R | Critic |',
-        '|---|---|---:|---:|---:|---:|---:|---:|---:|---|---:|---:|---|',
+        '| Instrument | Strategia | Sygnały | Transakcje | Expectancy R | PF | Dodatnie foldy | Max DD R | WFE median [n] | WFE pass ratio | Plateau | MC P05 R | MC DD P95 R | Critic |',
+        '|---|---|---:|---:|---:|---:|---:|---:|---:|---:|---|---:|---:|---|',
     ]
     for row in rows:
         pf = 'n/a' if row['profit_factor'] is None else f"{row['profit_factor']:.3f}"
-        wfe = row.get('wfe_mean')
+        wfe = row.get('wfe_median')
+        wfe_n = row.get('wfe_eligible_folds') or 0
+        wfe_pass_ratio = row.get('wfe_pass_ratio')
         plateau = f"{row.get('plateau_pass_folds', 'n/a')}/{row.get('plateau_evaluated_folds', 'n/a')}"
         mc_p05, mc_dd = row.get('mc_expectancy_p05_r'), row.get('mc_max_dd_p95_r')
-        lines.append(f"| {row['instrument']} | {row['strategy_id']} | {row['signals']} | {row['n_trades']} | {row['expectancy_r']:.3f} | {pf} | {row['positive_folds']}/{row['folds_with_trades']} | {row['max_drawdown_r']:.2f} | {('n/a' if wfe is None else f'{wfe:.1%}')} | {plateau} | {('n/a' if mc_p05 is None else f'{mc_p05:.3f}')} | {('n/a' if mc_dd is None else f'{mc_dd:.2f}')} | {row.get('critic_verdict') or 'n/a'} |")
+        lines.append(f"| {row['instrument']} | {row['strategy_id']} | {row['signals']} | {row['n_trades']} | {row['expectancy_r']:.3f} | {pf} | {row['positive_folds']}/{row['folds_with_trades']} | {row['max_drawdown_r']:.2f} | {('n/a' if wfe is None else f'{wfe:.1%}')} [{wfe_n}] | {('n/a' if wfe_pass_ratio is None else f'{wfe_pass_ratio:.1%}')} | {plateau} | {('n/a' if mc_p05 is None else f'{mc_p05:.3f}')} | {('n/a' if mc_dd is None else f'{mc_dd:.2f}')} | {row.get('critic_verdict') or 'n/a'} |")
     lines.extend(['', '## Robustness / Data integrity', '',
-                  '- WFE, Plateau (+/-10% na validation), Monte Carlo 1,000 iteracji z ATR slippage oraz Post-backtest Critic są zapisane per kandydat w summary.json/CSV.',
+                  '- WFE: tabela pokazuje medianę OOS/IS i liczbę eligible folds; WFE pass ratio oznacza udział foldów z WFE >50%. Critic wymaga pass ratio >50%, a nie wysokiej średniej ilorazów, która bywa zawyżona przez bliskie zeru IS expectancy.',
+                  '- Plateau (+/-10% na validation), Monte Carlo 1,000 iteracji z ATR slippage oraz Post-backtest Critic są zapisane per kandydat w summary.json/CSV.',
                   '- Timestamp UTC, prefix-based look-ahead check i DST Europe/Warsaw są sprawdzane dla każdego instrumentu.',
                   '- Niekompletne koszty blokują verdict PASS; Monte Carlo slippage to scenariusz stresowy, nie empiryczna kalibracja.',
                   '', '## Decyzje selektora', ''])

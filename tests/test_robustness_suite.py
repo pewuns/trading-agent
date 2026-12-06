@@ -2,6 +2,7 @@ import unittest
 from datetime import datetime, timezone
 
 from robustness_suite import (
+    summarize_wfe,
     calculate_wfe, plateau_test, monte_carlo_stress,
     atr_dynamic_slippage_bps, validate_timestamp_integrity,
     validate_no_lookahead, session_window_utc,
@@ -9,6 +10,17 @@ from robustness_suite import (
 
 
 class RobustnessSuiteTests(unittest.TestCase):
+    def test_wfe_summary_uses_true_median_and_fold_pass_share(self):
+        summary = summarize_wfe([
+            {'eligible': True, 'wfe': 0.4}, {'eligible': True, 'wfe': 0.8},
+            {'eligible': True, 'wfe': -0.2}, {'eligible': True, 'wfe': 0.6},
+            {'eligible': False, 'wfe': None},
+        ])
+        self.assertAlmostEqual(summary['median_wfe'], 0.5)
+        self.assertEqual(summary['eligible_folds'], 4)
+        self.assertAlmostEqual(summary['pass_ratio'], 0.5)
+        self.assertFalse(summary['pass'])
+
     def test_wfe_uses_oos_to_is_ratio_and_flags_nonpositive_is(self):
         self.assertAlmostEqual(calculate_wfe(0.10, 0.08)['wfe'], 0.8)
         self.assertFalse(calculate_wfe(-0.1, 0.1)['eligible'])

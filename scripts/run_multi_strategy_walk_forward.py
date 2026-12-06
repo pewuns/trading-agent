@@ -173,6 +173,9 @@ def write_report(results, manifest, output_dir):
                 'win_rate': metrics['win_rate'],
                 'costs_complete': metrics['costs_complete'],
                 'wfe_mean': result.get('robustness', {}).get(strategy_id, {}).get('wfe', {}).get('mean_wfe'),
+                'wfe_median': result.get('robustness', {}).get(strategy_id, {}).get('wfe', {}).get('median_wfe'),
+                'wfe_pass_ratio': result.get('robustness', {}).get(strategy_id, {}).get('wfe', {}).get('pass_ratio'),
+                'wfe_eligible_folds': result.get('robustness', {}).get(strategy_id, {}).get('wfe', {}).get('eligible_folds'),
                 'wfe_pass': result.get('robustness', {}).get(strategy_id, {}).get('wfe', {}).get('pass'),
                 'plateau_pass_folds': result.get('robustness', {}).get(strategy_id, {}).get('plateau', {}).get('passing_folds'),
                 'plateau_evaluated_folds': result.get('robustness', {}).get(strategy_id, {}).get('plateau', {}).get('evaluated_folds'),
@@ -185,7 +188,7 @@ def write_report(results, manifest, output_dir):
             'instrument', 'strategy_id', 'n_trades', 'folds_evaluated', 'positive_folds',
             'negative_folds', 'expectancy_r', 'profit_factor', 'max_drawdown_r',
             'win_rate', 'costs_complete',
-        ])
+        ], lineterminator='\n')
         writer.writeheader()
         writer.writerows(summary_rows)
     (output_dir / 'summary.json').write_text(
@@ -198,13 +201,15 @@ def write_report(results, manifest, output_dir):
         '',
         'Wszystkie strategie otrzymały identyczne świece BID/ASK, foldy OOS, ustawienia kosztów i zasady wykonania.',
         '',
-        '| Instrument | Strategia | Trades | Folds + | Exp. R | PF | Max DD R | WFE mean | Plateau | MC Exp. P05 R | MC DD P95 R | Critic |',
-        '|---|---|---:|---:|---:|---:|---:|---:|---|---:|---:|---|',
+        '| Instrument | Strategia | Trades | Folds + | Exp. R | PF | Max DD R | WFE median [n] | WFE pass ratio | Plateau | MC Exp. P05 R | MC DD P95 R | Critic |',
+        '|---|---|---:|---:|---:|---:|---:|---:|---:|---|---:|---:|---|',
     ]
     for row in summary_rows:
         pf = 'n/a' if row['profit_factor'] is None else f"{row['profit_factor']:.3f}"
         robustness = results[row['instrument']].get('robustness', {}).get(row['strategy_id'], {})
-        wfe = row.get('wfe_mean')
+        wfe = row.get('wfe_median')
+        wfe_n = row.get('wfe_eligible_folds') or 0
+        wfe_pass_ratio = row.get('wfe_pass_ratio')
         plateau = f"{row.get('plateau_pass_folds', 0)}/{row.get('plateau_evaluated_folds', 0)}"
         mc_p05 = row.get('mc_expectancy_p05_r')
         mc_dd = row.get('mc_max_dd_p95_r')
@@ -212,7 +217,8 @@ def write_report(results, manifest, output_dir):
             f"| {row['instrument']} | {row['strategy_id']} | {row['n_trades']} | "
             f"{row['positive_folds']}/{row['folds_evaluated']} | {row['expectancy_r']:.3f} | "
             f"{pf} | {row['max_drawdown_r']:.2f} | "
-            f"{('n/a' if wfe is None else f'{wfe:.1%}')} | {plateau} | "
+            f"{('n/a' if wfe is None else f'{wfe:.1%}')} [{wfe_n}] | "
+            f"{('n/a' if wfe_pass_ratio is None else f'{wfe_pass_ratio:.1%}')} | {plateau} | "
             f"{('n/a' if mc_p05 is None else f'{mc_p05:.3f}')} | "
             f"{('n/a' if mc_dd is None else f'{mc_dd:.2f}')} | "
             f"{row.get('critic_verdict') or 'n/a'} |"
@@ -220,7 +226,7 @@ def write_report(results, manifest, output_dir):
     lines.extend([
         '', '## Robustness Suite',
         '',
-        '- WFE: OOS/IS expectancy per fold; raportujemy udział foldów z WFE > 50%. IS służy wyłącznie diagnostyce, bez dopasowania parametrów.',
+        '- WFE: OOS/IS expectancy per fold; tabela pokazuje medianę i liczbę eligible folds. WFE pass ratio to udział eligible folds z WFE > 50%; Critic wymaga pass ratio > 50%. Nie używamy średniej ilorazów jako bramki, bo małe IS expectancy może sztucznie zawyżać średnią.',
         '- Plateau: +/-10% jednego parametru naraz na oknie validation; raportujemy liczbę foldów z co najmniej dwoma stabilnymi sąsiadami (>=75% najlepszego expectancy).',
         '- Monte Carlo: 1,000 bootstrap/order iterations na OOS trade returns, z dynamicznym poślizgiem zależnym od ATR/price na wejściu i wyjściu.',
         '- Look-ahead: snapshot z pełnego szeregu porównany ze snapshotem z prefiksu danych dla wybranych indeksów; timestampy sprawdzane pod kątem UTC i monotoniczności.',

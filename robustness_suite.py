@@ -4,7 +4,7 @@ from __future__ import annotations
 from datetime import date, datetime, time, timedelta, timezone
 from math import isfinite
 import random
-from statistics import mean
+from statistics import mean, median
 from zoneinfo import ZoneInfo
 
 
@@ -18,6 +18,28 @@ def calculate_wfe(in_sample_expectancy: float, out_sample_expectancy: float) -> 
     return {'is_expectancy_r': ins, 'oos_expectancy_r': oos,
             'wfe': ratio, 'eligible': eligible,
             'pass': bool(eligible and ratio > 0.50)}
+
+
+def summarize_wfe(fold_rows) -> dict:
+    """Summarize eligible fold WFE ratios without letting tiny IS samples dominate.
+
+    ``median_wfe`` is the descriptive central ratio; ``pass_ratio`` is the
+    fraction of eligible folds whose OOS/IS expectancy ratio exceeds 0.50.
+    The critic gate should use pass_ratio, not the arithmetic mean of ratios.
+    """
+    eligible = [float(row['wfe']) for row in fold_rows
+                if row.get('eligible') and row.get('wfe') is not None]
+    if any(not isfinite(value) for value in eligible):
+        raise ValueError('eligible WFE ratios must be finite')
+    pass_ratio = sum(value > 0.50 for value in eligible) / len(eligible) if eligible else None
+    return {
+        'eligible_folds': len(eligible),
+        'mean_wfe': mean(eligible) if eligible else None,
+        'median_wfe': median(eligible) if eligible else None,
+        'pass_ratio': pass_ratio,
+        'pass': bool(pass_ratio is not None and pass_ratio > 0.50),
+        'threshold': 'WFE > 50% in more than 50% of eligible folds',
+    }
 
 
 def plateau_test(baseline_params: dict, variants: list[dict], *, min_relative_to_best=0.75,

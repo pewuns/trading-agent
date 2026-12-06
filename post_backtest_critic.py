@@ -59,7 +59,7 @@ class PostBacktestCritic:
             raise ValueError('wfe_pass_ratio must be between 0 and 1')
         # WFE is a diagnostic ratio: negative OOS expectancy or a small positive
         # IS denominator can legitimately produce values below 0 or above 10.
-        # Finiteness is enforced above; the PASS threshold remains > min_wfe.
+        # Finiteness is enforced above; the PASS gate uses wfe_pass_ratio.
 
         hard_reasons = []
         if metrics.get('max_drawdown_r', 0) > self.thresholds['hard_drawdown_r']:

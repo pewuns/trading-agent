@@ -50,6 +50,7 @@ class M15SelectorRunnerTests(unittest.TestCase):
             self.assertIn('NO_STRATEGY', report)
             self.assertIn('signals', csv_text.splitlines()[0])
             self.assertIn('critic_verdict', csv_text.splitlines()[0])
+            self.assertIn('wfe_pass_ratio', csv_text.splitlines()[0])
             self.assertIn('Robustness / Data integrity', report)
 
 

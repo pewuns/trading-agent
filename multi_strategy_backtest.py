@@ -13,7 +13,7 @@ from typing import Callable, Iterable
 
 from backtest_engine import chronological_walk_forward_splits, simulate_portfolio
 from robustness_suite import (
-    calculate_wfe, monte_carlo_stress, validate_timestamp_integrity, session_window_utc, plateau_test,
+    calculate_wfe, summarize_wfe, monte_carlo_stress, validate_timestamp_integrity, session_window_utc, plateau_test,
 )
 from post_backtest_critic import PostBacktestCritic
 from strategies.interface import (
@@ -351,18 +351,7 @@ def run_multi_strategy_walk_forward(
                 'risk_price': float(trade.get('risk_price', 0.0)),
             } for trade in oos_result.get('trades', []))
         summary = _summarize_strategy_folds(oos_rows)
-        eligible_wfe = [row['wfe'] for row in wfe_rows if row.get('eligible') and row.get('wfe') is not None]
-        wfe_pass_ratio = (sum(value > 0.50 for value in eligible_wfe) / len(eligible_wfe)
-                          if eligible_wfe else None)
-        wfe_aggregate = {
-            'folds': wfe_rows,
-            'eligible_folds': len(eligible_wfe),
-            'mean_wfe': sum(eligible_wfe) / len(eligible_wfe) if eligible_wfe else None,
-            'median_wfe': sorted(eligible_wfe)[len(eligible_wfe) // 2] if eligible_wfe else None,
-            'pass_ratio': wfe_pass_ratio,
-            'pass': bool(wfe_pass_ratio is not None and wfe_pass_ratio > 0.50),
-            'threshold': 'WFE > 50% in more than 50% of eligible folds',
-        }
+        wfe_aggregate = {'folds': wfe_rows, **summarize_wfe(wfe_rows)}
         monte_carlo = monte_carlo_stress(oos_trade_records, iterations=1000, seed=17) if oos_trade_records else {
             'iterations': 0, 'status': 'NOT_RUN_NO_OOS_TRADES', 'dynamic_atr_slippage': True,
         }

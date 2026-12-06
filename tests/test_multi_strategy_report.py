@@ -51,7 +51,8 @@ class MultiStrategyReportTests(unittest.TestCase):
                 },
                 'robustness': {
                     'candidate': {
-                        'wfe': {'mean_wfe': 0.7, 'pass': True},
+                        'wfe': {'mean_wfe': 0.7, 'median_wfe': 0.7, 'eligible_folds': 4,
+                                'pass_ratio': 0.75, 'pass': True},
                         'plateau': {'passing_folds': 2, 'evaluated_folds': 4},
                         'monte_carlo': {'expectancy_p05_r': -0.1, 'max_drawdown_p95_r': 4.0},
                         'critic': {'verdict': 'REVISE'},
@@ -67,8 +68,11 @@ class MultiStrategyReportTests(unittest.TestCase):
             self.assertIn('candidate', report)
             self.assertIn('Robustness Suite', report)
             self.assertIn('70.0%', report)
+            self.assertIn('75.0%', report)
             with (Path(directory) / 'summary.csv').open() as handle:
-                self.assertIn('critic_verdict', next(csv.DictReader(handle)).keys())
+                row = next(csv.DictReader(handle))
+                self.assertIn('critic_verdict', row.keys())
+                self.assertEqual(row['wfe_eligible_folds'], '4')
 
 
 if __name__ == '__main__':
