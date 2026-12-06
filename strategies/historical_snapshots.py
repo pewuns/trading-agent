@@ -253,6 +253,13 @@ def build_quote_snapshot_factory(quote_bars, instrument, *, timeframe='1h', bar_
         bb_std[i] = math.sqrt(sum((value - mean) ** 2 for value in window) / 20)
     bb_upper = [None if bb_mid[i] is None else bb_mid[i] + 2 * bb_std[i] for i in range(len(closes))]
     bb_lower = [None if bb_mid[i] is None else bb_mid[i] - 2 * bb_std[i] for i in range(len(closes))]
+    bb_width_pct_series = [
+        ((bb_upper[i] - bb_lower[i]) / closes[i] * 100.0)
+        if bb_upper[i] is not None and closes[i] else None
+        for i in range(len(closes))
+    ]
+    bb_width_percentile = _rolling_percentile_rank(
+        bb_width_pct_series, window=200, min_periods=50)
     rsi7 = _rsi(closes, 7)
     volume_sma20 = _sma(volumes, 20)
     highest, lowest = [None] * len(closes), [None] * len(closes)
@@ -377,6 +384,7 @@ def build_quote_snapshot_factory(quote_bars, instrument, *, timeframe='1h', bar_
             'atr_pct_percentile': atr_pct_percentile[index],
             'bb_width_pct': ((bb_upper[index] - bb_lower[index]) / closes[index] * 100)
             if bb_upper[index] is not None and closes[index] else None,
+            'bb_width_percentile': bb_width_percentile[index],
             'prev_high': highs[index - 1] if index > 0 else None,
             'prev_low': lows[index - 1] if index > 0 else None,
             'prev_raw_long_setup': raw_long[index - 1] if index > 0 else False,
