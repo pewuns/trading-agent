@@ -53,5 +53,15 @@ class DukascopyDataTests(unittest.TestCase):
             merge_bid_ask_candles(bid, ask)
 
 
+    def test_bid_volume_is_preserved_when_available(self):
+        from scripts.dukascopy_data import merge_bid_ask_candles
+        bid = [{'timestamp': 1700000000000, 'open': 1, 'high': 1.1,
+                'low': 0.9, 'close': 1.0, 'volume': 123.0}]
+        ask = [{'timestamp': 1700000000000, 'open': 1.01, 'high': 1.11,
+                'low': 0.91, 'close': 1.01}]
+        merged = merge_bid_ask_candles(bid, ask)
+        self.assertEqual(merged[0]['volume'], 123.0)
+
+
 if __name__ == '__main__':
     unittest.main()

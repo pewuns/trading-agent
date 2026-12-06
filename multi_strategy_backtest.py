@@ -174,6 +174,8 @@ def _summarize_strategy_folds(fold_results):
         costs_complete = costs_complete and bool(result['costs_complete'])
 
     returns = [value for _, value in trades]
+    mean_return = sum(returns) / len(returns) if returns else 0.0
+    std_return = (sum((value - mean_return) ** 2 for value in returns) / (len(returns) - 1)) ** 0.5 if len(returns) > 1 else 0.0
     wins = sum(value > 0 for value in returns)
     losses = sum(value < 0 for value in returns)
     gross_wins = sum(value for value in returns if value > 0)
@@ -190,7 +192,8 @@ def _summarize_strategy_folds(fold_results):
         'folds_with_trades': folds_with_trades,
         'positive_folds': sum(value > 0 for value in fold_expectancies),
         'negative_folds': sum(value < 0 for value in fold_expectancies),
-        'expectancy_r': sum(returns) / len(returns) if returns else 0.0,
+        'expectancy_r': mean_return,
+        'expectancy_std_r': std_return,
         'total_r': sum(returns),
         'profit_factor': gross_wins / gross_losses if gross_losses else (float('inf') if gross_wins else 0.0),
         'win_rate': wins / len(returns) if returns else 0.0,
@@ -269,4 +272,60 @@ def run_multi_strategy_walk_forward(
             strategy_id: _summarize_strategy_folds(rows)
             for strategy_id, rows in per_strategy.items()
         },
+    }
+
+
+
+def run_strategy_selector_walk_forward(
+    quote_bars, instrument, strategies, snapshot_factory, cost_profile, *,
+    train_size, validation_size, test_size, step=None, embargo_bars=0,
+    cooldown_bars=0, context=None, execution_options=None, selector_options=None,
+):
+    """Select per instrument using only earlier OOS folds, then report next-fold OOS.
+
+    Candidate outcomes from fold N can influence fold N+1, never fold N itself.
+    The first fold has no selection history and therefore returns NO_STRATEGY.
+    """
+    from strategy_selector import select_strategy_for_instrument
+
+    candidate_report = run_multi_strategy_walk_forward(
+        quote_bars, instrument, strategies, snapshot_factory, cost_profile,
+        train_size=train_size, validation_size=validation_size, test_size=test_size,
+        step=step, embargo_bars=embargo_bars, cooldown_bars=cooldown_bars,
+        context=context, execution_options=execution_options,
+    )
+    selections, selected_oos = [], []
+    strategy_ids = [strategy.strategy_id for strategy in strategies]
+    for index, fold in enumerate(candidate_report['folds']):
+        prior = candidate_report['folds'][:index]
+        prior_metrics = {}
+        for strategy_id in strategy_ids:
+            prior_rows = [(row['fold'], row['strategies'][strategy_id]) for row in prior]
+            prior_metrics[strategy_id] = _summarize_strategy_folds(prior_rows)
+        decision = select_strategy_for_instrument(
+            instrument, prior_metrics, **dict(selector_options or {}),
+        )
+        chosen = decision['selected_strategy_id']
+        selected_result = fold['strategies'].get(chosen) if chosen else None
+        selections.append({
+            'fold': fold['fold'], 'selection_history_folds': [row['fold'] for row in prior],
+            'selection': decision,
+            'oos_strategy_id': chosen,
+            'oos_result': selected_result,
+        })
+        if selected_result is not None:
+            selected_oos.append((fold['fold'], selected_result))
+    return {
+        'instrument': instrument,
+        'methodology': {
+            'type': 'sequential_prior_oos_strategy_selection',
+            'selection_uses_only_strictly_prior_oos_folds': True,
+            'current_oos_fold_used_for_its_own_selection': False,
+            'per_instrument': True,
+            'no_strategy_allowed': True,
+            'candidate_report': candidate_report['methodology'],
+        },
+        'selections': selections,
+        'selected_oos_summary': _summarize_strategy_folds(selected_oos),
+        'no_strategy_folds': sum(row['oos_strategy_id'] is None for row in selections),
     }

@@ -153,6 +153,12 @@ if __name__ == '__main__':
     unittest.main()
 
 class StrategySelectorTests(unittest.TestCase):
+    def setUp(self):
+        self.bars = [quote_bar(i) for i in range(24)]
+        self.profile = {'commission_bps_per_side': 0.0,
+                        'financing_daily_pct': {'long': 0.0, 'short': 0.0},
+                        'spread_is_broker_actual': False}
+
     def test_selector_returns_no_strategy_when_costs_are_incomplete(self):
         from strategy_selector import select_strategy_for_instrument
         result = select_strategy_for_instrument('DAX', {
@@ -189,3 +195,20 @@ class StrategySelectorTests(unittest.TestCase):
         })
         self.assertIsNone(result['selected_strategy_id'])
         self.assertIn('insufficient_trades', result['rejected_candidates']['small_sample'])
+
+    def test_sequential_selector_has_no_strategy_on_first_fold_and_uses_prior_folds_only(self):
+        from multi_strategy_backtest import run_strategy_selector_walk_forward
+        result = run_strategy_selector_walk_forward(
+            self.bars, 'DAX', [FixedStrategy('candidate_a')], snapshots_for(self.bars), self.profile,
+            train_size=6, validation_size=3, test_size=4, step=4,
+            embargo_bars=1,
+            execution_options={'slippage_bps_per_side': None, 'eod_close': False,
+                               'weekend_close': False},
+        )
+        self.assertGreaterEqual(len(result['selections']), 2)
+        first = result['selections'][0]
+        self.assertEqual(first['selection']['decision'], 'NO_STRATEGY')
+        self.assertEqual(first['selection_history_folds'], [])
+        second = result['selections'][1]
+        self.assertEqual(second['selection_history_folds'], [first['fold']])
+        self.assertIsNone(second['oos_strategy_id'])

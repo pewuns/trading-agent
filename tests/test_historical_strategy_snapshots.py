@@ -133,5 +133,32 @@ class HistoricalSnapshotTests(unittest.TestCase):
             self.assertLess(signal.position_plan.stop_loss, signal.entry)
 
 
+    def test_m15_snapshots_have_causal_indicators_and_preserve_real_volume(self):
+        start = datetime(2024, 1, 1, 8, tzinfo=timezone.utc).timestamp()
+        bars = []
+        price = 100.0
+        for index in range(1200):
+            previous = price
+            price += 0.02 + (0.08 if index % 7 < 4 else -0.05)
+            high, low = max(previous, price) + 0.1, min(previous, price) - 0.1
+            bars.append({
+                'timestamp': start + index * 900,
+                'bid_open': previous - 0.02, 'bid_high': high - 0.02,
+                'bid_low': low - 0.02, 'bid_close': price - 0.02,
+                'ask_open': previous + 0.02, 'ask_high': high + 0.02,
+                'ask_low': low + 0.02, 'ask_close': price + 0.02,
+                'volume': 100 + index % 13,
+            })
+        full_factory = build_quote_snapshot_factory(bars, 'DAX', timeframe='15m', bar_minutes=15)
+        snapshot = full_factory(500)
+        truncated = build_quote_snapshot_factory(bars[:501], 'DAX', timeframe='15m', bar_minutes=15)(500)
+        self.assertEqual(snapshot.timeframe, '15m')
+        self.assertEqual(snapshot.indicators, truncated.indicators)
+        self.assertEqual(snapshot.indicators['volume'], bars[500]['volume'])
+        self.assertIsNotNone(snapshot.indicators['bb_upper'])
+        self.assertIsNotNone(snapshot.indicators['stoch_k'])
+        self.assertEqual(snapshot.timestamp.timestamp(), bars[500]['timestamp'] + 900)
+
+
 if __name__ == '__main__':
     unittest.main()

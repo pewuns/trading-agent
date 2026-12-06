@@ -67,6 +67,11 @@ def merge_bid_ask_candles(bid_rows, ask_rows, *, allow_partial=False):
                 raise ValueError(f'Invalid Dukascopy quote: ask must be >= bid ({field}, {ts})')
             bar[f'bid_{field}'] = bid_price
             bar[f'ask_{field}'] = ask_price
+        if bid.get('volume') not in (None, ''):
+            volume = float(bid['volume'])
+            if not math.isfinite(volume) or volume < 0:
+                raise ValueError(f'Invalid BID volume at {ts}')
+            bar['volume'] = volume
         for side in ('bid', 'ask'):
             if (bar[f'{side}_high'] < max(bar[f'{side}_open'], bar[f'{side}_close'], bar[f'{side}_low'])
                     or bar[f'{side}_low'] > min(bar[f'{side}_open'], bar[f'{side}_close'], bar[f'{side}_high'])):
@@ -84,12 +89,12 @@ def _read_candles(path):
         return list(reader)
 
 
-def _download_side(instrument, start, end, side, directory):
+def _download_side(instrument, start, end, side, directory, timeframe='h1'):
     output = Path(directory) / f'{side}.csv'
     command = [
         'npx', '--yes', f'--package={CLI_PACKAGE}', '--', 'dukascopy-node',
         '-i', instrument, '-from', start, '-to', end,
-        '-t', 'h1', '-p', side, '-f', 'csv', '-dir', str(directory),
+        '-t', timeframe, '-p', side, '-f', 'csv', '-dir', str(directory),
         '-fn', side, '--retries', '3', '--retry-on-empty',
     ]
     completed = subprocess.run(command, capture_output=True, text=True, check=False)
@@ -101,27 +106,30 @@ def _download_side(instrument, start, end, side, directory):
     return _read_candles(output)
 
 
-def download_market(market, start, end, output_dir):
-    """Download hourly BID and ASK candles and write the existing importer CSV."""
+def download_market(market, start, end, output_dir, *, timeframe="h1"):
+    """Download BID/ASK candles at h1 or m15 resolution."""
     # ISO dates are intentionally strict: the CLI interprets date boundaries in UTC.
     start_date, end_date = date.fromisoformat(start), date.fromisoformat(end)
     if end_date <= start_date:
         raise ValueError('End date must be later than start date')
+    if timeframe not in ('h1', 'm15'):
+        raise ValueError('timeframe must be h1 or m15')
     instrument = instrument_for_market(market)
     output_dir = Path(output_dir)
     output_dir.mkdir(parents=True, exist_ok=True)
     filename = ''.join(c if c.isalnum() else '_' for c in market).strip('_') + '.csv'
 
     with tempfile.TemporaryDirectory(prefix='dukascopy_') as temp_dir:
-        bid_rows = _download_side(instrument, start, end, 'bid', temp_dir)
-        ask_rows = _download_side(instrument, start, end, 'ask', temp_dir)
+        bid_rows = _download_side(instrument, start, end, 'bid', temp_dir, timeframe)
+        ask_rows = _download_side(instrument, start, end, 'ask', temp_dir, timeframe)
     bars = merge_bid_ask_candles(bid_rows, ask_rows, allow_partial=True)
 
     target = output_dir / filename
+    fields = CSV_FIELDS + (['volume'] if any('volume' in bar for bar in bars) else [])
     with target.open('w', newline='', encoding='utf-8') as stream:
-        writer = csv.DictWriter(stream, fieldnames=CSV_FIELDS)
+        writer = csv.DictWriter(stream, fieldnames=fields)
         writer.writeheader()
-        writer.writerows({key: bar[key] for key in CSV_FIELDS} for bar in bars)
+        writer.writerows({key: bar.get(key, '') for key in fields} for bar in bars)
     return target, len(bars), instrument
 
 
@@ -131,13 +139,14 @@ def main():
     parser.add_argument('--from', dest='start', required=True, help='Start date, UTC, YYYY-MM-DD')
     parser.add_argument('--to', dest='end', required=True, help='Exclusive end date, UTC, YYYY-MM-DD')
     parser.add_argument('--output-dir', default='data/dukascopy')
+    parser.add_argument('--timeframe', choices=('h1', 'm15'), default='h1')
     args = parser.parse_args()
 
     failures = 0
     for market in args.markets:
         try:
-            path, count, instrument = download_market(market, args.start, args.end, args.output_dir)
-            print(f'{market}: {count} hourly BID/ASK bars from {instrument} -> {path}')
+            path, count, instrument = download_market(market, args.start, args.end, args.output_dir, timeframe=args.timeframe)
+            print(f'{market}: {count} {args.timeframe} BID/ASK bars from {instrument} -> {path}')
         except Exception as exc:
             failures += 1
             print(f'{market}: ERROR: {exc}')
