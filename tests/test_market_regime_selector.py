@@ -55,6 +55,12 @@ class RegimeHysteresisTests(unittest.TestCase):
         self.assertEqual(tracker.update('DAX', 'RANGE'), 'TREND')
         self.assertEqual(tracker.update('DAX', 'RANGE'), 'RANGE')
 
+    def test_high_volatility_regime_overrides_previous_regime_immediately(self):
+        tracker = RegimeHysteresis(confirm_bars=3)
+        tracker.update('DAX', 'TREND')
+        tracker.update('DAX', 'TREND')
+        self.assertEqual(tracker.update('DAX', 'HIGH_VOLATILITY'), 'HIGH_VOLATILITY')
+
     def test_transition_and_unknown_disable_selection_immediately(self):
         tracker = RegimeHysteresis(confirm_bars=2)
         tracker.update('DAX', 'TREND')
