@@ -207,7 +207,7 @@ class StageTwoTests(unittest.TestCase):
             }))
             thresholds = agent.AdaptiveThreshold(str(path))
             self.assertEqual(thresholds.get_threshold('BITCOIN'), agent.AdaptiveThreshold.DEFAULT)
-            self.assertEqual(thresholds.data['BITCOIN']['history'], [])
+            self.assertEqual(thresholds.data, {})
 
     def test_cost_filters_require_minimum_stop_and_target_distance(self):
         self.assertTrue(agent.passes_spread_cost_filters(4.0, 3.0, 1.0))

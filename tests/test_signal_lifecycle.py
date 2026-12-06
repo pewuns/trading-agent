@@ -145,10 +145,64 @@ class SignalLifecycleTests(unittest.TestCase):
         self.assertAlmostEqual(closed['r_multiple'], -1.0)
 
 
+    def test_session_close_flattens_non_crypto_paper_signal_before_eod(self):
+        from zoneinfo import ZoneInfo
+        signal = self.make_signal('LONG', datetime(2026, 11, 9, 16, 0, tzinfo=pytz.utc))
+        signal['name'] = 'DAX'
+        signal['key'] = 'DAX_LONG'
+        now = datetime(2026, 11, 9, 17, 25, tzinfo=ZoneInfo('Europe/Warsaw'))
+        bar_time = datetime(2026, 11, 9, 16, 0, tzinfo=pytz.utc)
+        data = {
+            'opens': [100.0], 'highs': [101.5], 'lows': [99.5],
+            'prices': [101.0], 'timestamps': [bar_time.timestamp()],
+        }
+        with patch.object(agent, 'get_price_data', return_value=(data, 'test')), \
+                patch.object(agent, 'should_update_weights', return_value=False), \
+                patch.object(agent, 'should_update_threshold', return_value=False), \
+                patch.object(agent, 'should_record_stats', return_value=False), \
+                patch.object(agent, 'log_trade_outcome'):
+            self.manager.signals = {signal['signal_id']: signal}
+            self.manager.evaluate_open_signals(object(), now=now)
+        self.assertEqual(signal['status'], 'closed')
+        self.assertEqual(signal['outcome'], 'timeout')
+        self.assertEqual(signal['exit_reason'], 'session_end')
+        self.assertEqual(signal['closed_price'], 101.0)
+
+    def test_unverified_costs_do_not_update_learning_models(self):
+        from types import SimpleNamespace
+        signal = self.make_signal('LONG', self.now - timedelta(hours=2))
+        signal['features'] = {'rsi': 0.5}
+        feature_updates = []
+        timeframe_updates = []
+        feature_model = SimpleNamespace(
+            n_samples=0,
+            update=lambda *args, **kwargs: feature_updates.append((args, kwargs)) or True,
+        )
+        timeframe_model = SimpleNamespace(
+            processed_update_ids=set(),
+            update_from_outcome=lambda *args, **kwargs: timeframe_updates.append((args, kwargs)),
+        )
+        bar_time = self.now - timedelta(minutes=15)
+        data = {'opens': [100.0], 'highs': [101.5], 'lows': [100.0],
+                'prices': [101.0], 'timestamps': [bar_time.timestamp()]}
+        with patch.object(agent, 'get_price_data', return_value=(data, 'test')), \
+                patch.object(agent, 'should_update_weights', return_value=True), \
+                patch.object(agent, 'should_update_threshold', return_value=True), \
+                patch.object(agent, 'should_record_stats', return_value=True), \
+                patch.object(agent, 'log_trade_outcome'):
+            self.manager.signals = {signal['signal_id']: signal}
+            self.manager.evaluate_open_signals(
+                timeframe_model, feature_model, max_age_hours=1, now=self.now
+            )
+        self.assertEqual(feature_updates, [])
+        self.assertEqual(timeframe_updates, [])
+        self.assertIsNone(signal['net_r_multiple'])
+
     def test_timeout_trains_feature_model_from_net_r_with_fractional_weight(self):
         from types import SimpleNamespace
         signal = self.make_signal('LONG', self.now - timedelta(hours=2))
         signal['features'] = {'rsi': 0.5}
+        signal['costs_verified'] = True
         updates = []
         feature_model = SimpleNamespace(
             n_samples=0,

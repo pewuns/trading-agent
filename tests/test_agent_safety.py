@@ -68,7 +68,7 @@ class AgentSafetyTests(unittest.TestCase):
                 ("ETHEREUM", "win", 5.0),
                 ("ETHEREUM", "loss", -1.0),
             ):
-                stats.record(outcome, value, market=market)
+                stats.record(outcome, value, market=market, costs_verified=True)
             btc = stats.get_stats(min_samples=2, market="BITCOIN")
             eth = stats.get_stats(min_samples=2, market="ETHEREUM")
             self.assertEqual(btc, (0.5, 2.0, 1.0))

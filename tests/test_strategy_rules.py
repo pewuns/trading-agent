@@ -35,6 +35,11 @@ class StrategyRulesTests(unittest.TestCase):
             opens=[101.0, 99.0], closes=[99.5, 104.0], max_extension_atr=1.5,
         ))
 
+    def test_entry_gate_rejects_non_finite_inputs(self):
+        self.assertFalse(validate_pullback_entry(
+            'LONG', 101, 100, float('nan'), 60, [101, 99], [99.5, 101],
+        ))
+
     def test_long_entry_rejects_overbought_and_missing_pullback(self):
         self.assertFalse(validate_pullback_entry(
             'LONG', 101, 100, 2, 75, [101, 99], [99.5, 101],

@@ -41,6 +41,35 @@ class LearningGuardTests(unittest.TestCase):
             self.assertIn('support_resistance_reaction', model.weights)
             self.assertNotIn('support_resistance', model.weights)
 
+    def test_legacy_adaptive_threshold_history_is_reset(self):
+        import agent
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / 'legacy-thresholds.json'
+            path.write_text(json.dumps({'BTC': {'threshold': 0.9, 'history': [[0.9, 1.2]]}}))
+            model = agent.AdaptiveThreshold(str(path))
+            self.assertEqual(model.get_threshold('BTC'), agent.AdaptiveThreshold.DEFAULT)
+            self.assertEqual(model.data, {})
+
+    def test_legacy_timeframe_weights_are_reset_after_entry_logic_change(self):
+        import agent
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / 'legacy-timeframes.json'
+            path.write_text(json.dumps({'weights': {'1h': 0.5}, 'update_counts': {'1h': 100}}))
+            model = agent.TimeframeWeights(str(path))
+            self.assertEqual(model.update_counts['1h'], 0)
+            self.assertEqual(model.weights, {tf: cfg['default_weight'] for tf, cfg in agent.TIMEFRAMES.items()})
+
+    def test_legacy_unverified_performance_records_are_excluded_from_kelly(self):
+        import agent
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / 'legacy-stats.json'
+            path.write_text(json.dumps([
+                {'outcome': 'win', 'r_multiple': 3.0, 'market': 'GOLD'},
+                {'outcome': 'loss', 'r_multiple': -1.0, 'market': 'GOLD'},
+            ]))
+            stats = agent.PerformanceStats(str(path))
+            self.assertIsNone(stats.get_stats(min_samples=2, market='GOLD'))
+
     def test_feature_update_rejects_non_boolean_label_and_deduplicates_signal(self):
         import agent
         with tempfile.TemporaryDirectory() as directory:
@@ -92,7 +121,7 @@ class LearningIdempotencyTests(unittest.TestCase):
             self.assertEqual(weights.update_counts['15m'], count)
 
 class NearMissPathTests(unittest.TestCase):
-    def test_same_candle_tp_and_sl_is_labeled_stop_first(self):
+    def test_same_candle_tp_and_sl_is_labeled_stop_first_but_unverified_costs_do_not_train(self):
         from datetime import datetime, timedelta
         from types import SimpleNamespace
         from unittest.mock import patch
@@ -116,8 +145,7 @@ class NearMissPathTests(unittest.TestCase):
         with patch.dict(agent.MARKETS, {'BITCOIN': {'symbol': 'BTC'}}), \
                 patch.object(agent, 'get_price_data', return_value=(data, 'test')):
             tracker.evaluate(model, now=now)
-        self.assertEqual(len(updates), 1)
-        self.assertFalse(updates[0][0][1])
+        self.assertEqual(len(updates), 0)
 
 class OutcomeLearningTargetTests(unittest.TestCase):
     def test_long_target_uses_sign_of_realized_net_r(self):

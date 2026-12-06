@@ -433,13 +433,11 @@ def _log_missing_api_key_once(source, name, symbol, key_name):
 # FILTRY BEZPIECZEŃSTWA
 # ============================================
 
-def estimate_spread_proxy(highs, lows, closes):
+def estimate_bar_range_volatility_proxy(highs, lows, closes):
     """
-    UWAGA: Yahoo Finance nie udostępnia realnego spreadu bid/ask.
-    To jest PROXY zmienności śróddziennej (średni (high-low)/close z ostatnich
-    świec), a NIE prawdziwy spread. Do handlu na żywo podłącz realny spread
-    z feedu brokera - to pole jest tylko dodatkowym filtrem "czy rynek jest
-    w danej chwili wyjątkowo szeroki/niestabilny", nie zamiennikiem spreadu.
+    Yahoo Finance nie udostępnia realnego spreadu bid/ask.
+    To wyłącznie diagnostyczne proxy zmienności świec (średni (high-low)/close
+    z ostatnich pięciu świec). Nigdy nie używamy go jako spreadu ani filtra kosztów.
     """
     if len(closes) < 5:
         return None
@@ -450,20 +448,6 @@ def estimate_spread_proxy(highs, lows, closes):
     if not ranges:
         return None
     return sum(ranges) / len(ranges)
-
-
-def check_spread_proxy(market_type, spread_proxy):
-    max_allowed = {
-        'forex': 0.0006,
-        'index': 0.003,
-        'commodity': 0.004,
-        'crypto': 0.01,
-        'stock': 0.004,
-    }
-    if spread_proxy is None:
-        # Brak danych - nie blokujemy sygnału, ale to nie jest to samo co "spread OK"
-        return True
-    return spread_proxy <= max_allowed.get(market_type, 0.004)
 
 
 def check_extreme_volatility(atr_percent, market_type):
@@ -731,6 +715,7 @@ class TimeframeWeights:
     a wagi stabilizują się dopiero po wielu obserwacjach (EWMA-podobne
     wygładzanie zamiast gonienia szumu).
     """
+    SCHEMA_VERSION = 2
     MIN_WEIGHT = 0.05
     MAX_WEIGHT = 0.5
     LEARNING_RATE = 0.03
@@ -747,7 +732,10 @@ class TimeframeWeights:
             if os.path.exists(self.file_path):
                 with open(self.file_path, 'r') as f:
                     loaded = json.load(f)
-                    # kompatybilność wsteczna: stary format to płaski dict wag
+                    if loaded.get('schema_version') != self.SCHEMA_VERSION:
+                        logger.info('TimeframeWeights: resetuję stare wagi po zmianie triggera wejścia.')
+                        loaded = {'weights': {}, 'update_counts': {}, 'processed_update_ids': []}
+                    # kompatybilność wsteczna wewnątrz bieżącej wersji
                     if 'weights' not in loaded:
                         loaded = {'weights': loaded, 'update_counts': {}}
                     loaded.setdefault('processed_update_ids', [])
@@ -766,7 +754,7 @@ class TimeframeWeights:
     def save(self):
         try:
             with open(self.file_path, 'w') as f:
-                json.dump({'weights': self.weights, 'update_counts': self.update_counts,
+                json.dump({'schema_version': self.SCHEMA_VERSION, 'weights': self.weights, 'update_counts': self.update_counts,
                        'processed_update_ids': sorted(self.processed_update_ids)[-5000:]}, f, indent=2)
         except Exception as e:
             logger.error(f"Nie udało się zapisać {self.file_path}: {e}")
@@ -835,8 +823,6 @@ def derive_learning_target(direction, net_r, min_abs_r=MIN_ABS_R_FOR_LEARNING):
 
 
 class FeatureWeights:
-    SCHEMA_VERSION = 2
-
     """
     Regresja logistyczna online (SGD) ucząca się wag POSZCZEGÓLNYCH CECH
     technicznych (nie tylko interwałów) na podstawie wyników zamkniętych
@@ -848,6 +834,7 @@ class FeatureWeights:
     scoring bazowy ze stałymi wagami pozostaje jedynym źródłem confidence,
     żeby nie uczyć się (i nie ufać) garści przypadkowych wyników.
     """
+    SCHEMA_VERSION = 2
     FEATURE_NAMES = [
         'sma20', 'sma50', 'rsi', 'vwap', 'support_resistance_reaction',
         'pattern', 'order_flow', 'poc', 'mtf_trend', 'news_sentiment',
@@ -1002,6 +989,7 @@ class AdaptiveThreshold:
     wyrażonego w R. Historyczne wpisy zawierające tylko win/loss nie mają
     informacji o rzeczywistym R i nie są używane do kalibracji.
     """
+    SCHEMA_VERSION = 2
     DEFAULT = CONFIDENCE_THRESHOLD  # z config.py - jedno miejsce do kalibracji (obniżone z 0.7)
     TARGET_EXPECTANCY_R = 0.1
     HISTORY_WINDOW = 200
@@ -1016,7 +1004,12 @@ class AdaptiveThreshold:
             if os.path.exists(self.file_path):
                 with open(self.file_path, 'r', encoding='utf-8') as f:
                     data = json.load(f)
-                    self._loaded_update_ids = data.pop('_meta', {}).get('processed_update_ids', [])
+                    meta = data.pop('_meta', {})
+                    if meta.get('schema_version') != self.SCHEMA_VERSION:
+                        self._loaded_update_ids = []
+                        logger.info('AdaptiveThreshold: resetuję historię z okresu bez pełnej weryfikacji kosztów.')
+                        return {}
+                    self._loaded_update_ids = meta.get('processed_update_ids', [])
                     for entry in data.values():
                         entry['history'] = [
                             [float(confidence), float(r_multiple)]
@@ -1032,7 +1025,8 @@ class AdaptiveThreshold:
     def save(self):
         try:
             payload = dict(self.data)
-            payload['_meta'] = {'processed_update_ids': sorted(self.processed_update_ids)[-5000:]}
+            payload['_meta'] = {'schema_version': self.SCHEMA_VERSION,
+                               'processed_update_ids': sorted(self.processed_update_ids)[-5000:]}
             with open(self.file_path, 'w', encoding='utf-8') as f:
                 json.dump(payload, f, indent=2)
         except Exception as e:
@@ -1101,12 +1095,13 @@ class PerformanceStats:
         except Exception as e:
             logger.error(f"Nie udało się zapisać {self.file_path}: {e}")
 
-    def record(self, outcome, r_multiple, signal_id=None, market=None):
+    def record(self, outcome, r_multiple, signal_id=None, market=None, costs_verified=False):
         if outcome not in ('win', 'loss', 'timeout'):
             return
         if signal_id and any(record.get('signal_id') == signal_id for record in self.records):
             return False
-        record = {'outcome': outcome, 'r_multiple': r_multiple, 'signal_id': signal_id}
+        record = {'outcome': outcome, 'r_multiple': r_multiple, 'signal_id': signal_id,
+                  'costs_verified': bool(costs_verified)}
         if market:
             record['market'] = str(market).upper()
         self.records.append(record)
@@ -1114,7 +1109,7 @@ class PerformanceStats:
         return True
 
     def get_stats(self, min_samples=MIN_SAMPLES_FOR_KELLY, market=None):
-        records = self.records
+        records = [r for r in self.records if r.get('costs_verified') is True]
         if market is not None:
             market_key = str(market).upper()
             records = [r for r in records if str(r.get('market', '')).upper() == market_key]
@@ -1482,7 +1477,7 @@ class SignalManager:
                 'exit_at': sig['closed_at'], 'features': sig.get('features', {}),
                 'timeframe_trends': sig.get('timeframe_trends', {}),
             })
-            if should_update_weights():
+            if should_update_weights() and sig.get('costs_verified'):
                 already_updated = signal_id in getattr(tf_weights, 'processed_update_ids', set())
                 tf_weights.update_from_outcome(sig, outcome)
                 if not already_updated and signal_id in getattr(tf_weights, 'processed_update_ids', set()):
@@ -1513,7 +1508,7 @@ class SignalManager:
 
             if outcome in ('win', 'loss', 'timeout') and performance_stats is not None \
                     and sig.get('costs_verified') and should_record_stats():
-                performance_stats.record(outcome, sig['r_multiple'], signal_id=signal_id, market=name)
+                performance_stats.record(outcome, sig['r_multiple'], signal_id=signal_id, market=name, costs_verified=True)
 
             if (outcome in ('win', 'loss') or sig.get('exit_reason') == 'session_end') \
                     and circuit_breaker is not None and should_record_stats():
@@ -2787,7 +2782,7 @@ def calculate_full_indicators(data):
     patterns = detect_candlestick_patterns(opens, highs, lows, prices)
     order_flow = calculate_order_flow(prices, volumes)
     volume_profile = calculate_volume_profile(prices, volumes)
-    spread_proxy = estimate_spread_proxy(highs, lows, prices)
+    bar_range_volatility_proxy = estimate_bar_range_volatility_proxy(highs, lows, prices)
 
     base['vwap'] = vwap
     base['support'] = sr_levels.get('support')
@@ -2806,7 +2801,7 @@ def calculate_full_indicators(data):
     base['candlestick_patterns'] = patterns
     base['order_flow'] = order_flow
     base['volume_profile'] = volume_profile
-    base['spread_proxy'] = spread_proxy
+    base['bar_range_volatility_proxy'] = bar_range_volatility_proxy
 
     return base
 
@@ -4076,7 +4071,7 @@ def analyze_market(name, market_info, ai_memory, timeframe_weights,
         'spread_value': spread_value,
         'spread_abs_estimate': spread_abs,
         'costs_verified': False,  # feed nie zapewnia pełnego BID/ASK + slippage + financing
-        'bar_range_volatility_proxy': ind.get('spread_proxy'),
+        'bar_range_volatility_proxy': ind.get('bar_range_volatility_proxy'),
         'price_source': price_source,
         'macro_sentiment': macro_sentiment,
         'macro_impact': macro_analysis.get('impact', 'low') if macro_analysis else 'low',
