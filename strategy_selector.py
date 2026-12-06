@@ -68,7 +68,7 @@ def select_strategy_for_instrument(instrument, candidate_metrics, *, min_trades=
                 reasons.append('insufficient_wfe_coverage')
             elif (not math.isfinite(float(wfe_pass_ratio))
                   or not 0 <= float(wfe_pass_ratio) <= 1
-                  or float(wfe_pass_ratio) < min_wfe_pass_ratio):
+                  or float(wfe_pass_ratio) <= min_wfe_pass_ratio):
                 reasons.append('wfe_robustness_below_threshold')
         if require_complete_costs and not costs_complete:
             reasons.append('incomplete_costs')
