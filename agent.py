@@ -19,6 +19,7 @@ from market_intelligence import (is_market_open, should_run_hourly, score_trend_
                                  should_run_morning_report, should_send_alert,
                                  should_force_session_exit, warsaw_day_bounds)
 from strategy_rules import classify_support_resistance_reaction, validate_pullback_entry
+from strategies.current import calculate_current_strategy_scores
 
 from config import (
     AGENT_MODE, RunMode, is_feature_enabled, get_mode_prefix,
@@ -3826,133 +3827,30 @@ def analyze_market(name, market_info, ai_memory, timeframe_weights,
         mtf_sr_frames, datetime.now(pytz.utc).timestamp(), p
     )
 
-    long_score = 0.0
-    short_score = 0.0
-
-    # --- Głosy bazowe (każdy głos trafia do JEDNEJ strony - bez podwójnego liczenia) ---
-    if ind['sma20']:
-        if p > ind['sma20']:
-            long_score += 1
-        else:
-            short_score += 1
-    if ind['sma50']:
-        if p > ind['sma50']:
-            long_score += 1
-        else:
-            short_score += 1
-    if ind['rsi'] > 50:
-        long_score += 1
-    else:
-        short_score += 1
-    if ind['vwap']:
-        if p > ind['vwap']:
-            long_score += 1
-        else:
-            short_score += 1
-
-    # --- Wsparcia/opory. W reżimie RANGE wzmacniamy tę wagę (mean-reversion
-    # sprawdza się lepiej niż podążanie za trendem, gdy rynek się konsoliduje). ---
-    sr_weight = 1.0 if regime == 'RANGE' else 0.5
+    # Legacy strategy scoring is isolated in strategies/current.py. The data
+    # acquisition, filters, logging, learning, sizing and lifecycle remain in
+    # this orchestration function for this behavior-preserving extraction.
     ind['active_sr_direction'] = classify_support_resistance_reaction(ind)
-    if ind['active_sr_direction'] == 'LONG':
-        long_score += sr_weight
-    elif ind['active_sr_direction'] == 'SHORT':
-        short_score += sr_weight
-
-    # --- Formacje świecowe (liczone RAZ, nie per formacja) ---
-    bias = patterns_directional_bias(ind['candlestick_patterns'])
-    if bias == 'bull':
-        long_score += 0.5
-    elif bias == 'bear':
-        short_score += 0.5
-
-    # --- Order Flow ---
-    if ind['order_flow']:
-        if ind['order_flow']['delta_percent'] > 0:
-            long_score += 0.5
-        elif ind['order_flow']['delta_percent'] < 0:
-            short_score += 0.5
-
-    # --- Volume Profile (POC) ---
-    if ind['volume_profile']:
-        poc = ind['volume_profile']['poc']
-        if p > poc:
-            long_score += 0.5
-        else:
-            short_score += 0.5
-
-    # --- MTF (multi-timeframe trend). W reżimie RANGE ten bonus jest mniej
-    # wiarygodny (trend na wyższych interwałach częściej się załamuje w
-    # konsolidacji) - zmniejszamy go zamiast ufać mu tak samo jak w TREND.
-    # Bonus obniżony z 2.0/1.0 do 1.5/0.75, a próg aktywacji złagodzony
-    # z 0.6/0.4 do MTF_BULLISH_THRESHOLD/MTF_BEARISH_THRESHOLD (0.55/0.45,
-    # patrz config.py) - żeby bonus włączał się częściej (przy solidnej, ale
-    # nie idealnej zgodności interwałów), zamiast być rzadko trafianym
-    # "wszystko albo nic". Dzięki temu CONFIDENCE_THRESHOLD (0.6-0.7) jest
-    # realnie osiągalny przy silnym trendzie bez potrzeby formacji świecowej
-    # ani newsów o wysokim wpływie. ---
-    mtf_bonus = 1.5 if regime != 'RANGE' else 0.75
-    if combined['trend_score'] > MTF_BULLISH_THRESHOLD:
-        long_score += mtf_bonus
-    elif combined['trend_score'] < MTF_BEARISH_THRESHOLD:
-        short_score += mtf_bonus
-
-    # --- Kara za dywergencje (obniża obie strony - sygnał mniej pewny) ---
-    if divergences:
-        long_score = max(0, long_score - 0.5)
-        short_score = max(0, short_score - 0.5)
-
-    # --- Newsy (tylko przy wysokim impakcie) ---
-    sentiment = news_analysis.get('sentiment', 0) if news_analysis else 0
-    if news_analysis and news_analysis.get('impact') == 'high':
-        long_score += max(0, sentiment) * 2
-        short_score += max(0, -sentiment) * 2
-
-    # --- Makro (tylko przy wysokim/średnim wpływie - patrz fetch_and_analyze_macro).
-    # Waga celowo mniejsza niż newsy specyficzne dla rynku (max 1.0 zamiast 2.0),
-    # bo to sentyment GLOBALNY/sektorowy z analizy 3x/dzień, nie świeża
-    # informacja dla tego konkretnego instrumentu. ---
-    macro_sentiment = 0.0
-    if macro_analysis and macro_analysis.get('impact') in ('high', 'medium'):
-        macro_sentiment = macro_analysis.get('sentiment', 0.0)
-        macro_weight = 1.0 if macro_analysis.get('impact') == 'high' else 0.5
-        long_score += max(0, macro_sentiment) * macro_weight
-        short_score += max(0, -macro_sentiment) * macro_weight
-
-    # --- Analiza wykresu przez Groq Vision (tylko przy pewności >= CHART_AI_MIN_SCORING_CONFIDENCE).
-    # Waga skalowana samą pewnością AI (0.5-1.0) i podwyższona (x1.5), gdy AI
-    # wprost sygnalizuje odwrócenie trendu (reversal_expected) - to jest
-    # dokładnie ten przypadek, w którym ten sygnał wnosi coś, czego reszta
-    # scoringu (oparta o wskaźniki historyczne) może jeszcze nie widzieć. ---
-    chart_ai_sentiment = 0.0
-    chart_ai_impact = 'low'
-    if chart_ai_analysis and chart_ai_analysis.get('confidence', 0) >= CHART_AI_MIN_SCORING_CONFIDENCE:
-        conf = chart_ai_analysis.get('confidence', 0)
-        pred = chart_ai_analysis.get('prediction_30min')
-        chart_ai_sentiment = conf if pred == 'up' else (-conf if pred == 'down' else 0.0)
-        chart_ai_weight = 1.5 if chart_ai_analysis.get('reversal_expected') else 1.0
-        chart_ai_impact = 'high' if chart_ai_analysis.get('reversal_expected') else 'medium'
-        long_score += max(0, chart_ai_sentiment) * chart_ai_weight
-        short_score += max(0, -chart_ai_sentiment) * chart_ai_weight
-
-    # Confidence bazowe, jawnie ograniczone do [0, 1]
-    long_conf = min(1.0, max(0.0, long_score / TOTAL_SCORE_POINTS))
-    short_conf = min(1.0, max(0.0, short_score / TOTAL_SCORE_POINTS))
-
-    # --- Punkt A: model uczący się (regresja logistyczna na cechach).
-    # Dopóki nie ma wystarczająco zamkniętych sygnałów (is_ready()==False),
-    # NIE wpływa na confidence - baseline działa samodzielnie. ---
-    features = build_feature_vector(ind, combined, news_analysis, divergences, macro_analysis, chart_ai_analysis)
-    model_used = False
-    if feature_weights is not None and feature_weights.is_ready():
-        p_up = feature_weights.predict_proba_up(features)
-        model_long_conf = p_up
-        model_short_conf = 1 - p_up
-        # Blend 50/50 z baseline - model nie przejmuje pełnej kontroli od razu,
-        # tylko stopniowo koryguje, w miarę jak zbiera więcej doświadczenia.
-        long_conf = 0.5 * long_conf + 0.5 * model_long_conf
-        short_conf = 0.5 * short_conf + 0.5 * model_short_conf
-        model_used = True
+    features = build_feature_vector(
+        ind, combined, news_analysis, divergences, macro_analysis, chart_ai_analysis
+    )
+    score_result = calculate_current_strategy_scores(
+        indicators=ind, combined=combined, regime=regime, divergences=divergences,
+        news_analysis=news_analysis, macro_analysis=macro_analysis,
+        chart_ai_analysis=chart_ai_analysis, features=features,
+        feature_weights=feature_weights,
+        support_resistance_direction=ind['active_sr_direction'],
+        total_score_points=TOTAL_SCORE_POINTS,
+        mtf_bullish_threshold=MTF_BULLISH_THRESHOLD,
+        mtf_bearish_threshold=MTF_BEARISH_THRESHOLD,
+        chart_ai_min_confidence=CHART_AI_MIN_SCORING_CONFIDENCE,
+    )
+    long_conf = score_result['long_confidence']
+    short_conf = score_result['short_confidence']
+    model_used = score_result['model_used']
+    macro_sentiment = score_result['macro_sentiment']
+    chart_ai_sentiment = score_result['chart_ai_sentiment']
+    chart_ai_impact = score_result['chart_ai_impact']
 
     # --- Punkt C: shadow scoring - logowane zawsze, nigdy nie wpływa na decyzję ---
     shadow_score = compute_shadow_score(ind, combined)

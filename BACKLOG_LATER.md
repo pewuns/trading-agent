@@ -1,0 +1,60 @@
+# Backlog — do sprawdzenia później
+
+Lista kontrolna rzeczy celowo odłożonych na późniejszy etap. Nie traktować poniższych punktów jako potwierdzonych błędów; część wymaga danych brokera lub osobnego eksperymentu. Aktualizować status i dopisywać wynik weryfikacji.
+
+## Dane, egzekucja i koszty
+- [ ] Zebrać rzeczywiste fill'e XTB: referencyjny executable BID/ASK w chwili zlecenia, fill price, side, instrument, timestamp i order ID; skalibrować poślizg per instrument i porę dnia.
+- [ ] Porównać spread Dukascopy z rzeczywistymi spreadami XTB na tych samych timestampach; obecne BID/ASK Dukascopy jest wyłącznie proxy.
+- [ ] Uzupełnić specyfikacje kontraktów XTB, wielkości tick/pip, wartość punktu, minimalny wolumen, krok wolumenu i walutę rozliczeniową.
+- [ ] Dodać przewalutowanie PnL i kosztów do waluty rachunku oraz testy poprawności FX conversion.
+- [ ] Zweryfikować harmonogram finansowania/rollover per instrument, dni potrójnego swapu, święta i wyjątki brokera.
+- [ ] Zweryfikować godziny sesji, EOD i weekend close per instrument zamiast używać ogólnych godzin symulatora.
+- [ ] Ocenić wpływ brakujących świec, płaskich świec i luk sesyjnych na ATR, sygnały, SL/TP oraz wyniki.
+- [ ] Zmierzyć wpływ opóźnienia feedu, rozjazdu timestampów i dostępności BID/ASK na wykonanie.
+
+## Silnik i walidacja strategii
+- [ ] Zbudować nietknięty, późniejszy holdout po zamrożeniu strategii, progów i kosztów.
+- [ ] Wykonać analizę wrażliwości na poślizg (per side), spread, finansowanie, opóźnienie wejścia i gorsze wykonanie stopów.
+- [ ] Sprawdzić stabilność wyników przy różnych długościach OOS, liczbie foldów i horyzontach; raportować rozrzut foldów, nie tylko agregat.
+- [ ] Dodać testy intrabar SL/TP dla świec 1H, luk, częściowego wykonania i konfliktu z zamknięciem sesji.
+- [ ] Zweryfikować sizing na rzeczywistych kontraktach i limity ekspozycji portfela, korelacji oraz łącznego ryzyka.
+- [ ] Sprawdzić kalibrację confidence, progu i jakości prawdopodobieństw; confidence nie musi oznaczać prawdopodobieństwa sukcesu.
+- [ ] Zbadać, czy limity dzienne są liczone spójnie dla wszystkich instrumentów i stref czasowych.
+- [ ] Porównać wynik po kosztach z benchmarkiem buy-and-hold / prostymi strategiami referencyjnymi.
+
+## Strategie i selekcja
+- [ ] Nie włączać filtra pullback globalnie: w dotychczasowym portfolio walk-forward poprawił DAX, lecz pogorszył EUR/USD, GOLD, BTC i ETH; S&P500 był blisko break-even.
+- [ ] Zweryfikować DAX pullback na większej próbie i nietkniętym holdoucie; obecny dodatni wynik bazuje na 44 transakcjach w 4 foldach.
+- [ ] Ocenić ryzyko przeuczenia Strategy Selector, w tym minimalną liczbę transakcji, niepewność expectancy i karę za drawdown.
+- [ ] Dodać stan NO_STRATEGY jako prawidłowy wybór oraz mechanizm abstencji przy małej próbie, słabej jakości lub zmianie reżimu.
+- [ ] Ustalić reguły aktualizacji wyboru strategii bez przecieku informacji z przyszłości i bez częstego przełączania.
+- [ ] Porównać wybór per instrument z jednym globalnym wyborem oraz z prostym stałym baseline.
+
+## Shadow mode i operacje
+- [ ] Uzgodnić minimalny okres Shadow Mode oraz kryteria zakończenia (czas, liczba sygnałów, pełne sesje i reżimy).
+- [ ] Zweryfikować identyczność wejściowych danych dla strategii live i shadow oraz zapisywać timestamp/wersję danych.
+- [ ] Zapewnić, że Shadow Mode nie może wysłać zlecenia ani zmienić rzeczywistej pozycji; testować blokadę na poziomie interfejsu wykonawczego.
+- [ ] Uzgodnić wersjonowanie strategii, parametrów, selektora i danych, by wyniki shadow były odtwarzalne.
+- [ ] Dodać monitoring rozbieżności: sygnał, entry/SL/TP, sizing, powód odrzucenia i symulowane koszty.
+- [ ] Ustalić retencję, rotację i bezpieczny zapis ledgerów shadow oraz odzyskiwanie stanu po restarcie.
+- [ ] Dodać alerty o braku danych, nieaktualnych danych, błędach symulacji i rozjeździe między aktywną a wybraną strategią.
+
+## Uczenie i AI
+- [ ] Zweryfikować realny wpływ FeatureWeights i AdaptiveThreshold na wyniki OOS; oddzielić uczenie od selekcji strategii.
+- [ ] Zmierzyć Mistral primary / Groq fallback na rzeczywistych cyklach, w tym opóźnienia, 429, puste odpowiedzi i tokeny.
+- [ ] Sprawdzić, czy analiza AI/news/makro jest dostępna w chwili decyzji i czy dane mają poprawne `available_at`.
+- [ ] Zbadać jakość predykcji Vision AI na zamkniętych, nieprzeciekających próbkach.
+
+## Bezpieczeństwo i niezawodność
+- [ ] Rozważyć rozdzielenie kluczy szyfrowania i HMAC przez KDF zamiast używania jednego sekretu do obu celów.
+- [ ] Ocenić migrację/retencję wrażliwych danych ze starej historii Git; obecna ochrona zabezpiecza przyszłe zapisy, nie przepisuje historii.
+- [ ] Przetestować odzyskiwanie zaszyfrowanego runtime state po wygaśnięciu/utracie cache i rotacji sekretu.
+- [ ] Przetestować zachowanie po częściowym błędzie zapisu sygnału, archiwum, learning ledger i shadow ledger.
+
+---
+
+## Rejestr weryfikacji
+
+| Data | Punkt | Wynik / decyzja | Commit / raport |
+|---|---|---|---|
+| 2026-12-06 | Portfolio walk-forward baseline vs pullback | DAX dodatni dla pullback, pozostałe instrumenty bez potwierdzonej przewagi; brak aktywacji produkcyjnej. Koszty niekompletne (brak empirycznego poślizgu). | `walk_forward_reports_portfolio_20261206/RESULTS.md` |
