@@ -17,7 +17,8 @@ from pathlib import Path
 from typing import Iterable, Mapping
 
 from market_regime_selector import (
-    REGIMES, SELECTABLE_REGIMES, RegimeHysteresis, classify_market_regime,
+    REGIMES, SELECTABLE_REGIMES, RegimeHysteresis, RegimeThresholds,
+    classify_market_regime,
 )
 from multi_strategy_backtest import run_multi_strategy_backtest
 from strategies.interface import MarketSnapshot, StrategyContext
@@ -355,6 +356,7 @@ def run_shadow_cycle(
     execution_hash = _canonical_hash({
         'cost_profile': cost_profile,
         'execution_options': shadow_execution_options,
+        'hysteresis_confirm_bars': hysteresis_confirm_bars,
         'context': {'parameters': dict(context.parameters),
                     'account_equity': context.account_equity,
                     'risk_fraction': context.risk_fraction},
@@ -362,6 +364,7 @@ def run_shadow_cycle(
     regime_classifier_hash = hashlib.sha256((
         inspect.getsource(classify_market_regime)
         + inspect.getsource(RegimeHysteresis)
+        + inspect.getsource(RegimeThresholds)
     ).encode('utf-8')).hexdigest()
     ledger = ShadowLedger(ledger_path)
     ledger.validate_cycle_identity(
