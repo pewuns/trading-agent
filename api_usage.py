@@ -129,8 +129,8 @@ class APIUsageMonitor:
                 continue
         return max(exhausted) + 1.0 if exhausted else 60.0
 
-    def record_token_usage(self, provider, usage, now=None):
-        """Accumulate provider-reported token consumption without estimating it."""
+    def record_token_usage(self, provider, usage, now=None, model=None):
+        """Accumulate provider-reported token consumption and per-model totals."""
         if not isinstance(usage, dict):
             return
         now = now or datetime.now(timezone.utc)
@@ -141,12 +141,21 @@ class APIUsageMonitor:
             now.strftime('%Y-%m-%d'),
             {'requests': 0, 'http_429': 0, 'http_errors': 0, 'rate_limit_errors': 0},
         )
+        if model:
+            item['last_model'] = str(model)[:100]
+            model_daily = item.setdefault('models', {}).setdefault(str(model)[:100], {}).setdefault(
+                now.strftime('%Y-%m-%d'), {'prompt_tokens': 0, 'completion_tokens': 0, 'total_tokens': 0}
+            )
+        else:
+            model_daily = None
         for field in ('prompt_tokens', 'completion_tokens', 'total_tokens'):
             try:
                 value = max(0, int(usage.get(field, 0) or 0))
             except (TypeError, ValueError):
                 value = 0
             daily[field] = daily.get(field, 0) + value
+            if model_daily is not None:
+                model_daily[field] = model_daily.get(field, 0) + value
         self._save()
 
     def record_quota_details(self, provider, rate_limit):

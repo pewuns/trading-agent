@@ -110,6 +110,25 @@ class APIUsageMonitorTests(unittest.TestCase):
             self.assertEqual(daily[today]['prompt_tokens'], 200)
             self.assertEqual(daily[today]['completion_tokens'], 60)
 
+    def test_mistral_cooldown_does_not_block_groq_fallback(self):
+        with tempfile.TemporaryDirectory() as directory:
+            monitor = APIUsageMonitor(str(Path(directory) / 'usage.json'))
+            monitor.record('mistral', 429, {'Retry-After': '120'})
+            self.assertTrue(monitor.is_blocked('mistral'))
+            self.assertFalse(monitor.is_blocked('groq'))
+
+    def test_ai_token_usage_is_attributed_to_model_and_provider(self):
+        with tempfile.TemporaryDirectory() as directory:
+            monitor = APIUsageMonitor(str(Path(directory) / 'usage.json'))
+            monitor.record_token_usage('mistral', {
+                'prompt_tokens': 20, 'completion_tokens': 10, 'total_tokens': 30,
+            }, model='mistral-small-2506')
+            item = monitor.snapshot()['providers']['mistral']
+            today = datetime.now(timezone.utc).strftime('%Y-%m-%d')
+            self.assertEqual(item['last_model'], 'mistral-small-2506')
+            self.assertEqual(item['models']['mistral-small-2506'][today]['total_tokens'], 30)
+            self.assertEqual(item['daily'][today]['total_tokens'], 30)
+
     def test_cryptocompare_records_exact_quota_overage(self):
         with tempfile.TemporaryDirectory() as directory:
             monitor = APIUsageMonitor(str(Path(directory) / 'usage.json'))
