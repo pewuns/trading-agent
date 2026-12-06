@@ -72,9 +72,9 @@ class ShadowModeTests(unittest.TestCase):
     def test_freeze_selection_requires_three_stable_approved_folds(self):
         selections = [
             {'market_regime': 'TREND', 'oos_strategy_id': 'trend_candidate_v1',
-             'selection_status': 'RESEARCH_SELECTED'},
+             'selection_status': 'RESEARCH_SELECTED', 'costs_complete': True},
             {'market_regime': 'TREND', 'oos_strategy_id': 'trend_candidate_v1',
-             'selection_status': 'RESEARCH_SELECTED'},
+             'selection_status': 'RESEARCH_SELECTED', 'costs_complete': True},
             {'market_regime': 'TREND', 'oos_strategy_id': 'trend_candidate_v1',
              'selection_status': 'RESEARCH_SELECTED'},
             {'market_regime': 'RANGE', 'oos_strategy_id': 'trend_candidate_v1',
@@ -90,7 +90,7 @@ class ShadowModeTests(unittest.TestCase):
             {'market_regime': 'TREND', 'oos_strategy_id': 'trend_candidate_v1',
              'selection_status': 'RESEARCH_SELECTED'},
             {'market_regime': 'TREND', 'oos_strategy_id': None,
-             'selection_status': 'NO_STRATEGY'},
+             'selection_status': 'NO_STRATEGY', 'costs_complete': False},
             {'market_regime': 'TREND', 'oos_strategy_id': 'trend_candidate_v1',
              'selection_status': 'RESEARCH_SELECTED'},
         ]
@@ -102,7 +102,7 @@ class ShadowModeTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as directory:
             result = run_shadow_cycle(
                 self.bars, 'DAX', [FixedStrategy()], snapshot_factory(self.bars),
-                self.costs, {'TREND': None}, Path(directory) / 'shadow.jsonl',
+                self.costs, freeze_shadow_selection([], ['trend_candidate_v1']), Path(directory) / 'shadow.jsonl',
                 cycle_id='cycle-no-strategy',
             )
             self.assertEqual(result['signal_count'], 0)
@@ -117,7 +117,14 @@ class ShadowModeTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as directory:
             result = run_shadow_cycle(
                 self.bars, 'DAX', [FixedStrategy()], snapshot_factory(self.bars),
-                self.costs, {'TREND': 'trend_candidate_v1'},
+                self.costs, freeze_shadow_selection([
+                    {'market_regime': 'TREND', 'oos_strategy_id': 'trend_candidate_v1',
+                     'selection_status': 'RESEARCH_SELECTED', 'costs_complete': True},
+                    {'market_regime': 'TREND', 'oos_strategy_id': 'trend_candidate_v1',
+                     'selection_status': 'RESEARCH_SELECTED', 'costs_complete': True},
+                    {'market_regime': 'TREND', 'oos_strategy_id': 'trend_candidate_v1',
+                     'selection_status': 'RESEARCH_SELECTED', 'costs_complete': True},
+                ], ['trend_candidate_v1']),
                 Path(directory) / 'shadow.jsonl',
                 cycle_id='cycle-selected',
                 execution_options={'slippage_bps_per_side': 0.0,
@@ -136,7 +143,14 @@ class ShadowModeTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as directory:
             path = Path(directory) / 'shadow.jsonl'
             args = (self.bars, 'DAX', [FixedStrategy()], snapshot_factory(self.bars),
-                    self.costs, {'TREND': 'trend_candidate_v1'}, path)
+                    self.costs, freeze_shadow_selection([
+                        {'market_regime': 'TREND', 'oos_strategy_id': 'trend_candidate_v1',
+                         'selection_status': 'RESEARCH_SELECTED', 'costs_complete': True},
+                        {'market_regime': 'TREND', 'oos_strategy_id': 'trend_candidate_v1',
+                         'selection_status': 'RESEARCH_SELECTED', 'costs_complete': True},
+                        {'market_regime': 'TREND', 'oos_strategy_id': 'trend_candidate_v1',
+                         'selection_status': 'RESEARCH_SELECTED', 'costs_complete': True},
+                    ], ['trend_candidate_v1']), path)
             first = run_shadow_cycle(*args, cycle_id='same-cycle',
                                      execution_options={'slippage_bps_per_side': 0.0,
                                                         'eod_close': False, 'weekend_close': False})
@@ -154,11 +168,35 @@ class ShadowModeTests(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, 'corrupt'):
                 ShadowLedger(path).append_events([])
 
+    def test_raw_unfrozen_selection_map_is_rejected(self):
+        with tempfile.TemporaryDirectory() as directory:
+            with self.assertRaisesRegex(ValueError, 'frozen selection manifest'):
+                run_shadow_cycle(self.bars, 'DAX', [FixedStrategy()],
+                                 snapshot_factory(self.bars), self.costs,
+                                 {'TREND': 'trend_candidate_v1'},
+                                 Path(directory) / 'shadow.jsonl')
+
+    def test_tampered_frozen_manifest_is_rejected(self):
+        with tempfile.TemporaryDirectory() as directory:
+            manifest = freeze_shadow_selection([], ['trend_candidate_v1'])
+            manifest['selection_by_regime']['TREND'] = 'trend_candidate_v1'
+            with self.assertRaisesRegex(ValueError, 'hash mismatch'):
+                run_shadow_cycle(self.bars, 'DAX', [FixedStrategy()],
+                                 snapshot_factory(self.bars), self.costs, manifest,
+                                 Path(directory) / 'shadow.jsonl')
+
     def test_open_shadow_positions_are_reported_but_never_executed(self):
         with tempfile.TemporaryDirectory() as directory:
             result = run_shadow_cycle(
                 self.bars[:4], 'DAX', [FixedStrategy()], snapshot_factory(self.bars[:4], (2,)),
-                self.costs, {'TREND': 'trend_candidate_v1'},
+                self.costs, freeze_shadow_selection([
+                    {'market_regime': 'TREND', 'oos_strategy_id': 'trend_candidate_v1',
+                     'selection_status': 'RESEARCH_SELECTED', 'costs_complete': True},
+                    {'market_regime': 'TREND', 'oos_strategy_id': 'trend_candidate_v1',
+                     'selection_status': 'RESEARCH_SELECTED', 'costs_complete': True},
+                    {'market_regime': 'TREND', 'oos_strategy_id': 'trend_candidate_v1',
+                     'selection_status': 'RESEARCH_SELECTED', 'costs_complete': True},
+                ], ['trend_candidate_v1']),
                 Path(directory) / 'shadow.jsonl', cycle_id='open-position',
                 execution_options={'slippage_bps_per_side': 0.0,
                                    'eod_close': False, 'weekend_close': False},
