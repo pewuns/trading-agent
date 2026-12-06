@@ -237,6 +237,18 @@ class StrategySelectorTests(unittest.TestCase):
         self.assertIn('wfe_robustness_below_threshold',
                       result['rejected_candidates']['candidate'])
 
+    def test_selector_requires_more_than_half_of_eligible_wfe_folds_to_pass(self):
+        from strategy_selector import select_strategy_for_instrument
+        strong = {'n_trades': 100, 'folds_evaluated': 4, 'folds_with_trades': 4,
+                  'positive_folds': 4, 'expectancy_r': 0.6,
+                  'fold_expectancy_std_r': 0.1, 'max_drawdown_r': 8,
+                  'costs_complete': True, 'wfe_pass_ratio': 0.50,
+                  'wfe_eligible_folds': 4}
+        result = select_strategy_for_instrument('DAX', {'candidate': strong},
+                                                min_wfe_pass_ratio=0.50)
+        self.assertIn('wfe_robustness_below_threshold',
+                      result['rejected_candidates']['candidate'])
+
     def test_selector_requires_enough_regime_specific_wfe_folds(self):
         from strategy_selector import select_strategy_for_instrument
         strong = {'n_trades': 100, 'folds_evaluated': 4, 'folds_with_trades': 4,
