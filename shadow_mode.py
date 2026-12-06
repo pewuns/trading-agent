@@ -383,8 +383,9 @@ def run_shadow_cycle(
     events = []
     latest_regime = regimes_by_index[len(quote_bars) - 1]
     events.append(_event(
-        'MARKET_REGIME', [instrument, timeframe, as_of],
-        **base_fields, market_regime=latest_regime,
+        'MARKET_REGIME',
+        [instrument, timeframe, as_of, selector_hash, regime_classifier_hash],
+        **identity_fields, as_of=as_of, market_regime=latest_regime,
         selected_strategy_id=selection_map.get(latest_regime),
     ))
 
@@ -397,7 +398,7 @@ def run_shadow_cycle(
         events.append(_event(
             'SHADOW_SIGNAL',
             [instrument, timeframe, strategy_id, strategy_version_map[strategy_id],
-             signal_time, signal.direction.value],
+             selector_hash, regime_classifier_hash, signal_time, signal.direction.value],
             **identity_fields, strategy_id=strategy_id,
             strategy_version=strategy_version_map[strategy_id],
             market_regime=captured['regime'], signal_timestamp=signal_time,
@@ -427,7 +428,7 @@ def run_shadow_cycle(
             exit_time = _utc_iso(float(quote_bars[exit_index]['timestamp']) + close_offset)
             events.append(_event(
                 'SHADOW_TRADE_CLOSED',
-                [instrument, timeframe, strategy_id, version, regime_classifier_hash, signal_time, entry_time, exit_time],
+                [instrument, timeframe, strategy_id, version, selector_hash, regime_classifier_hash, signal_time, entry_time, exit_time],
                 **identity_fields, strategy_id=strategy_id, strategy_version=version,
                 market_regime=trade_regime, signal_timestamp=signal_time,
                 entry_timestamp=entry_time, exit_timestamp=exit_time,
@@ -449,7 +450,7 @@ def run_shadow_cycle(
             })
             events.append(_event(
                 'SHADOW_POSITION_SNAPSHOT',
-                [instrument, timeframe, strategy_id, version, regime_classifier_hash, as_of,
+                [instrument, timeframe, strategy_id, version, selector_hash, regime_classifier_hash, as_of,
                  int(open_position['signal_index'])],
                 **identity_fields, as_of=as_of, strategy_id=strategy_id, strategy_version=version,
                 market_regime=regimes_by_index[int(open_position['signal_index'])],
@@ -465,7 +466,7 @@ def run_shadow_cycle(
 
     cycle_event = _event(
         'SHADOW_CYCLE',
-        [instrument, timeframe, cycle_id, selector_hash, data_hash],
+        [instrument, timeframe, cycle_id, selector_hash, execution_hash, regime_classifier_hash, data_hash],
         **cycle_fields, selection_by_regime=selection_map,
         strategy_versions=strategy_version_map,
         signal_count=signal_count, closed_trade_count=len(closed_trades),
