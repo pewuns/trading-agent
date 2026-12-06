@@ -32,7 +32,7 @@ class M15SelectorRunnerTests(unittest.TestCase):
                          'test_size': 100, 'step': 100, 'embargo_bars': 4},
         )
         self.assertEqual(set(result['candidate_report']['summary']), {
-            'current_available_inputs_proxy_v1', 'trend_pullback_v1',
+            'current_available_inputs_proxy_m15_v1', 'trend_pullback_m15_v1',
             'mean_reversion_trend_m15_v1',
         })
         self.assertTrue(result['data']['volume_available'])

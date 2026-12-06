@@ -53,11 +53,15 @@ def run_market(market, bars, cost_profile, *, fold_config, require_volume=True):
     snapshot_factory = build_quote_snapshot_factory(
         bars, market, timeframe='15m', bar_minutes=15, indicator_price_side='bid',
     )
+    m15_current = LegacyCurrentStrategy(threshold=0.60, stop_atr=1.5, target_atr=2.5,
+                                        max_holding_bars=128)
+    m15_current.strategy_id = 'current_available_inputs_proxy_m15_v1'
+    m15_trend = TrendPullbackStrategy(min_adx=22.0, max_pullback_distance_atr=0.75,
+                                     stop_atr=1.5, target_atr=3.0, max_holding_bars=96)
+    m15_trend.strategy_id = 'trend_pullback_m15_v1'
     strategies = [
-        LegacyCurrentStrategy(threshold=0.60, stop_atr=1.5, target_atr=2.5,
-                              max_holding_bars=128),
-        TrendPullbackStrategy(min_adx=22.0, max_pullback_distance_atr=0.75,
-                              stop_atr=1.5, target_atr=3.0, max_holding_bars=96),
+        m15_current,
+        m15_trend,
         MeanReversionTrendM15Strategy(
             asset_group='commodities' if market == 'GOLD' else 'indices_forex',
             require_volume=require_volume, max_daily_trades=2,
