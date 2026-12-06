@@ -110,3 +110,12 @@ Lista kontrolna rzeczy celowo odłożonych na późniejszy etap. Nie traktować 
 - `post_backtest_critic.py` now provides a deterministic, results-only critic and a three-attempt Reject/Revise controller with per-instrument Experiment Log records.
 - Wire the controller into the future Research Swarm/Strategy Builder orchestration once that agent workflow exists; no live builder loop currently exists in the repository to connect automatically.
 - Before productionizing the thresholds, calibrate them against the fully integrated WFE/Plateau/Monte Carlo reports; current critic consumes supplied metrics and does not run Robustness Suite itself.
+
+## Robustness Suite integration status (2026-12-06)
+- Integrated WFE per fold using expanding in-sample training expectancy versus OOS expectancy; no parameter fitting occurs in the IS run.
+- Integrated one-factor +/-10% parameter plateau checks on validation windows only; OOS strategy objects remain frozen.
+- Integrated 1,000-iteration OOS Monte Carlo with per-trade ATR/entry-price slippage stress; assumptions are recorded and are not broker-calibrated.
+- Added ATR and initial risk distance to closed-trade records for the stress-cost calculation.
+- Both 1H and M15 runners now report WFE, Plateau, Monte Carlo and results-only Critic metrics; data checks include UTC monotonicity, prefix-truncation look-ahead tests and Warsaw DST windows.
+- Critic PASS is blocked while spread/slippage cost inputs remain incomplete.
+- Still required: rerun and publish fresh 1H/M15 six-market reports against raw historical quote files. Those raw `data/dukascopy*` directories were not present in the ProductOS checkout at integration time, so no new empirical market results are claimed.

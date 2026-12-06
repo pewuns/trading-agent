@@ -227,6 +227,8 @@ def write_report(results, manifest, output_dir):
         '- DST: lokalne sesje Europe/Warsaw przeliczane dla dat przejścia czasu letniego/zimowego.',
         '- Critic: wynik-only Post-backtest Critic na zagregowanych metrykach OOS i WFE. PASS nie jest zgodą na handel live.',
         '- WFO purge/embargo: strategie są zamrożone i nie uczą się na foldach; embargo jest stosowane przed OOS, a purge etykiet nie jest wymagany w tym runnerze bez treningu etykietowego. Jeśli dodamy fitowanie modelu, purge musi być osobno skonfigurowany.',
+        '', '## Integralność danych', '',
+        *[f"- {market}: timestamp UTC={result.get('data_integrity', {}).get('timestamp_integrity', {}).get('pass')}, look-ahead={result.get('data_integrity', {}).get('lookahead_check', {}).get('pass')}, DST={result.get('data_integrity', {}).get('dst_session_checks', {}).get('pass')}" for market, result in results.items()],
         '', '## Ograniczenia',
         '',
         '- Koszty używają prowizji i finansowania z historycznej tabeli XTB; spread pochodzi z Dukascopy BID/ASK i nie jest spreadem XTB.',
@@ -280,6 +282,7 @@ def main():
         all_results[market] = result
         market_manifest[market] = {
             'path': str(path), 'bars': len(bars), **result['data'],
+            'data_integrity': result.get('data_integrity'),
             'cost_profile': profile,
         }
         print(f"{market}: {len(bars)} bars; logged {tracking['fold_trials_recorded']} fold trials; " + '; '.join(

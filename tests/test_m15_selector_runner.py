@@ -38,6 +38,9 @@ class M15SelectorRunnerTests(unittest.TestCase):
         self.assertTrue(result['data']['volume_available'])
         self.assertEqual(result['data']['timeframe'], '15m')
         self.assertTrue(result['methodology']['selection_uses_only_strictly_prior_oos_folds'])
+        self.assertTrue(result['data_integrity']['timestamp_integrity']['pass'])
+        self.assertTrue(result['data_integrity']['lookahead_check']['pass'])
+        self.assertIn('robustness', result['candidate_report'])
         self.assertEqual(result['selections'][0]['selection']['decision'], 'NO_STRATEGY')
         with tempfile.TemporaryDirectory() as directory:
             write_report({'DAX': result}, {'timeframe': '15m'}, directory)
@@ -46,6 +49,8 @@ class M15SelectorRunnerTests(unittest.TestCase):
             self.assertIn('Decyzje selektora', report)
             self.assertIn('NO_STRATEGY', report)
             self.assertIn('signals', csv_text.splitlines()[0])
+            self.assertIn('critic_verdict', csv_text.splitlines()[0])
+            self.assertIn('Robustness / Data integrity', report)
 
 
 if __name__ == '__main__':

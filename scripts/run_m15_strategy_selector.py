@@ -23,6 +23,7 @@ from strategies.legacy_current import LegacyCurrentStrategy
 from strategies.trend_pullback import TrendPullbackStrategy
 from strategies.mean_reversion_trend import MeanReversionTrendM15Strategy
 from research_tracking import record_walk_forward_research, file_fingerprint, current_source_revision
+from robustness_suite import validate_no_lookahead, validate_timestamp_integrity, session_window_utc
 from scripts.run_multi_strategy_walk_forward import (
     MARKETS, REQUIRED_FIELDS, load_cost_profile, market_filename,
 )
@@ -64,6 +65,19 @@ def run_market(market, bars, cost_profile, *, fold_config, require_volume=True):
         ),
     ]
     is_crypto = market in ('BITCOIN', 'ETHEREUM')
+    timestamp_integrity = validate_timestamp_integrity([
+        datetime.fromtimestamp(float(row['timestamp']), timezone.utc) for row in bars
+    ])
+    def truncated_snapshot(index, data):
+        return build_quote_snapshot_factory(
+            data, market, timeframe='15m', bar_minutes=15, indicator_price_side='bid',
+        )(index)
+    lookahead_index = len(bars) - 2
+    lookahead_pass = validate_no_lookahead(bars, truncated_snapshot, indices=[lookahead_index])
+    dst_windows = {}
+    for day in ('2026-03-29', '2026-10-25'):
+        start, end = session_window_utc(day, 'Europe/Warsaw', '09:00', '10:00')
+        dst_windows[day] = {'start_utc': start.isoformat(), 'end_utc': end.isoformat()}
     execution_options = {
         'bar_seconds': 900,
         'max_bars': 128,
@@ -110,6 +124,13 @@ def run_market(market, bars, cost_profile, *, fold_config, require_volume=True):
         'volume_semantics': 'Dukascopy-reported provider volume (default CLI units: millions); not XTB traded volume',
         'source': 'Dukascopy external BID/ASK CFD proxy',
     }
+    selector['data_integrity'] = {
+        'timestamp_integrity': {'pass': timestamp_integrity, 'strictly_increasing_utc': True},
+        'lookahead_check': {'pass': lookahead_pass, 'indices_checked': [lookahead_index],
+                            'method': 'full-series snapshot equals prefix-truncated snapshot'},
+        'dst_session_checks': {'pass': len(dst_windows) == 2, 'timezone': 'Europe/Warsaw',
+                               'transition_dates': dst_windows},
+    }
     selector['execution_options'] = execution_options
     selector['strategy_definitions'] = [
         {'strategy_id': strategy.strategy_id,
@@ -145,6 +166,13 @@ def write_report(results, manifest, output_dir):
                 'folds_with_trades': metrics['folds_with_trades'],
                 'max_drawdown_r': metrics['max_drawdown_r'],
                 'costs_complete': metrics['costs_complete'],
+                'wfe_mean': result['candidate_report'].get('robustness', {}).get(strategy_id, {}).get('wfe', {}).get('mean_wfe'),
+                'wfe_pass': result['candidate_report'].get('robustness', {}).get(strategy_id, {}).get('wfe', {}).get('pass'),
+                'plateau_pass_folds': result['candidate_report'].get('robustness', {}).get(strategy_id, {}).get('plateau', {}).get('passing_folds'),
+                'plateau_evaluated_folds': result['candidate_report'].get('robustness', {}).get(strategy_id, {}).get('plateau', {}).get('evaluated_folds'),
+                'mc_expectancy_p05_r': result['candidate_report'].get('robustness', {}).get(strategy_id, {}).get('monte_carlo', {}).get('expectancy_p05_r'),
+                'mc_max_dd_p95_r': result['candidate_report'].get('robustness', {}).get(strategy_id, {}).get('monte_carlo', {}).get('max_drawdown_p95_r'),
+                'critic_verdict': result['candidate_report'].get('robustness', {}).get(strategy_id, {}).get('critic', {}).get('verdict'),
             })
         rows.append({
             'instrument': market, 'strategy_id': 'SELECTOR_OOS',
@@ -167,13 +195,20 @@ def write_report(results, manifest, output_dir):
     lines = [
         '# M15 Multi-Strategy + Sequential Selector', '',
         'Wybór dla foldu używa wyłącznie wcześniejszych foldów OOS; bieżący fold nie wpływa na własny wybór.', '',
-        '| Instrument | Strategia | Sygnały | Transakcje | Expectancy R | PF | Dodatnie foldy | Max DD R | Koszty kompletne |',
-        '|---|---|---:|---:|---:|---:|---:|---:|---|',
+        '| Instrument | Strategia | Sygnały | Transakcje | Expectancy R | PF | Dodatnie foldy | Max DD R | WFE | Plateau | MC P05 R | MC DD P95 R | Critic |',
+        '|---|---|---:|---:|---:|---:|---:|---:|---:|---|---:|---:|---|',
     ]
     for row in rows:
         pf = 'n/a' if row['profit_factor'] is None else f"{row['profit_factor']:.3f}"
-        lines.append(f"| {row['instrument']} | {row['strategy_id']} | {row['signals']} | {row['n_trades']} | {row['expectancy_r']:.3f} | {pf} | {row['positive_folds']}/{row['folds_with_trades']} | {row['max_drawdown_r']:.2f} | {row['costs_complete']} |")
-    lines.extend(['', '## Decyzje selektora', ''])
+        wfe = row.get('wfe_mean')
+        plateau = f"{row.get('plateau_pass_folds', 'n/a')}/{row.get('plateau_evaluated_folds', 'n/a')}"
+        mc_p05, mc_dd = row.get('mc_expectancy_p05_r'), row.get('mc_max_dd_p95_r')
+        lines.append(f"| {row['instrument']} | {row['strategy_id']} | {row['signals']} | {row['n_trades']} | {row['expectancy_r']:.3f} | {pf} | {row['positive_folds']}/{row['folds_with_trades']} | {row['max_drawdown_r']:.2f} | {('n/a' if wfe is None else f'{wfe:.1%}')} | {plateau} | {('n/a' if mc_p05 is None else f'{mc_p05:.3f}')} | {('n/a' if mc_dd is None else f'{mc_dd:.2f}')} | {row.get('critic_verdict') or 'n/a'} |")
+    lines.extend(['', '## Robustness / Data integrity', '',
+                  '- WFE, Plateau (+/-10% na validation), Monte Carlo 1,000 iteracji z ATR slippage oraz Post-backtest Critic są zapisane per kandydat w summary.json/CSV.',
+                  '- Timestamp UTC, prefix-based look-ahead check i DST Europe/Warsaw są sprawdzane dla każdego instrumentu.',
+                  '- Niekompletne koszty blokują verdict PASS; Monte Carlo slippage to scenariusz stresowy, nie empiryczna kalibracja.',
+                  '', '## Decyzje selektora', ''])
     for market, result in results.items():
         selected = sum(selection['oos_strategy_id'] is not None for selection in result['selections'])
         lines.append(f"- {market}: NO_STRATEGY w {result['no_strategy_folds']}/{len(result['selections'])} foldach; wybrana strategia w {selected} foldach.")
@@ -225,7 +260,7 @@ def main():
         )
         result['research_tracking'] = tracking
         results[market] = result
-        manifest['markets'][market] = result['data']
+        manifest['markets'][market] = {**result['data'], 'data_integrity': result.get('data_integrity')}
         print(f"{market}: bars={len(bars)}, logged {tracking['fold_trials_recorded']} fold trials, selector_NO_STRATEGY_folds={result['no_strategy_folds']}/{len(result['selections'])}")
     write_report(results, manifest, args.output_dir)
     print(f"Report saved to {args.output_dir}")

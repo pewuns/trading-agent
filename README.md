@@ -522,3 +522,16 @@ Example APIs: `calculate_wfe`, `plateau_test`, `monte_carlo_stress`, `atr_dynami
 Default research thresholds: expectancy > 0R, Profit Factor > 1, max drawdown <= 20R, WFE > 50%, and at least 50% positive folds. Hard rejection defaults: drawdown > 30R, Profit Factor < 0.50, or expectancy < -0.25R. These are configurable research gates, not live-trading permissions.
 
 `RejectReviseController` records each attempt in the per-instrument append-only `ExperimentLog`, including hypothesis ID, sequential iteration, immutable strategy version, parameter snapshot, dataset fingerprint, source revision, critic verdict and rejection reasons. The default cap is three total attempts: at most two REVISE decisions; the third unresolved attempt is archived. PASS, REJECT and ARCHIVE are terminal. Every revision must use a new immutable strategy version and pass the normal research/validation pipeline again. This module does not invoke an LLM or modify strategy parameters automatically.
+
+## Integrated Robustness Suite in walk-forward reports
+
+Both the 1H multi-strategy runner and the M15 sequential-selector runner now attach robustness diagnostics per instrument and strategy:
+
+- **WFE** compares expanding in-sample training expectancy with that fold's OOS expectancy. It is reported per fold and aggregated; a WFE pass requires >50% in more than half of eligible folds. IS runs are diagnostic only and never fit or select parameters.
+- **Plateau** evaluates the baseline and deterministic +/-10% one-parameter-at-a-time variants on the fold's validation window only. It reports stable neighbouring variants (>=75% of the best validation expectancy); these variants do not alter the frozen OOS candidate.
+- **Monte Carlo** performs 1,000 deterministic-seed bootstrap/order iterations over OOS trades. It applies an additional two-sided stress slippage model based on each signal's ATR/entry price, with 0.2 bps base, ATR factor 10 and 25 bps per-side cap; random stress multiplier 1.0–2.0. These are assumptions, not measured XTB fills.
+- The execution ledger now carries signal ATR and initial price risk into each closed trade so the stress model can calculate a per-trade slippage penalty.
+- **Data integrity** validates strictly increasing UTC timestamps and compares full-series snapshots with prefix-truncated snapshots. The runners check Warsaw session conversion around DST transition dates.
+- **Post-backtest Critic** receives only aggregated numeric OOS metrics plus WFE. Incomplete execution costs prevent a PASS verdict, even if the numeric strategy thresholds otherwise pass.
+
+The 1H and M15 CSV/Markdown reports expose WFE, Plateau, Monte Carlo percentiles and Critic verdict. Detailed fold-level diagnostics, parameter grids, stress assumptions and integrity results remain in `summary.json`/`data_manifest.json`. Purge and embargo are not interchangeable: these frozen-strategy runners apply the configured pre-OOS embargo; a separate label-horizon purge must be added if future versions fit models or create overlapping forward labels inside a fold.
