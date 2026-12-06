@@ -122,3 +122,22 @@ class QuoteValidationTests(unittest.TestCase):
         bars = [bar('2026-01-05T11:00:00'), bar('2026-01-05T10:00:00')]
         with self.assertRaisesRegex(ValueError, 'strictly increasing'):
             simulate_portfolio(bars, {}, PortfolioBacktestTests().profile())
+
+class PortfolioBacktestAdapterTests(unittest.TestCase):
+    def test_adapter_builds_next_bar_signals_and_uses_xbt_cost_snapshot(self):
+        from unittest.mock import patch
+        from backtest import run_portfolio_backtest
+        bars = [bar('2026-01-05T09:00:00', bid=100, ask=100.2, high=101, low=99),
+                bar('2026-01-05T10:00:00', bid=100, ask=100.2, high=101, low=99),
+                bar('2026-01-05T11:00:00', bid=100, ask=100.2, high=103, low=99),
+                bar('2026-01-05T12:00:00', bid=102, ask=102.2, high=103, low=101)]
+        scored = (0.9, 0.1, {'price': 100.1, 'atr': 1.0, 'sma20': 100.0, 'rsi': 60.0})
+        with patch('backtest._score_at_index', return_value=scored):
+            result = run_portfolio_backtest(
+                bars, 'EUR/USD', lookback=1, cooldown_bars=100, max_bars=10,
+                eod_close=False, weekend_close=False, slippage_bps_per_side=None)
+        self.assertEqual(result['signal_count'], 1)
+        self.assertEqual(result['n_trades'], 1)
+        self.assertEqual(result['trades'][0]['entry_index'], 2)
+        self.assertEqual(result['slippage_status'], 'unavailable_from_XTB_snapshot')
+        self.assertFalse(result['costs_complete'])
