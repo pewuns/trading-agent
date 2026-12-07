@@ -1,6 +1,7 @@
 import json,tempfile,unittest
+from unittest.mock import patch
 from pathlib import Path
-from ai_observer import AIObserver,AppendOnlyAuditLog,compare_selections,sanitize_pre_outcome_signal
+from ai_observer import AIObserver,AppendOnlyAuditLog,compare_selections,sanitize_pre_outcome_signal,MistralJSONEvaluator
 
 class AIObserverTests(unittest.TestCase):
  def setUp(self):
@@ -33,4 +34,15 @@ class AIObserverTests(unittest.TestCase):
   self.assertEqual(result["n_signals"],2); self.assertEqual(result["agreement_rate"],0.0)
   self.assertEqual(result["deterministic_selected"],1); self.assertEqual(result["ai_selected"],1)
   self.assertEqual(len(result["disagreements"]),2); self.assertFalse(result["deployment_eligible"])
+
+ def test_mistral_http_errors_include_safe_provider_diagnostic(self):
+  class Response:
+   status_code=429
+   text='rate limit'
+   def json(self): return {"message":"quota exceeded"}
+  with patch("ai_observer.requests.post",return_value=Response()):
+   evaluator=MistralJSONEvaluator("not-logged","fixture-model")
+   with self.assertRaisesRegex(RuntimeError,"HTTP 429: quota exceeded"):
+    evaluator({"signal":{"signal_id":"x"}})
+
 if __name__=="__main__": unittest.main()

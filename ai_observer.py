@@ -48,7 +48,16 @@ class MistralJSONEvaluator:
                   "messages":[{"role":"system","content":SYSTEM_PROMPT},
                               {"role":"user","content":json.dumps(payload,sort_keys=True,ensure_ascii=False)}]},
             timeout=self.timeout)
-        response.raise_for_status()
+        if response.status_code >= 400:
+            try:
+                error_body = response.json()
+            except ValueError:
+                error_body = response.text
+            if isinstance(error_body, Mapping):
+                detail = error_body.get("message") or error_body.get("detail") or error_body.get("error") or error_body
+            else:
+                detail = error_body
+            raise RuntimeError(f"Mistral API returned HTTP {response.status_code}: {str(detail)[:500]}")
         body=response.json()
         result=json.loads(body["choices"][0]["message"]["content"])
         result["model"]=body.get("model",self.model)
