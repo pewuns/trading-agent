@@ -77,5 +77,5 @@ class StrategyPromotionTests(unittest.TestCase):
         self.assertIn("insufficient_consecutive_outperformance", result["reasons"])
 
 
-if __python__ == "__main__":
+if __name__ == "__main__":
     unittest.main()
