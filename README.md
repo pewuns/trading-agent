@@ -15,6 +15,14 @@ Automatyczny agent do **analizy rynków i wysyłania sygnałów na Telegram**. �
 - Osobny model sygnałów (Kalman/Supertrend) działający jako model-cień do porównania — jego wynik nie steruje sygnałami produkcyjnymi.
 - Skrypty do backtestów jedno- i wielointerwałowych.
 
+## Badania strategii i Shadow Mode
+
+- Stage 5 walk-forward selector działa w trybie `cost_mode=disabled`: egzekucja midpoint BID/ASK, bez spreadu, prowizji, poślizgu i finansowania. Raporty są wynikami brutto; `costs_complete=false` pozostaje jawne i nie wolno ich traktować jako prognozy netto.
+- `scripts/freeze_shadow_selection.py` zamraża wyłącznie raport Stage 5 jawnie oznaczony `cost_mode=disabled`, wraz z końcowym timestampem danych. Shadow nie odtwarza sygnałów sprzed tego timestampu.
+- Stage 6 `scripts/run_strategy_shadow.py` nie łączy się z brokerem. Używa midpoint execution i niezależnego symulacyjnego Risk Layer: ryzyko 1% equity na transakcję, dzienny kill switch przy -3%, maksymalnie 2 równoczesne pozycje, 2% łącznego otwartego ryzyka i 3 wejścia dziennie globalnie (z zachowaniem niższych limitów dziennych danej strategii, np. 2 dla M15).
+- Każdy sygnał Shadow jest symulowany niezależnie, a następnie kandydaci są sortowani chronologicznie i filtrowani przez wspólny Risk Layer dla danego instrumentu; odrzucony sygnał nie blokuje kolejnych sygnałów w książce strategii. Dzienny kill switch -3% blokuje nowe wejścia na podstawie zrealizowanego PnL; nie uwzględnia floating PnL i nie wymusza zamknięcia już otwartych pozycji. Risk Layer jest agregowany w obrębie jednego instrumentu i wszystkich jego strategii; nie ma jeszcze wspólnego limitu ekspozycji między różnymi instrumentami. Wyniki są nominalne w R/na rachunku symulacyjnym 1000 jednostek, bez FX conversion. Dziennik i wyniki są badawcze, nie są trybem paper/live.
+- Następny etap: analiza sygnałów przez AI w trybie obserwatora oraz porównanie selekcji deterministycznej z selekcją AI na tych samych zamrożonych sygnałach. AI nie będzie sterować egzekucją.
+
 ## Tryby pracy
 
 Tryb wybiera zmienna `AGENT_MODE`; domyślnie jest to `shadow`.
@@ -385,7 +393,7 @@ In this hybrid research mode, long trades enter at ASK and exit at BID; short tr
 
 ### Executable-quote portfolio backtest engine
 
-The new portfolio simulator is available as `backtest.run_portfolio_backtest()` and `backtest_engine.simulate_portfolio()`. It accepts chronological BID/ASK OHLC bars and signal decisions indexed at the signal candle close; entries are filled at the next candle open. Longs enter ASK/exit BID, shorts enter BID/exit ASK. SL/TP are evaluated on executable-side OHLC, stop wins an ambiguous candle, and gaps through stops fill at the worse open.
+The portfolio simulator is available as `backtest.run_portfolio_backtest()` and `backtest_engine.simulate_portfolio()`. **Default is `cost_mode='disabled'`**: BID/ASK is converted to midpoint OHLC and spread, commission, slippage and financing are all excluded from gross research calculations and strategy selection. Reports keep `costs_complete=false`; this is not a net-performance estimate. The legacy broker-cost mode is opt-in via `cost_mode='included'` and must not be used for selection until a reliable provider supplies all current costs. In that mode, longs enter ASK/exit BID and shorts enter BID/exit ASK. SL/TP use executable-side OHLC, stop wins ambiguous candles, and gaps through stops fill at the worse open.
 
 The simulator adds one-position-per-instrument handling, configurable 1% equity risk per trade (default nominal account equity 1,000 units; PLN conversion is not modeled), compounding equity curve, daily realized-loss guard (default 2R), max three entries per Warsaw-local day, forced weekday EOD close (default 22:30 Europe/Warsaw), Friday/weekend close (default 21:30 Europe/Warsaw), maximum holding period, and financing at a configurable UTC rollover proxy. Crypto callers should set `weekend_close=False`; EOD remains configurable.
 

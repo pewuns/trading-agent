@@ -219,7 +219,7 @@ class StrategySelectorTests(unittest.TestCase):
                           'positive_folds': 4, 'expectancy_r': 0.3,
                           'expectancy_std_r': 0.5, 'max_drawdown_r': 5,
                           'costs_complete': False},
-        })
+        }, require_complete_costs=True)
         self.assertIsNone(result['selected_strategy_id'])
         self.assertEqual(result['decision'], 'NO_STRATEGY')
         self.assertIn('incomplete_costs', result['rejected_candidates']['candidate'])

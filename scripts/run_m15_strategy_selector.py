@@ -85,7 +85,8 @@ def run_market(market, bars, cost_profile, *, fold_config, require_volume=True):
     execution_options = {
         'bar_seconds': 900,
         'max_bars': 128,
-        'slippage_bps_per_side': None,
+        'slippage_bps_per_side': 0.0,
+        'cost_mode': 'disabled',
         'daily_loss_limit_r': 2.0,
         'max_trades_per_day': 2,
         'eod_close': not is_crypto,
@@ -106,10 +107,11 @@ def run_market(market, bars, cost_profile, *, fold_config, require_volume=True):
         embargo_bars=fold_config['embargo_bars'],
         cooldown_bars=2,
         execution_options=execution_options,
+        cost_mode='disabled',
         selector_options={
             'min_trades': 30, 'min_folds': 3,
             'min_positive_fold_ratio': 0.60, 'max_drawdown_r': 20.0,
-            'confidence_z': None, 'require_complete_costs': True,
+            'confidence_z': None, 'require_complete_costs': False,
             'min_wfe_pass_ratio': 0.50,
         },
     )
@@ -136,6 +138,9 @@ def run_market(market, bars, cost_profile, *, fold_config, require_volume=True):
         'dst_session_checks': {'pass': len(dst_windows) == 2, 'timezone': 'Europe/Warsaw',
                                'transition_dates': dst_windows},
     }
+    selector['cost_mode'] = 'disabled'
+    selector['costs_applied'] = False
+    selector['costs_complete'] = False
     selector['execution_options'] = execution_options
     selector['strategy_definitions'] = [
         {'strategy_id': strategy.strategy_id,
@@ -253,11 +258,11 @@ def write_report(results, manifest, output_dir):
     lines.extend([
         '', '## Ograniczenia', '',
         '- Wymagany jest rzeczywisty wolumen z feedu. Jeśli go brak, domyślna strategia M15 nie generuje sygnałów; nie tworzymy syntetycznego wolumenu.',
-        '- XTB prowizja i finansowanie pochodzą z przyjętej tabeli; spread to proxy BID/ASK Dukascopy, a poślizg ma placeholder 0. Koszty pozostają niekompletne.',
-        '- Selector wymaga kompletnych kosztów, minimum 30 transakcji, 3 foldów, stabilności dodatnich foldów, dodatniej konserwatywnej granicy expectancy, DD <=20R oraz WFE >50% w co najmniej połowie eligible foldów. Przy obecnym źródle niekompletne koszty powinny skutkować NO_STRATEGY.',
+        '- Cost-neutral research: spread, prowizja, poślizg i finansowanie są wyłączone. Ceny wykonania używają midpoint BID/ASK; wyniki są brutto i nie są prognozą wyniku po kosztach.',
+        '- Selector ocenia teraz wyniki brutto bez kosztów; koszty nie uczestniczą ani w expectancy, ani w wyborze. Każdy wybór ma status RESEARCH_SELECTED_COSTS_DISABLED i pozostaje wyłącznie badawczy.',
         '- Wolumen pochodzi z pola Dukascopy (provider volume/tick-volume proxy), nie z rachunku ani wykresu XTB; skala dostawcy nie jest porównywalna z rzeczywistym wolumenem giełdowym.',
         '- Wskaźniki są liczone na BID OHLC, zgodnie z bazą wykresu xStation; egzekucja pozostaje po ASK/BID zależnie od strony pozycji.',
-        '- Wspólny silnik stosuje 1% equity risk na transakcję, a nie Pine 10% notional exposure. Prowizja i finansowanie pochodzą z przyjętej tabeli XTB; nie odtwarzamy Pine 0.005% prowizji/1 tick slippage, ponieważ nie są to przyjęte koszty XTB.',
+        '- Wspólny silnik stosuje 1% equity risk na transakcję, a nie Pine 10% notional exposure. Wszystkie koszty są wyłączone, więc raport przedstawia wyniki brutto; nie jest to prognoza wyniku po kosztach.',
         '- Current proxy i trend_pullback były wcześniej konfigurowane/testowane głównie na 1H; tutaj uruchomiono je na M15 bez skalowania okresów. Ich wyniki M15 są testem przenośności, nie zastępują wcześniejszego 1H benchmarku.',
         '- Current proxy nadal nie ma historycznego news/macro/Vision AI, FeatureWeights i pełnych wejść S/R; confidence jest normalizowane do dostępnych cech.',
         '- Wyniki kandydatów to niezależne symulacje per instrument; brak wspólnego kapitału/limitu korelacji.',
@@ -272,7 +277,6 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--markets', nargs='+', choices=sorted(MARKETS), default=list(MARKETS))
     parser.add_argument('--data-dir', default='data/dukascopy_m15')
-    parser.add_argument('--cost-config', default='cost_assumptions.json')
     parser.add_argument('--output-dir', default='walk_forward_reports_m15_selector')
     parser.add_argument('--train-size', type=int, default=20000)
     parser.add_argument('--validation-size', type=int, default=3000)
@@ -285,11 +289,11 @@ def main():
     fold_config = {'train_size': args.train_size, 'validation_size': args.validation_size,
                    'test_size': args.test_size, 'step': args.step,
                    'embargo_bars': args.embargo_bars}
-    results, manifest = {}, {'timeframe': '15m', 'fold_config': fold_config, 'markets': {}}
+    results, manifest = {}, {'timeframe': '15m', 'cost_mode': 'disabled', 'costs_applied': False, 'fold_config': fold_config, 'markets': {}}
     for market in args.markets:
         path = Path(args.data_dir) / market_filename(market)
         bars = load_m15_quote_csv(path)
-        cost = load_cost_profile(market, args.cost_config)
+        cost = {}
         result = run_market(market, bars, cost, fold_config=fold_config,
                             require_volume=not args.disable_volume_filter)
         tracking = record_walk_forward_research(

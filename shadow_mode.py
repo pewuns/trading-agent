@@ -21,8 +21,9 @@ from market_regime_selector import (
     REGIMES, SELECTABLE_REGIMES, RegimeHysteresis, RegimeThresholds,
     classify_market_regime,
 )
-from multi_strategy_backtest import run_multi_strategy_backtest
-from strategies.interface import MarketSnapshot, StrategyContext
+from backtest_engine import midpoint_execution_bars, simulate_portfolio
+from simulation_risk_layer import apply_simulated_risk_layer
+from strategies.interface import Direction, MarketSnapshot, PositionState, StrategyContext, StrategySignal
 
 
 _APPROVED_SELECTION_STATUSES = frozenset({'RESEARCH_SELECTED'})
@@ -63,14 +64,16 @@ def _utc_iso(value) -> str:
 def freeze_shadow_selection(
     selections: Iterable[Mapping], strategy_ids: Iterable[str], *,
     min_folds: int = 3, min_selection_ratio: float = 0.75,
-    activation_after_bar_timestamp: str,
+    activation_after_bar_timestamp: str, cost_mode: str = 'disabled',
 ) -> dict:
-    """Freeze a regime map only from repeated, cost-complete Stage-5 selections.
+    """Freeze a stable Stage-5 map from prior research selections.
 
-    A strategy must be marked RESEARCH_SELECTED in at least 75% of all
-    observed folds for that regime, with at least three observed folds.
-    NO_STRATEGY and provisional/incomplete-cost folds remain in the denominator.
+    In cost-disabled mode, only RESEARCH_SELECTED_COSTS_DISABLED rows qualify;
+    cost-complete rows may also be used. NO_STRATEGY and provisional folds remain
+    in the denominator. The manifest is always research-only.
     """
+    if cost_mode not in ('included', 'disabled'):
+        raise ValueError("cost_mode must be 'included' or 'disabled'")
     if not isinstance(min_folds, int) or min_folds < 3:
         raise ValueError('min_folds must be at least three')
     ratio = float(min_selection_ratio)
@@ -101,9 +104,13 @@ def freeze_shadow_selection(
         counts = {}
         for row in observed:
             strategy_id = row.get('oos_strategy_id')
-            if (strategy_id in known_ids
-                    and row.get('selection_status') in _APPROVED_SELECTION_STATUSES
-                    and row.get('costs_complete') is True):
+            approved_status = row.get('selection_status') in _APPROVED_SELECTION_STATUSES
+            if cost_mode == 'disabled':
+                approved_status = approved_status or row.get('selection_status') == 'RESEARCH_SELECTED_COSTS_DISABLED'
+            if (strategy_id in known_ids and approved_status
+                    and (row.get('costs_complete') is True
+                         or (cost_mode == 'disabled'
+                             and row.get('selection_status') == 'RESEARCH_SELECTED_COSTS_DISABLED'))):
                 counts[strategy_id] = counts.get(strategy_id, 0) + 1
         winner = max(counts, key=counts.get) if counts else None
         winner_count = counts.get(winner, 0) if winner else 0
@@ -124,6 +131,7 @@ def freeze_shadow_selection(
         }
     manifest = {
         'schema_version': 1,
+        'cost_mode': cost_mode,
         'selection_by_regime': selection_by_regime,
         'diagnostics': diagnostics,
         'source_fold_count': len(rows),
@@ -254,6 +262,12 @@ class _RegimeRoutedStrategy:
             return None
         signal = self.strategy.generate_signal(snapshot, context)
         if signal is not None:
+            if not isinstance(signal, StrategySignal):
+                raise TypeError(f'{self.strategy_id} must return StrategySignal or None')
+            if signal.strategy_id != self.strategy_id or signal.instrument != snapshot.instrument:
+                raise ValueError('signal strategy_id/instrument does not match its Shadow strategy')
+            if _utc_iso(signal.timestamp) != timestamp:
+                raise ValueError('signal timestamp must equal the snapshot decision timestamp')
             self.captured_signals.append({
                 'index': index, 'regime': regime, 'signal': signal,
             })
@@ -314,6 +328,8 @@ def run_shadow_cycle(
          if float(bar['timestamp']) > activation_epoch),
         len(quote_bars),
     )
+    if selection_by_regime.get('cost_mode') != 'disabled':
+        raise ValueError('shadow mode requires a cost-disabled research selection manifest')
     selection_map = dict(selection_by_regime['selection_by_regime'])
     if set(selection_map) - set(SELECTABLE_REGIMES):
         raise ValueError('selection map contains unsupported regimes')
@@ -334,6 +350,16 @@ def run_shadow_cycle(
     if shadow_execution_options.get('close_at_end_of_data', False) is not False:
         raise ValueError('shadow mode must preserve open positions; close_at_end_of_data cannot be enabled')
     shadow_execution_options['close_at_end_of_data'] = False
+    shadow_execution_options['cost_mode'] = 'disabled'
+    shadow_execution_options['slippage_bps_per_side'] = 0.0
+    neutral_cost_profile = {
+        'commission_bps_per_side': 0.0,
+        'financing_daily_pct': {'long': 0.0, 'short': 0.0},
+        'spread_is_broker_actual': False,
+        'spread_source': 'disabled; midpoint execution',
+        'financing_source': 'disabled',
+        'quote_source': 'midpoint cost-neutral research mode',
+    }
 
     context = context or StrategyContext()
     if not isinstance(context, StrategyContext):
@@ -376,10 +402,75 @@ def run_shadow_cycle(
                               selection_map, captured_signals, first_eligible_index)
         for strategy in strategies
     ]
-    backtest = run_multi_strategy_backtest(
-        quote_bars, instrument, routed, snapshot_factory, cost_profile,
-        context=context, execution_options=shadow_execution_options,
-    )
+    execution_bars = midpoint_execution_bars(quote_bars)
+    strategy_by_id = {strategy.strategy_id: strategy for strategy in strategies}
+    backtest = {'strategies': {}, 'cost_mode': 'disabled', 'costs_applied': False}
+    for strategy in strategies:
+        backtest['strategies'][strategy.strategy_id] = {
+            'trades': [], 'open_positions': [], 'candidate_signal_count': 0,
+            'candidate_trade_count': 0, 'costs_complete': False,
+        }
+    # Generate every eligible signal first. Each signal is then simulated in
+    # isolation so a candidate later blocked by the shared Risk Layer cannot
+    # consume a strategy's simulated position slot or suppress later signals.
+    for index in range(max(0, len(quote_bars) - 1)):
+        snapshot = snapshot_factory(index)
+        for routed_strategy in routed:
+            routed_strategy.generate_signal(snapshot, context)
+
+    simulation_options = dict(shadow_execution_options)
+    simulation_options.pop('apply_strategy_daily_limit', None)
+    simulation_options['daily_loss_limit_r'] = None
+    simulation_options['max_trades_per_day'] = None
+    simulation_options['close_at_end_of_data'] = False
+    for captured in captured_signals:
+        signal = captured['signal']
+        strategy = strategy_by_id[signal.strategy_id]
+        plan = signal.position_plan
+        direction = signal.direction.value if hasattr(signal.direction, 'value') else str(signal.direction)
+        signal_snapshot = snapshot_factory(captured['index'])
+        signal_map = {
+            'direction': direction,
+            'stop_loss': plan.stop_loss,
+            'take_profit': plan.take_profit,
+            'max_holding_bars': plan.max_holding_bars,
+            'confidence': signal.confidence,
+            'strategy_id': signal.strategy_id,
+            'partial_take_profit': signal.metadata.get('partial_take_profit'),
+            'partial_fraction': signal.metadata.get('partial_fraction', 0.5),
+            'move_stop_to_entry_after_partial': signal.metadata.get('move_stop_to_entry_after_partial', False),
+            'atr': signal.metadata.get('atr', signal_snapshot.indicators.get('atr', 0.0)),
+        }
+
+        def position_manager(position, bar_index, bar, _strategy=strategy):
+            entry_bar = execution_bars[position['entry_index']]
+            state = PositionState(
+                instrument=instrument,
+                strategy_id=_strategy.strategy_id,
+                direction=Direction(position['direction']),
+                entry=position['entry_price'],
+                stop_loss=position['stop_loss'],
+                take_profit=position['take_profit'],
+                opened_at=datetime.fromtimestamp(float(entry_bar['timestamp']), timezone.utc),
+                bars_held=bar_index - position['entry_index'] + 1,
+                metadata={'signal_index': position['signal_index']},
+            )
+            decision = _strategy.manage_position(state, snapshot_factory(bar_index), context)
+            return decision
+
+        simulated = simulate_portfolio(
+            execution_bars, {captured['index']: signal_map}, neutral_cost_profile,
+            position_manager=position_manager, **simulation_options,
+        )
+        bucket = backtest['strategies'][strategy.strategy_id]
+        bucket['candidate_signal_count'] += 1
+        for trade in simulated.get('trades', []):
+            bucket['trades'].append(dict(trade, strategy_id=strategy.strategy_id))
+        if simulated.get('open_position'):
+            bucket['open_positions'].append(dict(
+                simulated['open_position'], strategy_id=strategy.strategy_id))
+    for bucket in backtest['strategies'].values():
+        bucket['candidate_trade_count'] = len(bucket['trades'])
 
     as_of = _utc_iso(snapshot_factory(len(quote_bars) - 1).timestamp)
     timeframe = snapshot_factory(len(quote_bars) - 1).timeframe
@@ -388,8 +479,17 @@ def run_shadow_cycle(
         {key: bar[key] for key in sorted(bar)} for bar in quote_bars
     ])
     execution_hash = _canonical_hash({
-        'cost_profile': cost_profile,
+        'cost_mode': 'disabled',
+        'cost_profile': neutral_cost_profile,
         'execution_options': shadow_execution_options,
+        'risk_layer_config': {'risk_per_trade_pct': 1.0, 'max_daily_loss_pct': 3.0,
+                              'max_concurrent_positions': 2, 'max_open_risk_pct': 2.0,
+                              'max_trades_per_day': 3,
+                              'strategy_max_trades_per_day': {
+                                  strategy.strategy_id: int(strategy.max_daily_trades)
+                                  for strategy in strategies if hasattr(strategy, 'max_daily_trades')},
+                              'session_timezone': shadow_execution_options.get('session_timezone', 'Europe/Warsaw')},
+        'risk_layer_source_sha256': hashlib.sha256(inspect.getsource(apply_simulated_risk_layer).encode('utf-8')).hexdigest(),
         'hysteresis_confirm_bars': hysteresis_confirm_bars,
         'context': {'parameters': dict(context.parameters),
                     'account_equity': context.account_equity,
@@ -418,6 +518,44 @@ def run_shadow_cycle(
     cycle_fields = {
         **identity_fields, 'cycle_id': cycle_id, 'as_of': as_of,
         'data_sha256': data_hash,
+    }
+    candidate_trades = []
+    candidate_open_positions = []
+    for strategy_id, result in backtest['strategies'].items():
+        candidate_trades.extend(dict(trade, strategy_id=strategy_id)
+                                for trade in result.get('trades', []))
+        candidate_open_positions.extend(
+            dict(position, strategy_id=strategy_id)
+            for position in result.get('open_positions', [])
+        )
+    strategy_daily_limits = {
+        strategy.strategy_id: int(strategy.max_daily_trades)
+        for strategy in strategies if hasattr(strategy, 'max_daily_trades')
+    }
+    risk_layer = apply_simulated_risk_layer(
+        candidate_trades, execution_bars, open_positions=candidate_open_positions,
+        strategy_max_trades_per_day=strategy_daily_limits,
+        risk_per_trade_pct=1.0, max_daily_loss_pct=3.0,
+        max_concurrent_positions=2, max_open_risk_pct=2.0,
+        max_trades_per_day=3,
+        session_timezone=shadow_execution_options.get('session_timezone', 'Europe/Warsaw'),
+        bar_seconds=int(shadow_execution_options.get('bar_seconds', 3600)),
+    )
+    accepted_trade_keys = {
+        (row['strategy_id'], int(row['signal_index']), int(row['entry_index']), int(row['exit_index']))
+        for row in risk_layer['accepted_trades']
+    }
+    accepted_open_keys = {
+        (row['strategy_id'], int(row['signal_index']), int(row['entry_index']))
+        for row in risk_layer['accepted_open_positions']
+    }
+    blocked_trade_map = {
+        (row['strategy_id'], int(row['signal_index']), int(row['entry_index']), int(row['exit_index'])): row
+        for row in risk_layer['blocked_trades']
+    }
+    blocked_open_map = {
+        (row['strategy_id'], int(row['signal_index']), int(row['entry_index'])): row
+        for row in risk_layer['blocked_open_positions']
     }
     events = []
     latest_regime = regimes_by_index[len(quote_bars) - 1]
@@ -453,12 +591,17 @@ def run_shadow_cycle(
     for strategy_id, result in backtest['strategies'].items():
         version = strategy_version_map[strategy_id]
         for trade in result.get('trades', []):
+            key = (strategy_id, int(trade['signal_index']),
+                   int(trade['entry_index']), int(trade['exit_index']))
+            if key not in accepted_trade_keys:
+                continue
             signal_index = int(trade['signal_index'])
             entry_index = int(trade['entry_index'])
             exit_index = int(trade['exit_index'])
             trade_regime = regimes_by_index[signal_index]
             trade_row = dict(trade)
             trade_row['market_regime'] = trade_regime
+            trade_row['risk_layer_status'] = 'ACCEPTED'
             closed_trades.append(trade_row)
             signal_time = _utc_iso(snapshot_factory(signal_index).timestamp)
             close_offset = datetime.fromisoformat(as_of).astimezone(timezone.utc).timestamp() - float(quote_bars[-1]['timestamp'])
@@ -472,15 +615,19 @@ def run_shadow_cycle(
                 entry_timestamp=entry_time, exit_timestamp=exit_time,
                 direction=trade['direction'], entry_price=trade['entry_price'],
                 exit_price=trade['exit_price'], exit_reason=trade['exit_reason'],
-                net_r=trade['net_r'], gross_pnl_price=trade['gross_pnl_price'],
-                commission_cost=trade['commission_cost'],
-                financing_cost=trade['financing_cost'],
-                slippage_bps_per_side=trade['slippage_bps_per_side'],
-                costs_complete=trade['costs_complete'],
-                rollover_count=trade['rollover_count'],
+                gross_r=trade.get('gross_r', trade['net_r']), net_r=trade['net_r'],
+                risk_layer_account_pnl=next(
+                    row['risk_layer_account_pnl'] for row in risk_layer['accepted_trades']
+                    if (row['strategy_id'], int(row['signal_index']), int(row['entry_index']),
+                        int(row['exit_index'])) == key),
+                commission_cost=0.0, financing_cost=0.0,
+                slippage_bps_per_side=0.0, costs_complete=False, cost_mode='disabled',
+                rollover_count=0, risk_layer_status='ACCEPTED',
             ))
-        open_position = result.get('open_position')
-        if open_position:
+        for open_position in result.get('open_positions', []):
+            key = (strategy_id, int(open_position['signal_index']), int(open_position['entry_index']))
+            if key not in accepted_open_keys:
+                continue
             open_positions.append({
                 'strategy_id': strategy_id, 'strategy_version': version,
                 'market_regime_at_signal': regimes_by_index[int(open_position['signal_index'])],
@@ -500,7 +647,26 @@ def run_shadow_cycle(
                 entry_index=open_position['entry_index'],
                 bars_held=len(quote_bars) - 1 - int(open_position['entry_index']) + 1,
                 partial_exits=open_position.get('partial_exits', []),
+                risk_layer_status='ACCEPTED',
             ))
+    for blocked in risk_layer['blocked_trades']:
+        events.append(_event(
+            'RISK_LAYER_BLOCK',
+            [instrument, timeframe, blocked['strategy_id'], int(blocked['signal_index']),
+             int(blocked['entry_index']), int(blocked['exit_index']), blocked['risk_block_reason']],
+            **identity_fields, strategy_id=blocked['strategy_id'],
+            signal_index=blocked['signal_index'], entry_index=blocked['entry_index'],
+            exit_index=blocked['exit_index'], risk_block_reason=blocked['risk_block_reason'],
+        ))
+    for blocked in risk_layer['blocked_open_positions']:
+        events.append(_event(
+            'RISK_LAYER_BLOCK',
+            [instrument, timeframe, blocked['strategy_id'], int(blocked['signal_index']),
+             int(blocked['entry_index']), 'open', blocked['risk_block_reason']],
+            **identity_fields, strategy_id=blocked['strategy_id'],
+            signal_index=blocked['signal_index'], entry_index=blocked['entry_index'],
+            risk_block_reason=blocked['risk_block_reason'], open_position=True,
+        ))
 
     cycle_event = _event(
         'SHADOW_CYCLE',
@@ -509,6 +675,15 @@ def run_shadow_cycle(
         strategy_versions=strategy_version_map,
         signal_count=signal_count, closed_trade_count=len(closed_trades),
         open_position_count=len(open_positions),
+        risk_layer_blocked_count=len(risk_layer['blocked_trades']) + len(risk_layer['blocked_open_positions']),
+        risk_layer_summary={key: risk_layer[key] for key in (
+            'risk_per_trade_pct', 'max_daily_loss_pct', 'max_concurrent_positions',
+            'max_open_risk_pct', 'max_trades_per_day', 'strategy_max_trades_per_day',
+            'kill_switch_days',
+            'max_observed_open_risk_pct', 'max_observed_concurrent_positions',
+            'open_risk_pct', 'open_position_count', 'equity_end',
+        )},
+        cost_mode='disabled', costs_applied=False,
         costs_complete=all(result['costs_complete']
                             for result in backtest['strategies'].values()),
     )
@@ -522,6 +697,7 @@ def run_shadow_cycle(
         'regime_classifier_sha256': regime_classifier_hash,
         'selection_by_regime': selection_map,
         'signal_count': signal_count, 'trade_count': len(closed_trades),
+        'risk_layer': risk_layer, 'cost_mode': 'disabled', 'costs_applied': False,
         'open_position_count': len(open_positions),
         'open_positions': open_positions, 'closed_trades': closed_trades,
         'events_appended': appended, 'ledger_event_count': total,

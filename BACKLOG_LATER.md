@@ -12,6 +12,21 @@ Lista kontrolna rzeczy celowo odłożonych na późniejszy etap. Nie traktować 
 - [ ] Ocenić wpływ brakujących świec, płaskich świec i luk sesyjnych na ATR, sygnały, SL/TP oraz wyniki.
 - [ ] Zmierzyć wpływ opóźnienia feedu, rozjazdu timestampów i dostępności BID/ASK na wykonanie.
 
+## Stage 6 — Shadow Mode i symulacyjny Risk Layer
+- [x] Shadow uruchamiany wyłącznie na danych po zamrożonym timestampie raportu Stage 5; historia wcześniejsza służy wyłącznie do rozgrzania wskaźników.
+- [x] Koszty wyłączone w selekcji i Shadow do czasu znalezienia wiarygodnego dostawcy: midpoint BID/ASK, brak spreadu, prowizji, poślizgu i finansowania; wyniki brutto oznaczone `costs_complete=false`.
+- [x] Niezależny risk overlay w symulacji: 1% equity ryzyka na transakcję, -3% dzienny kill switch, max 2 pozycje jednocześnie, max 2% otwartego ryzyka, max 3 wejścia dziennie.
+- [ ] Rozszerzyć Risk Layer o wspólne limity ekspozycji i korelacji między instrumentami; obecny limit jest agregowany per instrument.
+- [ ] Rozszerzyć dzienny kill switch o niezrealizowany PnL (mark-to-market) i testy luk cenowych; obecna blokada bazuje na zrealizowanym PnL.
+- [ ] Zdefiniować i przetestować wymuszone zamknięcie otwartych pozycji po aktywacji dziennego kill switch; obecna wersja blokuje tylko nowe wejścia.
+- [ ] Dodać okresową walidację Shadow na kolejnych nowych świecach i raporty driftu.
+
+## Kolejny etap — AI signal analysis and selection comparison
+- [ ] AI jako niezależny obserwator oceniający zamrożone sygnały (technika, kontekst makro/news, jakość danych, ryzyko), bez prawa do zmiany zleceń.
+- [ ] Porównać deterministyczną selekcję Stage 5 z rankingiem AI na identycznym zbiorze sygnałów; zachować osobne wyniki i uzasadnienia.
+- [ ] Zdefiniować ocenę AI przed obejrzeniem wyniku transakcji; wynik transakcji ujawniać dopiero w analizie post-hoc.
+- [ ] Logować prompt/model/version, wejściowy snapshot, ocenę, pewność i decyzję AI w niezmiennym rejestrze.
+
 ## Silnik i walidacja strategii
 - [ ] Pozyskać nowy, późniejszy okres danych i zapieczętować go dopiero po zamrożeniu strategii, progów, kosztów i paczki kandydatów; mechanizm vault/evaluator jest gotowy, ale brak jeszcze świeżego zbioru.
 - [ ] Wykonać analizę wrażliwości na poślizg (per side), spread, finansowanie, opóźnienie wejścia i gorsze wykonanie stopów.

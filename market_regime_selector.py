@@ -138,10 +138,14 @@ class MarketRegimeSelector:
     """Choose a frozen strategy only from metrics for the active market regime."""
 
     def __init__(self, *, confirm_bars: int = 2, thresholds: RegimeThresholds | None = None,
-                 require_complete_costs: bool = True, selector_options: Mapping | None = None):
+                 require_complete_costs: bool = True, selector_options: Mapping | None = None,
+                 cost_mode: str = 'disabled'):
+        if cost_mode not in ('included', 'disabled'):
+            raise ValueError("cost_mode must be 'included' or 'disabled'")
+        self.cost_mode = cost_mode
         self.thresholds = thresholds or RegimeThresholds()
         self.hysteresis = RegimeHysteresis(confirm_bars=confirm_bars)
-        self.require_complete_costs = bool(require_complete_costs)
+        self.require_complete_costs = bool(require_complete_costs) and cost_mode != 'disabled'
         self.selector_options = dict(selector_options or {})
 
     def select(self, instrument: str, snapshot, candidate_metrics_by_regime: Mapping) -> dict:
@@ -167,7 +171,9 @@ class MarketRegimeSelector:
         costs_complete = bool(selected_metrics.get('costs_complete', False)) if selected else False
         status = 'NO_STRATEGY'
         if selected:
-            status = 'RESEARCH_SELECTED' if costs_complete else 'PROVISIONAL_COSTS_INCOMPLETE'
+            status = ('RESEARCH_SELECTED_COSTS_DISABLED' if self.cost_mode == 'disabled'
+                      else 'RESEARCH_SELECTED' if costs_complete
+                      else 'PROVISIONAL_COSTS_INCOMPLETE')
         return {
             'instrument': instrument,
             'raw_market_regime': raw_regime,
@@ -175,6 +181,7 @@ class MarketRegimeSelector:
             'selection': decision,
             'selection_status': status,
             'costs_complete': costs_complete,
+            'cost_mode': self.cost_mode,
             'deployment_eligible': False,
             'regime_confirmation_bars': self.hysteresis.confirm_bars,
             'regime_policy': {

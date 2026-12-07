@@ -108,6 +108,7 @@ class ShadowModeTests(unittest.TestCase):
             report = {
                 'DAX': {
                     'strategy_definitions': [{'strategy_id': 'trend_candidate_v1'}],
+                    'cost_mode': 'disabled',
                     'data': {'last_timestamp_utc': datetime.fromtimestamp(
                         self.bars[0]['timestamp'], timezone.utc).isoformat()},
                     'selections': [
@@ -146,6 +147,7 @@ class ShadowModeTests(unittest.TestCase):
             report = {
                 'DAX': {
                     'strategy_definitions': [{'strategy_id': 'trend_candidate_v1'}],
+                    'cost_mode': 'disabled',
                     'data': {'last_timestamp_utc': activation},
                     'regime_selector': {'selections': [
                         {'market_regime': 'TREND', 'selection_status': 'NO_STRATEGY',
@@ -221,6 +223,57 @@ class ShadowModeTests(unittest.TestCase):
             self.assertEqual(result['signal_count'], 1)
             self.assertGreater(result['trade_count'], 0)
 
+    def test_risk_layer_blocks_overlapping_same_strategy_candidate_but_keeps_later_signal(self):
+        rows = [
+            {'market_regime': 'TREND', 'oos_strategy_id': 'trend_candidate_v1',
+             'selection_status': 'RESEARCH_SELECTED_COSTS_DISABLED',
+             'costs_complete': False}
+            for _ in range(3)
+        ]
+        manifest = freeze_manifest(rows, ['trend_candidate_v1'], cost_mode='disabled')
+        with tempfile.TemporaryDirectory() as directory:
+            result = run_shadow_cycle(
+                self.bars, 'DAX', [FixedStrategy()], snapshot_factory(self.bars, (2, 3, 5)),
+                {}, manifest, Path(directory) / 'shadow.jsonl', cycle_id='risk-gate',
+                execution_options={'eod_close': False, 'weekend_close': False},
+            )
+            self.assertEqual(result['backtest']['strategies']['trend_candidate_v1']['candidate_trade_count'], 3)
+            self.assertEqual(result['trade_count'], 2)
+            self.assertEqual(result['risk_layer']['blocked_trades'][0]['risk_block_reason'],
+                             'strategy_position_already_open')
+
+    def test_shadow_uses_midpoint_and_disables_supplied_broker_costs(self):
+        rows = [
+            {'market_regime': 'TREND', 'oos_strategy_id': 'trend_candidate_v1',
+             'selection_status': 'RESEARCH_SELECTED_COSTS_DISABLED',
+             'costs_complete': False}
+            for _ in range(3)
+        ]
+        manifest = freeze_manifest(rows, ['trend_candidate_v1'], cost_mode='disabled')
+        expensive_profile = {
+            'commission_bps_per_side': 50.0,
+            'financing_daily_pct': {'long': -2.0, 'short': -2.0},
+            'spread_is_broker_actual': True,
+        }
+        with tempfile.TemporaryDirectory() as directory:
+            result = run_shadow_cycle(
+                self.bars, 'DAX', [FixedStrategy()], snapshot_factory(self.bars, (2,)),
+                expensive_profile, manifest, Path(directory) / 'shadow.jsonl',
+                cycle_id='cost-neutral',
+                execution_options={'eod_close': False, 'weekend_close': False},
+            )
+            self.assertEqual(result['cost_mode'], 'disabled')
+            self.assertFalse(result['costs_applied'])
+            self.assertGreater(result['trade_count'], 0)
+            trade = result['closed_trades'][0]
+            self.assertAlmostEqual(trade['entry_price'], 100.0)
+            self.assertEqual(trade['commission_cost'], 0.0)
+            self.assertEqual(trade['financing_cost'], 0.0)
+            self.assertEqual(trade['slippage_bps_per_side'], 0.0)
+            self.assertFalse(trade['costs_complete'])
+            self.assertEqual(result['risk_layer']['risk_per_trade_pct'], 1.0)
+            self.assertEqual(result['risk_layer']['max_daily_loss_pct'], 3.0)
+
     def test_selected_strategy_generates_shadow_signals_and_closed_trade_events(self):
         with tempfile.TemporaryDirectory() as directory:
             result = run_shadow_cycle(
@@ -288,16 +341,19 @@ class ShadowModeTests(unittest.TestCase):
                     'execution_enabled': True,
                 }])
 
-    def test_shadow_refuses_cost_assumption_changes_in_same_ledger(self):
+    def test_shadow_ignores_supplied_cost_profile_changes_when_costs_are_disabled(self):
         with tempfile.TemporaryDirectory() as directory:
             path = Path(directory) / 'shadow.jsonl'
             manifest = freeze_manifest([], ['trend_candidate_v1'])
-            run_shadow_cycle(self.bars, 'DAX', [FixedStrategy()], snapshot_factory(self.bars),
-                             self.costs, manifest, path, cycle_id='initial')
-            changed_costs = dict(self.costs, commission_bps_per_side=0.1)
-            with self.assertRaisesRegex(ValueError, 'execution/cost assumptions changed'):
-                run_shadow_cycle(self.bars, 'DAX', [FixedStrategy()], snapshot_factory(self.bars),
-                                 changed_costs, manifest, path, cycle_id='new-costs')
+            first = run_shadow_cycle(self.bars, 'DAX', [FixedStrategy()], snapshot_factory(self.bars),
+                                     self.costs, manifest, path, cycle_id='initial')
+            changed_costs = dict(self.costs, commission_bps_per_side=25.0,
+                                 financing_daily_pct={'long': -3.0, 'short': -3.0})
+            second = run_shadow_cycle(self.bars, 'DAX', [FixedStrategy()], snapshot_factory(self.bars),
+                                      changed_costs, manifest, path, cycle_id='same-neutral-costs')
+            self.assertEqual(first['execution_sha256'], second['execution_sha256'])
+            self.assertEqual(second['cost_mode'], 'disabled')
+            self.assertFalse(second['costs_applied'])
 
     def test_ledger_rejects_corrupted_existing_jsonl(self):
         with tempfile.TemporaryDirectory() as directory:

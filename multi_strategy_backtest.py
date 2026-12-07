@@ -11,7 +11,7 @@ from copy import deepcopy
 from math import isfinite
 from typing import Callable, Iterable
 
-from backtest_engine import chronological_walk_forward_splits, simulate_portfolio
+from backtest_engine import chronological_walk_forward_splits, simulate_portfolio, midpoint_execution_bars
 from robustness_suite import (
     calculate_wfe, summarize_wfe, monte_carlo_stress, validate_timestamp_integrity, session_window_utc, plateau_test,
 )
@@ -139,12 +139,19 @@ def run_multi_strategy_backtest(
             return decision
 
         strategy_execution_options = dict(options)
-        if hasattr(strategy, 'max_daily_trades'):
+        if (hasattr(strategy, 'max_daily_trades')
+                and strategy_execution_options.pop('apply_strategy_daily_limit', True)):
             strategy_execution_options['max_trades_per_day'] = int(strategy.max_daily_trades)
+        else:
+            strategy_execution_options.pop('apply_strategy_daily_limit', None)
         result = simulate_portfolio(
             quote_bars[:stop_index], signals, dict(cost_profile),
             position_manager=position_manager, **strategy_execution_options,
         )
+        for trade in result.get('trades', []):
+            trade['strategy_id'] = strategy.strategy_id
+        if result.get('open_position') is not None:
+            result['open_position']['strategy_id'] = strategy.strategy_id
         regime_trade_counts = {}
         for trade in result.get('trades', []):
             signal_index = int(trade['signal_index'])
@@ -461,6 +468,7 @@ def run_strategy_selector_walk_forward(
     quote_bars, instrument, strategies, snapshot_factory, cost_profile, *,
     train_size, validation_size, test_size, step=None, embargo_bars=0,
     cooldown_bars=0, context=None, execution_options=None, selector_options=None,
+    cost_mode='disabled',
 ):
     """Select a frozen strategy for the current market regime using prior OOS only.
 
@@ -470,14 +478,32 @@ def run_strategy_selector_walk_forward(
     """
     from strategy_selector import select_strategy_for_instrument
 
+    if cost_mode != 'disabled':
+        raise ValueError('strategy selection is locked to cost_mode=disabled until all current costs have a reliable source')
+    effective_bars = quote_bars
+    effective_cost_profile = cost_profile
+    effective_execution_options = dict(execution_options or {})
+    if cost_mode == 'disabled':
+        effective_bars = midpoint_execution_bars(quote_bars)
+        effective_cost_profile = {
+            'commission_bps_per_side': 0.0,
+            'financing_daily_pct': {'long': 0.0, 'short': 0.0},
+            'spread_is_broker_actual': False,
+            'spread_source': 'disabled; midpoint execution',
+            'financing_source': 'disabled',
+            'quote_source': 'midpoint cost-neutral research mode',
+        }
+        effective_execution_options['cost_mode'] = 'disabled'
+        effective_execution_options['slippage_bps_per_side'] = 0.0
+
     effective_step = test_size if step is None else step
     if effective_step < test_size:
         raise ValueError('selector walk-forward requires step >= test_size to prevent overlapping OOS selection history')
     candidate_report = run_multi_strategy_walk_forward(
-        quote_bars, instrument, strategies, snapshot_factory, cost_profile,
+        effective_bars, instrument, strategies, snapshot_factory, effective_cost_profile,
         train_size=train_size, validation_size=validation_size, test_size=test_size,
         step=step, embargo_bars=embargo_bars, cooldown_bars=cooldown_bars,
-        context=context, execution_options=execution_options,
+        context=context, execution_options=effective_execution_options,
     )
     selections, selected_oos, regime_history = [], [], []
     strategy_ids = [strategy.strategy_id for strategy in strategies]
@@ -547,7 +573,9 @@ def run_strategy_selector_walk_forward(
         costs_complete = bool(selected_metrics.get('costs_complete', False)) if chosen else False
         selection_status = 'NO_STRATEGY'
         if chosen:
-            selection_status = 'RESEARCH_SELECTED' if costs_complete else 'PROVISIONAL_COSTS_INCOMPLETE'
+            selection_status = ('RESEARCH_SELECTED_COSTS_DISABLED' if cost_mode == 'disabled'
+                                else 'RESEARCH_SELECTED' if costs_complete
+                                else 'PROVISIONAL_COSTS_INCOMPLETE')
         selections.append({
             'fold': fold['fold'],
             'market_regime': active_regime,
@@ -571,6 +599,7 @@ def run_strategy_selector_walk_forward(
                                'selected_strategy_id': chosen})
     return {
         'instrument': instrument,
+        'cost_mode': cost_mode,
         'candidate_report': candidate_report,
         'methodology': {
             'type': 'sequential_prior_oos_regime_aware_strategy_selection',
@@ -584,6 +613,7 @@ def run_strategy_selector_walk_forward(
             'oos_summary_scope': 'selected_strategy_trades_in_fold_start_regime_only',
             'no_strategy_allowed': True,
             'deployment_eligible': False,
+            'cost_mode': cost_mode,
             'candidate_report': candidate_report['methodology'],
         },
         'regime_history': regime_history,

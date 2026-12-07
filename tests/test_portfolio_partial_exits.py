@@ -24,7 +24,7 @@ class PartialExitTests(unittest.TestCase):
         result = simulate_portfolio(
             bars, {0: {'direction': 'LONG', 'stop_loss': 98.0, 'take_profit': 103.0,
                        'partial_take_profit': 101.0, 'partial_fraction': 0.5,
-                       'move_stop_to_entry_after_partial': True}}, self.profile,
+                       'move_stop_to_entry_after_partial': True}}, self.profile, cost_mode='included',
             bar_seconds=900, slippage_bps_per_side=0, eod_close=False, weekend_close=False,
             daily_loss_limit_r=None, max_trades_per_day=None,
         )
@@ -52,7 +52,7 @@ class PartialExitTests(unittest.TestCase):
         bars = [bar(0), bar(1), bar(2), bar(3, 100.0, 103.5, 99.5, 103.0), bar(4)]
         result = simulate_portfolio(
             bars, {0: {'direction': 'LONG', 'stop_loss': 98.0, 'take_profit': 103.0,
-                       'max_holding_bars': None}}, self.profile,
+                       'max_holding_bars': None}}, self.profile, cost_mode='included',
             max_bars=1, bar_seconds=900, slippage_bps_per_side=0,
             eod_close=False, weekend_close=False, daily_loss_limit_r=None,
             max_trades_per_day=None,
@@ -65,6 +65,6 @@ class PartialExitTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, 'partial_take_profit'):
             simulate_portfolio(
                 bars, {0: {'direction': 'LONG', 'stop_loss': 98.0, 'take_profit': 103.0,
-                           'partial_take_profit': 104.0}}, self.profile,
+                           'partial_take_profit': 104.0}}, self.profile, cost_mode='included',
                 bar_seconds=900, slippage_bps_per_side=0, eod_close=False, weekend_close=False,
             )

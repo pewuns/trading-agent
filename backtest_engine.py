@@ -171,6 +171,22 @@ def chronological_walk_forward_splits(n_rows, *, train_size, validation_size,
     return splits
 
 
+def midpoint_execution_bars(bars):
+    """Return midpoint OHLC bars with bid=ask; preserves timestamps and row order."""
+    result = []
+    for bar in bars:
+        row = {'timestamp': float(bar['timestamp'])}
+        for field in ('open', 'high', 'low', 'close'):
+            bid, ask = float(bar[f'bid_{field}']), float(bar[f'ask_{field}'])
+            if not (math.isfinite(bid) and math.isfinite(ask) and 0 < bid <= ask):
+                raise ValueError(f'invalid or crossed BID/ASK {field} quote')
+            mid = (bid + ask) / 2.0
+            row[f'bid_{field}'] = mid
+            row[f'ask_{field}'] = mid
+        result.append(row)
+    return result
+
+
 def simulate_portfolio(bars, signals, cost_profile, *, max_bars=96,
                        slippage_bps_per_side=None, daily_loss_limit_r=2.0,
                        max_trades_per_day=3, eod_close=True, weekend_close=True,
@@ -179,7 +195,8 @@ def simulate_portfolio(bars, signals, cost_profile, *, max_bars=96,
                        friday_close_minute=30, rollover_hour_utc=22,
                        triple_rollover_weekday=None, bar_seconds=3600,
                        initial_equity=1000.0, risk_per_trade_pct=1.0,
-                       position_manager=None, close_at_end_of_data=True):
+                       position_manager=None, close_at_end_of_data=True,
+                       cost_mode='disabled'):
     """Simulate one instrument with executable BID/ASK fills and account guardrails.
 
     ``signals`` maps a bar index to {direction, stop_loss, take_profit} and may
@@ -190,15 +207,27 @@ def simulate_portfolio(bars, signals, cost_profile, *, max_bars=96,
     Partial targets can close a configured fraction and optionally move the
     remaining stop to entry; financing and commission are allocated by fraction.
     ``position_manager`` callback can request strategy-specific early exits;
-    actual fills still use the executable-side bar close. The XTB
-    snapshot supplies commission and daily financing; variable spread is taken
-    from the historical BID/ASK bars. XTB does not publish a slippage estimate,
-    so None means apply a zero placeholder but mark every trade/report incomplete.
+    actual fills still use the executable-side bar close. Default ``cost_mode``
+    is disabled: execution uses midpoint OHLC and excludes spread, commission,
+    slippage and financing. The legacy cost-inclusive path is explicit opt-in.
+    ``costs_complete`` remains false until every real cost source is calibrated.
     PnL is reported in R, not account currency; FX conversion is not modeled.
     """
     from datetime import timedelta
     from zoneinfo import ZoneInfo
 
+    if cost_mode not in ('included', 'disabled'):
+        raise ValueError("cost_mode must be 'included' or 'disabled'")
+    if cost_mode == 'disabled':
+        cost_profile = {
+            'commission_bps_per_side': 0.0,
+            'financing_daily_pct': {'long': 0.0, 'short': 0.0},
+            'spread_is_broker_actual': False,
+            'spread_source': 'disabled; midpoint execution',
+            'financing_source': 'disabled',
+            'quote_source': 'midpoint cost-neutral research mode',
+        }
+        slippage_bps_per_side = 0.0
     if not isinstance(cost_profile, dict) or not isinstance(cost_profile.get('financing_daily_pct'), dict):
         raise ValueError('cost_profile must contain financing_daily_pct for long and short')
     commission_bps = float(cost_profile.get('commission_bps_per_side', 0.0))
@@ -231,13 +260,15 @@ def simulate_portfolio(bars, signals, cost_profile, *, max_bars=96,
             bid_value, ask_value = float(quote_bar[f'bid_{field}']), float(quote_bar[f'ask_{field}'])
             if not (math.isfinite(bid_value) and math.isfinite(ask_value) and 0 < bid_value <= ask_value):
                 raise ValueError(f'invalid or crossed BID/ASK {field} quote')
+    if cost_mode == 'disabled':
+        bars = midpoint_execution_bars(bars)
     financing_rates = cost_profile['financing_daily_pct']
     trades, position = [], None
     daily_pnl, daily_count = {}, {}
     blocked_loss = blocked_count = 0
     slip_rate = (slippage_bps_per_side or 0.0) / 10000.0
     spread_is_broker_actual = bool(cost_profile.get('spread_is_broker_actual', False))
-    costs_complete = slippage_bps_per_side is not None and spread_is_broker_actual
+    costs_complete = cost_mode != 'disabled' and slippage_bps_per_side is not None and spread_is_broker_actual
 
     def quote(bar, side, field):
         key = f'{side}_{field}'
@@ -330,7 +361,7 @@ def simulate_portfolio(bars, signals, cost_profile, *, max_bars=96,
             'max_holding_bars': position['max_holding_bars'],
             'partial_exits': position['partial_exits'],
             'remaining_fraction_at_final_exit': fraction,
-            'costs_complete': costs_complete,
+            'costs_complete': costs_complete, 'cost_mode': cost_mode,
             'quote_source': cost_profile.get('quote_source', 'historical BID/ASK bars'),
         })
         position = None
@@ -471,13 +502,14 @@ def simulate_portfolio(bars, signals, cost_profile, *, max_bars=96,
         'equity_curve': equity_curve, 'risk_per_trade_pct': risk_per_trade_pct,
         'blocked_entries_daily_loss': blocked_loss,
         'blocked_entries_trade_limit': blocked_count,
-        'costs_complete': costs_complete,
+        'costs_complete': costs_complete, 'cost_mode': cost_mode,
+        'costs_applied': cost_mode != 'disabled',
         'cost_assumptions': {'commission_bps_per_side': commission_bps,
                              'slippage_bps_per_side': slippage_bps_per_side,
-                             'slippage_note': 'XTB snapshot does not publish slippage; None applies zero placeholder and marks costs incomplete.',
+                             'slippage_note': ('all costs explicitly disabled; midpoint-only gross research' if cost_mode == 'disabled' else 'XTB snapshot does not publish slippage; None applies zero placeholder and marks costs incomplete.'),
                              'spread_source': cost_profile.get('spread_source', 'embedded in executable historical BID/ASK prices'),
                              'spread_is_broker_actual': spread_is_broker_actual,
-                             'financing_source': 'XTB Standard cost_assumptions.json',
+                             'financing_source': cost_profile.get('financing_source', 'XTB Standard cost_assumptions.json'),
                              'rollover_timezone': 'UTC proxy at configured hour',
                              'currency_conversion_included': False},
     }

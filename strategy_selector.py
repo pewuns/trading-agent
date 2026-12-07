@@ -26,7 +26,7 @@ def _confidence_multiplier(folds, override):
 def select_strategy_for_instrument(instrument, candidate_metrics, *, min_trades=30,
                                    min_folds=3, min_positive_fold_ratio=0.60,
                                    max_drawdown_r=20.0, confidence_z=None,
-                                   require_complete_costs=True, min_wfe_pass_ratio=None):
+                                   require_complete_costs=False, min_wfe_pass_ratio=None):
     if not isinstance(instrument, str) or not instrument.strip():
         raise ValueError('instrument is required')
     if not isinstance(candidate_metrics, dict):
