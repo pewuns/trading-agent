@@ -478,8 +478,8 @@ def run_strategy_selector_walk_forward(
     """
     from strategy_selector import select_strategy_for_instrument
 
-    if cost_mode not in ('included', 'disabled'):
-        raise ValueError("cost_mode must be 'included' or 'disabled'")
+    if cost_mode != 'disabled':
+        raise ValueError('strategy selection is locked to cost_mode=disabled until all current costs have a reliable source')
     effective_bars = quote_bars
     effective_cost_profile = cost_profile
     effective_execution_options = dict(execution_options or {})
