@@ -61,6 +61,12 @@ class FixedStrategy:
         return ExitDecision(ExitAction.HOLD, 'hold_in_shadow')
 
 
+def freeze_manifest(selections, strategy_ids, **kwargs):
+    kwargs.setdefault('activation_after_bar_timestamp',
+                      datetime.fromtimestamp(quote_bar(0)['timestamp'], timezone.utc).isoformat())
+    return freeze_shadow_selection(selections, strategy_ids, **kwargs)
+
+
 class ShadowModeTests(unittest.TestCase):
     def setUp(self):
         self.bars = [quote_bar(i) for i in range(20)]
@@ -102,6 +108,8 @@ class ShadowModeTests(unittest.TestCase):
             report = {
                 'DAX': {
                     'strategy_definitions': [{'strategy_id': 'trend_candidate_v1'}],
+                    'data': {'last_timestamp_utc': datetime.fromtimestamp(
+                        self.bars[0]['timestamp'], timezone.utc).isoformat()},
                     'selections': [
                         {'market_regime': 'TREND', 'oos_strategy_id': 'trend_candidate_v1',
                          'selection_status': 'RESEARCH_SELECTED', 'costs_complete': True}
