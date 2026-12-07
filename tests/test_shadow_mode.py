@@ -157,6 +157,32 @@ class ShadowModeTests(unittest.TestCase):
             self.assertEqual(result['latest_regime'], 'TREND')
             self.assertGreater(result['events_appended'], 0)
 
+    def test_shadow_only_simulates_bars_after_frozen_activation_timestamp(self):
+        activation = datetime.fromtimestamp(self.bars[9]['timestamp'], timezone.utc).isoformat()
+        manifest = freeze_shadow_selection([
+            {'market_regime': 'TREND', 'oos_strategy_id': 'trend_candidate_v1',
+             'selection_status': 'RESEARCH_SELECTED', 'costs_complete': True}
+            for _ in range(3)
+        ], ['trend_candidate_v1'], activation_after_bar_timestamp=activation)
+        with tempfile.TemporaryDirectory() as directory:
+            result = run_shadow_cycle(
+                self.bars, 'DAX', [FixedStrategy()],
+                snapshot_factory(self.bars, (2, 5, 8, 11)),
+                self.costs, manifest, Path(directory) / 'shadow.jsonl',
+                cycle_id='forward-only',
+                execution_options={'slippage_bps_per_side': 0.0,
+                                   'eod_close': False, 'weekend_close': False},
+            )
+            events = [json.loads(line) for line in
+                      (Path(directory) / 'shadow.jsonl').read_text().splitlines()]
+            signals = [event for event in events if event['event_type'] == 'SHADOW_SIGNAL']
+            self.assertEqual(len(signals), 1)
+            self.assertEqual(signals[0]['signal_timestamp'],
+                             datetime.fromtimestamp(self.bars[11]['timestamp'] + 3600,
+                                                     timezone.utc).isoformat())
+            self.assertEqual(result['signal_count'], 1)
+            self.assertGreater(result['trade_count'], 0)
+
     def test_selected_strategy_generates_shadow_signals_and_closed_trade_events(self):
         with tempfile.TemporaryDirectory() as directory:
             result = run_shadow_cycle(
