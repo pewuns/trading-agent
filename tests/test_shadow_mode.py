@@ -147,6 +147,7 @@ class ShadowModeTests(unittest.TestCase):
             report = {
                 'DAX': {
                     'strategy_definitions': [{'strategy_id': 'trend_candidate_v1'}],
+                    'cost_mode': 'disabled',
                     'data': {'last_timestamp_utc': activation},
                     'regime_selector': {'selections': [
                         {'market_regime': 'TREND', 'selection_status': 'NO_STRATEGY',
