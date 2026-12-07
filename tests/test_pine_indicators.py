@@ -2,7 +2,7 @@ import unittest
 
 from pine_indicators import (
     pine_atr, pine_bollinger_bands, pine_ema, pine_rma,
-    pine_sma, pine_stochastic, pine_true_range,
+    pine_sma, pine_stochastic, pine_true_range, pine_rsi, pine_dmi_adx,
 )
 
 
@@ -57,6 +57,26 @@ class PineIndicatorCompatibilityTests(unittest.TestCase):
             high=[5, 5], low=[5, 5], close=[5, 5], length=2
         )
         self.assertEqual(values[1], 50.0)
+
+    def test_rsi_uses_wilder_rma_smoothing(self):
+        values = pine_rsi([10, 11, 12, 10], length=2)
+        self.assertIsNone(values[1])
+        self.assertEqual(values[2], 100.0)
+        self.assertAlmostEqual(values[3], 100.0 / 3.0)
+
+    def test_dmi_adx_returns_plus_di_minus_di_and_adx_series(self):
+        plus_di, minus_di, adx = pine_dmi_adx(
+            high=[10, 12, 13, 12, 14, 15],
+            low=[8, 9, 10, 9, 11, 12],
+            close=[9, 11, 12, 10, 13, 14],
+            di_length=2, adx_smoothing=2,
+        )
+        self.assertEqual(len(plus_di), 6)
+        self.assertEqual(len(minus_di), 6)
+        self.assertEqual(len(adx), 6)
+        self.assertIsNotNone(plus_di[1])
+        self.assertIsNotNone(minus_di[1])
+        self.assertTrue(0 <= adx[-1] <= 100)
 
     def test_invalid_lengths_and_mismatched_ohlc_are_rejected(self):
         with self.assertRaises(ValueError):
