@@ -122,6 +122,7 @@ def main():
             'latest_regime', 'selection_by_regime', 'signal_count',
             'trade_count', 'open_position_count', 'events_appended',
             'ledger_event_count', 'ledger_path', 'costs_complete',
+            'cost_mode', 'costs_applied', 'risk_layer',
             'execution_enabled', 'notifications_enabled', 'broker_calls',
             'deployment_eligible',
         )
