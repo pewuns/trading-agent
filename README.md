@@ -644,9 +644,12 @@ For M15 use `--timeframe 15m` and the M15 Dukascopy data/report. The frozen
 manifest requires at least three observed folds and the same strategy selected
 in at least 75% of observed folds, with explicit `RESEARCH_SELECTED` status and
 `costs_complete=true`. `NO_STRATEGY` and provisional/incomplete-cost folds
-remain in the denominator and cannot qualify. The manifest hash, strategy
-implementation/configuration versions, and historical BID/ASK prefix are
-immutable within a ledger; changes require a new ledger. Repeated cycles are
+remain in the denominator and cannot qualify. The manifest also freezes the
+last Stage-5 source bar timestamp; shadow entries are suppressed through that
+bar and can begin only on later bars. This prevents replaying the research /
+selection history as if it were prospective shadow performance. The manifest
+hash, strategy implementation/configuration versions, and historical BID/ASK
+prefix are immutable within a ledger; changes require a new ledger. Repeated cycles are
 idempotent. When the runner executes inside the GitHub Actions agent environment, the ledger directory is included in the encrypted runtime archive. A local CLI run writes a local plaintext JSONL file (git-ignored); protect that file and do not share or commit it.
 
 This module never imports broker execution clients, sends notifications,
