@@ -197,7 +197,12 @@ def _summarize_strategy_folds(fold_results):
             fold_expectancies.append(sum(values) / len(values))
         trades.extend((fold_number, value) for value in values)
         final_equities.append(float(result['equity_end']))
-        max_fold_dd = max(max_fold_dd, float(result['max_drawdown_r']))
+        fold_cumulative = fold_peak = fold_drawdown = 0.0
+        for value in values:
+            fold_cumulative += value
+            fold_peak = max(fold_peak, fold_cumulative)
+            fold_drawdown = max(fold_drawdown, fold_peak - fold_cumulative)
+        max_fold_dd = max(max_fold_dd, fold_drawdown)
         costs_complete = costs_complete and bool(result['costs_complete'])
 
     returns = [value for _, value in trades]
@@ -207,11 +212,10 @@ def _summarize_strategy_folds(fold_results):
     losses = sum(value < 0 for value in returns)
     gross_wins = sum(value for value in returns if value > 0)
     gross_losses = -sum(value for value in returns if value < 0)
-    cumulative = peak = max_dd = 0.0
-    for value in returns:
-        cumulative += value
-        peak = max(peak, cumulative)
-        max_dd = max(max_dd, peak - cumulative)
+    # Each OOS fold starts with reset equity. Recompute drawdown from the
+    # trades included in this summary (which may be regime-filtered), and
+    # use the worst independent fold for selector gating.
+    max_dd = max_fold_dd
     fold_count = len(fold_results)
     fold_mean = sum(fold_expectancies) / len(fold_expectancies) if fold_expectancies else 0.0
     fold_std = (sum((value - fold_mean) ** 2 for value in fold_expectancies) / (len(fold_expectancies) - 1)) ** 0.5 if len(fold_expectancies) > 1 else 0.0
