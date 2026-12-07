@@ -37,6 +37,12 @@ def apply_simulated_risk_layer(
         raise ValueError('max_open_risk_pct must be at least risk_per_trade_pct')
     if not isinstance(max_trades_per_day, int) or max_trades_per_day < 1:
         raise ValueError('max_trades_per_day must be a positive integer')
+    if strategy_max_trades_per_day is not None:
+        if not isinstance(strategy_max_trades_per_day, dict):
+            raise TypeError('strategy_max_trades_per_day must be a mapping')
+        if any(not isinstance(value, int) or value < 1
+               for value in strategy_max_trades_per_day.values()):
+            raise ValueError('strategy-specific daily trade limits must be positive integers')
     if not isinstance(bar_seconds, int) or bar_seconds <= 0:
         raise ValueError('bar_seconds must be a positive integer')
     tz = ZoneInfo(session_timezone)
