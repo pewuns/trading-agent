@@ -87,7 +87,7 @@ class PortfolioBacktestTests(unittest.TestCase):
                    'financing_daily_pct': {'long': -1.0, 'short': -1.0}}
         result = simulate_portfolio(
             bars, {0: {'direction': 'LONG', 'stop_loss': 98, 'take_profit': 110}},
-            profile, cost_mode='disabled', eod_close=False, weekend_close=False,
+            profile, eod_close=False, weekend_close=False,
         )
         trade = result['trades'][0]
         self.assertAlmostEqual(trade['entry_price'], 102.0)
