@@ -138,8 +138,6 @@ def evaluate_challenger_promotion(
         reasons.append("challenger_expectancy_not_positive")
     if lower_bound is None or lower_bound <= 0:
         reasons.append("paired_expectancy_lower_bound_not_positive")
-    if consecutive < len(rows):
-        reasons.append("latest_oos_streak_does_not_cover_all_folds")
     if any(not row["drawdown_ok"] for row in rows[-min_consecutive_folds:]):
         reasons.append("drawdown_guardrail_failed")
 
