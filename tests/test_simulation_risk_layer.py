@@ -56,6 +56,17 @@ class SimulationRiskLayerTests(unittest.TestCase):
         self.assertEqual(result['blocked_trades'][0]['risk_block_reason'],
                          'max_trades_per_day')
 
+    def test_strategy_specific_daily_trade_limit_is_preserved(self):
+        result = apply_simulated_risk_layer(
+            [trade('mean_reversion', 1, 2, 0.2),
+             trade('mean_reversion', 3, 4, 0.2),
+             trade('mean_reversion', 5, 6, 0.2)],
+            bars(), strategy_max_trades_per_day={'mean_reversion': 2},
+        )
+        self.assertEqual(len(result['accepted_trades']), 2)
+        self.assertEqual(result['blocked_trades'][0]['risk_block_reason'],
+                         'strategy_max_trades_per_day')
+
     def test_open_positions_consume_shared_risk_budget(self):
         open_positions = [{
             'strategy_id': 'a', 'signal_index': 0, 'entry_index': 1,
