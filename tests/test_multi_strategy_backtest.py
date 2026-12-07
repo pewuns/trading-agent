@@ -224,6 +224,21 @@ class StrategySelectorTests(unittest.TestCase):
         self.assertEqual(result['decision'], 'NO_STRATEGY')
         self.assertIn('incomplete_costs', result['rejected_candidates']['candidate'])
 
+    def test_selector_defaults_to_cost_neutral_research_only_selection(self):
+        from strategy_selector import select_strategy_for_instrument
+        result = select_strategy_for_instrument('DAX', {
+            'gross_candidate': {
+                'n_trades': 100, 'folds_evaluated': 4, 'folds_with_trades': 4,
+                'positive_folds': 4, 'expectancy_r': 0.3,
+                'fold_expectancy_std_r': 0.05, 'max_drawdown_r': 5,
+                'costs_complete': False,
+            },
+        })
+        self.assertEqual(result['decision'], 'SELECTED')
+        self.assertEqual(result['selection_status'], 'RESEARCH_SELECTED_COSTS_DISABLED')
+        self.assertFalse(result['costs_complete'])
+        self.assertFalse(result['deployment_eligible'])
+
     def test_selector_can_require_regime_specific_wfe_robustness(self):
         from strategy_selector import select_strategy_for_instrument
         strong = {'n_trades': 100, 'folds_evaluated': 4, 'folds_with_trades': 4,
