@@ -62,15 +62,14 @@ def apply_simulated_risk_layer(
             raise ValueError('trade net_r must be finite')
         if exit_index < entry_index:
             raise ValueError('trade exit_index cannot precede entry_index')
-        identity = (str(row.get('strategy_id', 'strategy')), ordinal,
-                    entry_index, exit_index)
+        identity = f"{row.get('strategy_id', 'strategy')}:{ordinal}:{entry_index}:{exit_index}"
         events.append((timestamp(entry_index), 1, identity, 'entry', row))
         events.append((timestamp(exit_index, close=True), 0, identity, 'exit', row))
 
     for ordinal, original in enumerate(open_positions):
         row = dict(original)
         entry_index = int(row['entry_index'])
-        identity = (str(row.get('strategy_id', 'strategy')), 'open', ordinal, entry_index)
+        identity = f"{row.get('strategy_id', 'strategy')}:open:{ordinal}:{entry_index}"
         events.append((timestamp(entry_index), 1, identity, 'open_entry', row))
 
     events.sort(key=lambda item: (item[0], item[1], item[2]))
