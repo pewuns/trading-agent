@@ -196,7 +196,7 @@ def simulate_portfolio(bars, signals, cost_profile, *, max_bars=96,
                        triple_rollover_weekday=None, bar_seconds=3600,
                        initial_equity=1000.0, risk_per_trade_pct=1.0,
                        position_manager=None, close_at_end_of_data=True,
-                       cost_mode='included'):
+                       cost_mode='disabled'):
     """Simulate one instrument with executable BID/ASK fills and account guardrails.
 
     ``signals`` maps a bar index to {direction, stop_loss, take_profit} and may
