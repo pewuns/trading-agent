@@ -22,7 +22,7 @@ class PortfolioBacktestTests(unittest.TestCase):
                 bar('2026-01-05T11:00:00', bid=100, ask=100.2, high=101, low=99),
                 bar('2026-01-05T12:00:00', bid=102, ask=102.2, high=103, low=101)]
         result = simulate_portfolio(bars, {0: {'direction': 'LONG', 'stop_loss': 98, 'take_profit': 102}},
-                                    self.profile(), max_bars=2, slippage_bps_per_side=0.0,
+                                    self.profile(), max_bars=2, slippage_bps_per_side=0.0, cost_mode='included',
                                     eod_close=False, weekend_close=False)
         trade = result['trades'][0]
         self.assertAlmostEqual(trade['entry_price'], 100.2)
@@ -68,7 +68,7 @@ class PortfolioBacktestTests(unittest.TestCase):
                 bar('2026-01-05T23:00:00', bid=100, ask=100.2),
                 bar('2026-01-06T00:00:00', bid=100, ask=100.2)]
         result = simulate_portfolio(bars, {0: {'direction': 'LONG', 'stop_loss': 90, 'take_profit': 120}},
-                                    self.profile(), max_bars=3, slippage_bps_per_side=0.0,
+                                    self.profile(), max_bars=3, slippage_bps_per_side=0.0, cost_mode='included',
                                     eod_close=False, weekend_close=False, rollover_hour_utc=22)
         self.assertEqual(result['trades'][0]['rollover_count'], 1)
         self.assertGreater(result['trades'][0]['financing_cost'], 0)
@@ -76,7 +76,7 @@ class PortfolioBacktestTests(unittest.TestCase):
     def test_missing_slippage_is_reported_as_incomplete_not_as_known_zero(self):
         bars = [bar('2026-01-05T10:00:00'), bar('2026-01-05T11:00:00')]
         result = simulate_portfolio(bars, {0: {'direction': 'LONG', 'stop_loss': 90, 'take_profit': 120}},
-                                    self.profile(), eod_close=False, weekend_close=False)
+                                    self.profile(), cost_mode='included', eod_close=False, weekend_close=False)
         self.assertFalse(result['trades'][0]['costs_complete'])
         self.assertIsNone(result['trades'][0]['slippage_bps_per_side'])
 
@@ -100,7 +100,7 @@ class PortfolioBacktestTests(unittest.TestCase):
     def test_explicit_slippage_does_not_make_external_spread_proxy_complete(self):
         bars = [bar('2026-01-05T10:00:00'), bar('2026-01-05T11:00:00')]
         result = simulate_portfolio(bars, {0: {'direction': 'LONG', 'stop_loss': 90, 'take_profit': 120}},
-                                    self.profile(), slippage_bps_per_side=0.5,
+                                    self.profile(), slippage_bps_per_side=0.5, cost_mode='included',
                                     eod_close=False, weekend_close=False)
         self.assertFalse(result['costs_complete'])
 
