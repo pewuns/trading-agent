@@ -59,3 +59,22 @@ class PineCompatibleExecutionTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+    def test_pine_sma_rsi_uses_simple_averages_not_wilder_smoothing(self):
+        from pine_compat import pine_sma_rsi
+        values = pine_sma_rsi([10.0, 11.0, 12.0, 10.0], length=2)
+        self.assertIsNone(values[1])
+        self.assertEqual(values[2], 100.0)
+        self.assertAlmostEqual(values[3], 50.0)
+
+    def test_pine_sma_rsi_flat_series_returns_neutral(self):
+        from pine_compat import pine_sma_rsi
+        values = pine_sma_rsi([5.0, 5.0, 5.0], length=2)
+        self.assertEqual(values[2], 50.0)
+
+    def test_pine_mtf_trend_score_is_three_equal_votes(self):
+        from pine_compat import pine_tf_trend_score
+        score = pine_tf_trend_score(
+            close=12.0, sma20=11.0, sma50=10.0,
+        )
+        self.assertEqual(score, 1.0)
