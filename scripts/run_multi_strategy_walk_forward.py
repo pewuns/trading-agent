@@ -111,7 +111,8 @@ def run_market(market, bars, cost_profile, *, fold_config):
         dst_windows[day] = {'start_utc': start.isoformat(), 'end_utc': end.isoformat()}
     execution_options = {
         'max_bars': 96,
-        'slippage_bps_per_side': None,
+        'slippage_bps_per_side': 0.0,
+        'cost_mode': 'disabled',
         'daily_loss_limit_r': 2.0,
         'max_trades_per_day': 3,
         'eod_close': not is_crypto,
@@ -130,7 +131,8 @@ def run_market(market, bars, cost_profile, *, fold_config):
         embargo_bars=fold_config['embargo_bars'],
         cooldown_bars=5,
         execution_options=execution_options,
-        selector_options={'require_complete_costs': True,
+        cost_mode='disabled',
+        selector_options={'require_complete_costs': False,
                           'min_positive_fold_ratio': 0.60,
                           'min_wfe_pass_ratio': 0.50},
     )
@@ -156,6 +158,9 @@ def run_market(market, bars, cost_profile, *, fold_config):
         'timeframe': '1h',
         'source': 'Dukascopy external BID/ASK CFD proxy',
     }
+    result['cost_mode'] = 'disabled'
+    result['costs_applied'] = False
+    result['costs_complete'] = False
     result['execution_options'] = execution_options
     result['strategy_definitions'] = [
         {'strategy_id': strategy.strategy_id,
@@ -303,7 +308,6 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--markets', nargs='+', choices=MARKETS, default=list(MARKETS))
     parser.add_argument('--data-dir', default='data/dukascopy')
-    parser.add_argument('--cost-config', default='cost_assumptions.json')
     parser.add_argument('--output-dir', default='walk_forward_reports_multi_strategy')
     parser.add_argument('--train-size', type=int, default=6000)
     parser.add_argument('--validation-size', type=int, default=250)
@@ -325,7 +329,7 @@ def main():
         if not path.is_file():
             raise FileNotFoundError(f'missing historical BID/ASK data: {path}')
         bars = load_quote_csv(path)
-        profile = load_cost_profile(market, args.cost_config)
+        profile = {}
         result = run_market(market, bars, profile, fold_config=fold_config)
         tracking = record_walk_forward_research(
             market, result['strategy_definitions'], result, file_fingerprint(path),
@@ -336,7 +340,7 @@ def main():
         market_manifest[market] = {
             'path': str(path), 'bars': len(bars), **result['data'],
             'data_integrity': result.get('data_integrity'),
-            'cost_profile': profile,
+            'cost_mode': 'disabled',
         }
         print(f"{market}: {len(bars)} bars; logged {tracking['fold_trials_recorded']} fold trials; " + '; '.join(
             f"{key}={value['n_trades']} trades, expectancy={value['expectancy_r']:.3f}R"
@@ -356,7 +360,9 @@ def main():
         ],
         'markets': market_manifest,
         'comparison_policy': 'same bars and execution; regime-aware sequential selection uses strictly prior OOS folds only; no OOS tuning',
-        'known_cost_gaps': ['actual XTB spread', 'slippage', 'FX conversion', 'triple swap calendar'],
+        'cost_mode': 'disabled',
+        'costs_applied': False,
+        'known_cost_gaps': ['actual spread', 'slippage', 'commission', 'financing', 'FX conversion', 'triple swap calendar'],
     }
     write_report(all_results, manifest, args.output_dir)
     print(f"Report written to {args.output_dir}/RESULTS.md")
