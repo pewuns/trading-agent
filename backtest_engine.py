@@ -207,10 +207,10 @@ def simulate_portfolio(bars, signals, cost_profile, *, max_bars=96,
     Partial targets can close a configured fraction and optionally move the
     remaining stop to entry; financing and commission are allocated by fraction.
     ``position_manager`` callback can request strategy-specific early exits;
-    actual fills still use the executable-side bar close. The XTB
-    snapshot supplies commission and daily financing; variable spread is taken
-    from the historical BID/ASK bars. XTB does not publish a slippage estimate,
-    so None means apply a zero placeholder but mark every trade/report incomplete.
+    actual fills still use the executable-side bar close. Default ``cost_mode``
+    is disabled: execution uses midpoint OHLC and excludes spread, commission,
+    slippage and financing. The legacy cost-inclusive path is explicit opt-in.
+    ``costs_complete`` remains false until every real cost source is calibrated.
     PnL is reported in R, not account currency; FX conversion is not modeled.
     """
     from datetime import timedelta
