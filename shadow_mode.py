@@ -23,7 +23,7 @@ from market_regime_selector import (
 )
 from backtest_engine import midpoint_execution_bars, simulate_portfolio
 from simulation_risk_layer import apply_simulated_risk_layer
-from strategies.interface import Direction, MarketSnapshot, PositionState, StrategyContext
+from strategies.interface import Direction, MarketSnapshot, PositionState, StrategyContext, StrategySignal
 
 
 _APPROVED_SELECTION_STATUSES = frozenset({'RESEARCH_SELECTED'})
@@ -262,6 +262,12 @@ class _RegimeRoutedStrategy:
             return None
         signal = self.strategy.generate_signal(snapshot, context)
         if signal is not None:
+            if not isinstance(signal, StrategySignal):
+                raise TypeError(f'{self.strategy_id} must return StrategySignal or None')
+            if signal.strategy_id != self.strategy_id or signal.instrument != snapshot.instrument:
+                raise ValueError('signal strategy_id/instrument does not match its Shadow strategy')
+            if _utc_iso(signal.timestamp) != timestamp:
+                raise ValueError('signal timestamp must equal the snapshot decision timestamp')
             self.captured_signals.append({
                 'index': index, 'regime': regime, 'signal': signal,
             })
