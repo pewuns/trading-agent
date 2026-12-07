@@ -42,9 +42,14 @@ def main():
     if not strategy_ids:
         raise ValueError('report has no frozen strategy definitions')
 
+    data = instrument_result.get('data', {})
+    activation_timestamp = data.get('last_timestamp_utc')
+    if not activation_timestamp:
+        raise ValueError('Stage-5 report is missing data.last_timestamp_utc; cannot define a forward-only shadow start')
     manifest = freeze_shadow_selection(
         selections, strategy_ids, min_folds=args.min_folds,
         min_selection_ratio=args.min_selection_ratio,
+        activation_after_bar_timestamp=activation_timestamp,
     )
     manifest['source_report'] = str(report_path)
     manifest['source_report_sha256'] = __import__('hashlib').sha256(
