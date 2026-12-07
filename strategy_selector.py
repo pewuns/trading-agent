@@ -80,6 +80,7 @@ def select_strategy_for_instrument(instrument, candidate_metrics, *, min_trades=
         return {
             'instrument': instrument, 'decision': 'NO_STRATEGY',
             'selected_strategy_id': None, 'rejected_candidates': rejected,
+            'costs_complete': False, 'deployment_eligible': False,
             'selection_policy': {
                 'min_trades': min_trades, 'min_folds': min_folds,
                 'min_positive_fold_ratio': min_positive_fold_ratio,
@@ -92,9 +93,13 @@ def select_strategy_for_instrument(instrument, candidate_metrics, *, min_trades=
         }
     eligible.sort(reverse=True)
     best = eligible[0]
+    costs_complete = bool(candidate_metrics[best[3]].get('costs_complete', False))
     return {
         'instrument': instrument, 'decision': 'SELECTED',
+        'selection_status': ('RESEARCH_SELECTED' if costs_complete
+                             else 'RESEARCH_SELECTED_COSTS_DISABLED'),
         'selected_strategy_id': best[3], 'conservative_expectancy_lower_bound_r': best[0],
+        'costs_complete': costs_complete, 'deployment_eligible': False,
         'rejected_candidates': rejected,
         'selection_policy': {
             'min_trades': min_trades, 'min_folds': min_folds,
