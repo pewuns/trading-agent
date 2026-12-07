@@ -96,7 +96,7 @@ class ShadowModeTests(unittest.TestCase):
             {'market_regime': 'RANGE', 'oos_strategy_id': 'trend_candidate_v1',
              'selection_status': 'PROVISIONAL_COSTS_INCOMPLETE'},
         ]
-        manifest = freeze_shadow_selection(selections, ['trend_candidate_v1'])
+        manifest = freeze_manifest(selections, ['trend_candidate_v1'])
         self.assertEqual(manifest['selection_by_regime']['TREND'], 'trend_candidate_v1')
         self.assertIsNone(manifest['selection_by_regime']['RANGE'])
         self.assertFalse(manifest['deployment_eligible'])
@@ -176,7 +176,7 @@ class ShadowModeTests(unittest.TestCase):
             {'market_regime': 'TREND', 'oos_strategy_id': 'trend_candidate_v1',
              'selection_status': 'RESEARCH_SELECTED'},
         ]
-        manifest = freeze_shadow_selection(selections, ['trend_candidate_v1'],
+        manifest = freeze_manifest(selections, ['trend_candidate_v1'],
                                            min_selection_ratio=0.75)
         self.assertIsNone(manifest['selection_by_regime']['TREND'])
 
@@ -184,7 +184,7 @@ class ShadowModeTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as directory:
             result = run_shadow_cycle(
                 self.bars, 'DAX', [FixedStrategy()], snapshot_factory(self.bars),
-                self.costs, freeze_shadow_selection([], ['trend_candidate_v1']), Path(directory) / 'shadow.jsonl',
+                self.costs, freeze_manifest([], ['trend_candidate_v1']), Path(directory) / 'shadow.jsonl',
                 cycle_id='cycle-no-strategy',
             )
             self.assertEqual(result['signal_count'], 0)
@@ -197,7 +197,7 @@ class ShadowModeTests(unittest.TestCase):
 
     def test_shadow_only_simulates_bars_after_frozen_activation_timestamp(self):
         activation = datetime.fromtimestamp(self.bars[9]['timestamp'], timezone.utc).isoformat()
-        manifest = freeze_shadow_selection([
+        manifest = freeze_manifest([
             {'market_regime': 'TREND', 'oos_strategy_id': 'trend_candidate_v1',
              'selection_status': 'RESEARCH_SELECTED', 'costs_complete': True}
             for _ in range(3)
@@ -225,7 +225,7 @@ class ShadowModeTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as directory:
             result = run_shadow_cycle(
                 self.bars, 'DAX', [FixedStrategy()], snapshot_factory(self.bars),
-                self.costs, freeze_shadow_selection([
+                self.costs, freeze_manifest([
                     {'market_regime': 'TREND', 'oos_strategy_id': 'trend_candidate_v1',
                      'selection_status': 'RESEARCH_SELECTED', 'costs_complete': True},
                     {'market_regime': 'TREND', 'oos_strategy_id': 'trend_candidate_v1',
@@ -251,7 +251,7 @@ class ShadowModeTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as directory:
             path = Path(directory) / 'shadow.jsonl'
             args = (self.bars, 'DAX', [FixedStrategy()], snapshot_factory(self.bars),
-                    self.costs, freeze_shadow_selection([
+                    self.costs, freeze_manifest([
                         {'market_regime': 'TREND', 'oos_strategy_id': 'trend_candidate_v1',
                          'selection_status': 'RESEARCH_SELECTED', 'costs_complete': True},
                         {'market_regime': 'TREND', 'oos_strategy_id': 'trend_candidate_v1',
@@ -291,7 +291,7 @@ class ShadowModeTests(unittest.TestCase):
     def test_shadow_refuses_cost_assumption_changes_in_same_ledger(self):
         with tempfile.TemporaryDirectory() as directory:
             path = Path(directory) / 'shadow.jsonl'
-            manifest = freeze_shadow_selection([], ['trend_candidate_v1'])
+            manifest = freeze_manifest([], ['trend_candidate_v1'])
             run_shadow_cycle(self.bars, 'DAX', [FixedStrategy()], snapshot_factory(self.bars),
                              self.costs, manifest, path, cycle_id='initial')
             changed_costs = dict(self.costs, commission_bps_per_side=0.1)
@@ -311,7 +311,7 @@ class ShadowModeTests(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, 'must preserve open positions'):
                 run_shadow_cycle(
                     self.bars, 'DAX', [FixedStrategy()], snapshot_factory(self.bars),
-                    self.costs, freeze_shadow_selection([], ['trend_candidate_v1']),
+                    self.costs, freeze_manifest([], ['trend_candidate_v1']),
                     Path(directory) / 'shadow.jsonl',
                     execution_options={'close_at_end_of_data': True},
                 )
@@ -333,12 +333,12 @@ class ShadowModeTests(unittest.TestCase):
             {'market_regime': 'TREND', 'oos_strategy_id': 'trend_candidate_v1',
              'selection_status': 'RESEARCH_SELECTED'},
         ]
-        manifest = freeze_shadow_selection(rows, ['trend_candidate_v1'])
+        manifest = freeze_manifest(rows, ['trend_candidate_v1'])
         self.assertIsNone(manifest['selection_by_regime']['TREND'])
 
     def test_tampered_frozen_manifest_is_rejected(self):
         with tempfile.TemporaryDirectory() as directory:
-            manifest = freeze_shadow_selection([], ['trend_candidate_v1'])
+            manifest = freeze_manifest([], ['trend_candidate_v1'])
             manifest['selection_by_regime']['TREND'] = 'trend_candidate_v1'
             with self.assertRaisesRegex(ValueError, 'hash mismatch'):
                 run_shadow_cycle(self.bars, 'DAX', [FixedStrategy()],
@@ -349,7 +349,7 @@ class ShadowModeTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as directory:
             result = run_shadow_cycle(
                 self.bars[:4], 'DAX', [FixedStrategy()], snapshot_factory(self.bars[:4], (2,)),
-                self.costs, freeze_shadow_selection([
+                self.costs, freeze_manifest([
                     {'market_regime': 'TREND', 'oos_strategy_id': 'trend_candidate_v1',
                      'selection_status': 'RESEARCH_SELECTED', 'costs_complete': True},
                     {'market_regime': 'TREND', 'oos_strategy_id': 'trend_candidate_v1',
