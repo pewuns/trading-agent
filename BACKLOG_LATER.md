@@ -22,10 +22,12 @@ Lista kontrolna rzeczy celowo odłożonych na późniejszy etap. Nie traktować 
 - [ ] Dodać okresową walidację Shadow na kolejnych nowych świecach i raporty driftu.
 
 ## Kolejny etap — AI signal analysis and selection comparison
-- [ ] AI jako niezależny obserwator oceniający zamrożone sygnały (technika, kontekst makro/news, jakość danych, ryzyko), bez prawa do zmiany zleceń.
-- [ ] Porównać deterministyczną selekcję Stage 5 z rankingiem AI na identycznym zbiorze sygnałów; zachować osobne wyniki i uzasadnienia.
-- [ ] Zdefiniować ocenę AI przed obejrzeniem wyniku transakcji; wynik transakcji ujawniać dopiero w analizie post-hoc.
-- [ ] Logować prompt/model/version, wejściowy snapshot, ocenę, pewność i decyzję AI w niezmiennym rejestrze.
+- [x] AI jako niezależny obserwator pre-outcome: `ai_observer.py`, Mistral JSON adapter, decyzje SELECT/REJECT/ABSTAIN, score/confidence/reasoning/risk flags; bez dostępu do interfejsu zleceń i bez modyfikacji strategii.
+- [x] Mechanizm porównania decyzji AI i deterministycznych na identycznym batchu `signal_id`; raportuje zgodność, liczbę selekcji i przypadki rozbieżne.
+- [x] Ocena przed wynikiem: snapshot oczyszczany z pól post-outcome; wejście ma SHA-256, prompt i model są wersjonowane. Dołączono fixture pre-outcome.
+- [x] Append-only JSONL audit log z łańcuchem SHA-256; wykrycie naruszenia blokuje dalsze dopisywanie.
+- [ ] Uruchomić forward-only porównanie na rzeczywistych nowych sygnałach po uzyskaniu stabilnej kwalifikacji Stage 5. Run 41 nie spełnia warunku; nie obniżać progów i nie fabrykować kwalifikacji.
+- [ ] Ocenić AI na wystarczającej próbie forward-only; dopiero później rozważyć post-hoc join z wynikami (oddzielny proces).
 
 ## Silnik i walidacja strategii
 - [ ] Pozyskać nowy, późniejszy okres danych i zapieczętować go dopiero po zamrożeniu strategii, progów, kosztów i paczki kandydatów; mechanizm vault/evaluator jest gotowy, ale brak jeszcze świeżego zbioru.
