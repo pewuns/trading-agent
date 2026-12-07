@@ -21,10 +21,9 @@ from market_regime_selector import (
     REGIMES, SELECTABLE_REGIMES, RegimeHysteresis, RegimeThresholds,
     classify_market_regime,
 )
-from multi_strategy_backtest import run_multi_strategy_backtest
-from backtest_engine import midpoint_execution_bars
+from backtest_engine import midpoint_execution_bars, simulate_portfolio
 from simulation_risk_layer import apply_simulated_risk_layer
-from strategies.interface import MarketSnapshot, StrategyContext
+from strategies.interface import Direction, MarketSnapshot, PositionState, StrategyContext
 
 
 _APPROVED_SELECTION_STATUSES = frozenset({'RESEARCH_SELECTED'})
@@ -398,10 +397,74 @@ def run_shadow_cycle(
         for strategy in strategies
     ]
     execution_bars = midpoint_execution_bars(quote_bars)
-    backtest = run_multi_strategy_backtest(
-        execution_bars, instrument, routed, snapshot_factory, neutral_cost_profile,
-        context=context, execution_options=shadow_execution_options,
-    )
+    strategy_by_id = {strategy.strategy_id: strategy for strategy in strategies}
+    backtest = {'strategies': {}, 'cost_mode': 'disabled', 'costs_applied': False}
+    for strategy in strategies:
+        backtest['strategies'][strategy.strategy_id] = {
+            'trades': [], 'open_positions': [], 'candidate_signal_count': 0,
+            'candidate_trade_count': 0, 'costs_complete': False,
+        }
+    # Generate every eligible signal first. Each signal is then simulated in
+    # isolation so a candidate later blocked by the shared Risk Layer cannot
+    # consume a strategy's simulated position slot or suppress later signals.
+    for index in range(max(0, len(quote_bars) - 1)):
+        snapshot = snapshot_factory(index)
+        for routed_strategy in routed:
+            routed_strategy.generate_signal(snapshot, context)
+
+    simulation_options = dict(shadow_execution_options)
+    simulation_options.pop('apply_strategy_daily_limit', None)
+    simulation_options['daily_loss_limit_r'] = None
+    simulation_options['max_trades_per_day'] = None
+    simulation_options['close_at_end_of_data'] = False
+    for captured in captured_signals:
+        signal = captured['signal']
+        strategy = strategy_by_id[signal.strategy_id]
+        plan = signal.position_plan
+        direction = signal.direction.value if hasattr(signal.direction, 'value') else str(signal.direction)
+        signal_snapshot = snapshot_factory(captured['index'])
+        signal_map = {
+            'direction': direction,
+            'stop_loss': plan.stop_loss,
+            'take_profit': plan.take_profit,
+            'max_holding_bars': plan.max_holding_bars,
+            'confidence': signal.confidence,
+            'strategy_id': signal.strategy_id,
+            'partial_take_profit': signal.metadata.get('partial_take_profit'),
+            'partial_fraction': signal.metadata.get('partial_fraction', 0.5),
+            'move_stop_to_entry_after_partial': signal.metadata.get('move_stop_to_entry_after_partial', False),
+            'atr': signal.metadata.get('atr', signal_snapshot.indicators.get('atr', 0.0)),
+        }
+
+        def position_manager(position, bar_index, bar, _strategy=strategy):
+            entry_bar = execution_bars[position['entry_index']]
+            state = PositionState(
+                instrument=instrument,
+                strategy_id=_strategy.strategy_id,
+                direction=Direction(position['direction']),
+                entry=position['entry_price'],
+                stop_loss=position['stop_loss'],
+                take_profit=position['take_profit'],
+                opened_at=datetime.fromtimestamp(float(entry_bar['timestamp']), timezone.utc),
+                bars_held=bar_index - position['entry_index'] + 1,
+                metadata={'signal_index': position['signal_index']},
+            )
+            decision = _strategy.manage_position(state, snapshot_factory(bar_index), context)
+            return decision
+
+        simulated = simulate_portfolio(
+            execution_bars, {captured['index']: signal_map}, neutral_cost_profile,
+            position_manager=position_manager, **simulation_options,
+        )
+        bucket = backtest['strategies'][strategy.strategy_id]
+        bucket['candidate_signal_count'] += 1
+        for trade in simulated.get('trades', []):
+            bucket['trades'].append(dict(trade, strategy_id=strategy.strategy_id))
+        if simulated.get('open_position'):
+            bucket['open_positions'].append(dict(
+                simulated['open_position'], strategy_id=strategy.strategy_id))
+    for bucket in backtest['strategies'].values():
+        bucket['candidate_trade_count'] = len(bucket['trades'])
 
     as_of = _utc_iso(snapshot_factory(len(quote_bars) - 1).timestamp)
     timeframe = snapshot_factory(len(quote_bars) - 1).timeframe
@@ -452,8 +515,10 @@ def run_shadow_cycle(
     for strategy_id, result in backtest['strategies'].items():
         candidate_trades.extend(dict(trade, strategy_id=strategy_id)
                                 for trade in result.get('trades', []))
-        if result.get('open_position'):
-            candidate_open_positions.append(dict(result['open_position'], strategy_id=strategy_id))
+        candidate_open_positions.extend(
+            dict(position, strategy_id=strategy_id)
+            for position in result.get('open_positions', [])
+        )
     risk_layer = apply_simulated_risk_layer(
         candidate_trades, execution_bars, open_positions=candidate_open_positions,
         risk_per_trade_pct=1.0, max_daily_loss_pct=3.0,
@@ -545,8 +610,7 @@ def run_shadow_cycle(
                 slippage_bps_per_side=0.0, costs_complete=False, cost_mode='disabled',
                 rollover_count=0, risk_layer_status='ACCEPTED',
             ))
-        open_position = result.get('open_position')
-        if open_position:
+        for open_position in result.get('open_positions', []):
             key = (strategy_id, int(open_position['signal_index']), int(open_position['entry_index']))
             if key not in accepted_open_keys:
                 continue
