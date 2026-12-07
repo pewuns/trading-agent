@@ -468,7 +468,7 @@ def run_strategy_selector_walk_forward(
     quote_bars, instrument, strategies, snapshot_factory, cost_profile, *,
     train_size, validation_size, test_size, step=None, embargo_bars=0,
     cooldown_bars=0, context=None, execution_options=None, selector_options=None,
-    cost_mode='included',
+    cost_mode='disabled',
 ):
     """Select a frozen strategy for the current market regime using prior OOS only.
 
