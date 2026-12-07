@@ -1,8 +1,8 @@
-"""Independent portfolio-wide risk overlay for simulated strategy research.
+"""Independent per-instrument portfolio risk overlay for simulated research.
 
-This layer consumes hypothetical trade candidates after strategy simulation and
-applies a shared portfolio budget across all strategy books. It never connects
-to a broker and never changes strategy signals or parameters.
+Every signal is simulated independently, then hypothetical trades are sorted
+chronologically and gated through one shared budget across strategy books for
+that instrument. Daily loss is realized-only; no broker or live order path exists.
 """
 from __future__ import annotations
 
