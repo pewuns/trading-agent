@@ -367,7 +367,7 @@ class StrategySelectorTests(unittest.TestCase):
         from multi_strategy_backtest import _summarize_strategy_folds
         result = _summarize_strategy_folds([
             (1, {'trades': [{'net_r': 10.0}, {'net_r': -5.0}],
-                 'equity_end': 1050.0, 'max_drawdown_r': 5.0,
+                 'equity_end': 1050.0, 'max_drawdown_r': 12.0,
                  'costs_complete': False}),
             (2, {'trades': [{'net_r': -5.0}], 'equity_end': 950.0,
                  'max_drawdown_r': 5.0, 'costs_complete': False}),
@@ -375,3 +375,4 @@ class StrategySelectorTests(unittest.TestCase):
         # Each fold starts from reset equity. The 5R drawdown in fold 1
         # must not compound with the 5R drawdown in fold 2.
         self.assertEqual(result['max_drawdown_r'], 5.0)
+        self.assertEqual(result['max_fold_drawdown_r'], 5.0)
