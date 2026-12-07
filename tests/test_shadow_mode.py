@@ -322,16 +322,19 @@ class ShadowModeTests(unittest.TestCase):
                     'execution_enabled': True,
                 }])
 
-    def test_shadow_refuses_cost_assumption_changes_in_same_ledger(self):
+    def test_shadow_ignores_supplied_cost_profile_changes_when_costs_are_disabled(self):
         with tempfile.TemporaryDirectory() as directory:
             path = Path(directory) / 'shadow.jsonl'
             manifest = freeze_manifest([], ['trend_candidate_v1'])
-            run_shadow_cycle(self.bars, 'DAX', [FixedStrategy()], snapshot_factory(self.bars),
-                             self.costs, manifest, path, cycle_id='initial')
-            changed_costs = dict(self.costs, commission_bps_per_side=0.1)
-            with self.assertRaisesRegex(ValueError, 'execution/cost assumptions changed'):
-                run_shadow_cycle(self.bars, 'DAX', [FixedStrategy()], snapshot_factory(self.bars),
-                                 changed_costs, manifest, path, cycle_id='new-costs')
+            first = run_shadow_cycle(self.bars, 'DAX', [FixedStrategy()], snapshot_factory(self.bars),
+                                     self.costs, manifest, path, cycle_id='initial')
+            changed_costs = dict(self.costs, commission_bps_per_side=25.0,
+                                 financing_daily_pct={'long': -3.0, 'short': -3.0})
+            second = run_shadow_cycle(self.bars, 'DAX', [FixedStrategy()], snapshot_factory(self.bars),
+                                      changed_costs, manifest, path, cycle_id='same-neutral-costs')
+            self.assertEqual(first['execution_sha256'], second['execution_sha256'])
+            self.assertEqual(second['cost_mode'], 'disabled')
+            self.assertFalse(second['costs_applied'])
 
     def test_ledger_rejects_corrupted_existing_jsonl(self):
         with tempfile.TemporaryDirectory() as directory:
