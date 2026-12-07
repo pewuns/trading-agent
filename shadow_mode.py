@@ -598,6 +598,12 @@ def run_shadow_cycle(
         signal_count=signal_count, closed_trade_count=len(closed_trades),
         open_position_count=len(open_positions),
         risk_layer_blocked_count=len(risk_layer['blocked_trades']) + len(risk_layer['blocked_open_positions']),
+        risk_layer_summary={key: risk_layer[key] for key in (
+            'risk_per_trade_pct', 'max_daily_loss_pct', 'max_concurrent_positions',
+            'max_open_risk_pct', 'max_trades_per_day', 'kill_switch_days',
+            'max_observed_open_risk_pct', 'max_observed_concurrent_positions',
+            'open_risk_pct', 'open_position_count', 'equity_end',
+        )},
         cost_mode='disabled', costs_applied=False,
         costs_complete=all(result['costs_complete']
                             for result in backtest['strategies'].values()),
