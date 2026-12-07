@@ -690,3 +690,8 @@ parameters or signal rules are modified. It is not yet a claim of full Core
 v1/v2 parity: the uploaded report contains only partial Pine source excerpts.
 Missing historical AI/news/macro inputs remain unavailable rather than being
 fabricated.
+
+
+## Strategy lifecycle and challenger promotion
+
+The project also supports immutable strategy challengers and a sustained out-of-sample promotion gate. See [docs/STRATEGY_LIFECYCLE.md](docs/STRATEGY_LIFECYCLE.md) and `strategy_promotion.py`. A candidate must outperform the incumbent over repeated paired OOS folds before it can become the research champion. This never rewrites strategy code or enables live execution; current cost-neutral results remain research-only.
