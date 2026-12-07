@@ -140,3 +140,79 @@ def pine_stochastic(*, high, low, close, length: int = 14) -> list[float | None]
         highest, lowest = max(hs), min(ls)
         out[i] = 50.0 if highest == lowest else 100.0 * (c - lowest) / (highest - lowest)
     return out
+
+
+def pine_rsi(values, length: int = 14) -> list[float | None]:
+    """ta.rsi-style RSI using Wilder RMA of positive and negative changes."""
+    _length(length)
+    data = _series(values, "values")
+    changes = [None] + [
+        None if data[i] is None or data[i - 1] is None else data[i] - data[i - 1]
+        for i in range(1, len(data))
+    ]
+    gains = [None if value is None else max(value, 0.0) for value in changes]
+    losses = [None if value is None else max(-value, 0.0) for value in changes]
+    avg_gain, avg_loss = pine_rma(gains, length), pine_rma(losses, length)
+    result = [None] * len(data)
+    for i, (gain, loss) in enumerate(zip(avg_gain, avg_loss)):
+        if gain is None or loss is None:
+            continue
+        if gain == 0 and loss == 0:
+            result[i] = 50.0
+        elif loss == 0:
+            result[i] = 100.0
+        elif gain == 0:
+            result[i] = 0.0
+        else:
+            result[i] = 100.0 - 100.0 / (1.0 + gain / loss)
+    return result
+
+
+def pine_dmi_adx(*, high, low, close, di_length: int = 14,
+                 adx_smoothing: int = 14):
+    """Return (+DI, -DI, ADX) using Wilder RMA smoothing.
+
+    This mirrors the standard ta.dmi(diLength, adxSmoothing) construction.
+    The first directional-movement observation is zero because no prior bar
+    exists; ADX becomes available only after enough valid DX observations.
+    """
+    _length(di_length)
+    _length(adx_smoothing)
+    highs, lows, closes = (_series(high, "high"), _series(low, "low"),
+                           _series(close, "close"))
+    if not (len(highs) == len(lows) == len(closes)):
+        raise ValueError("high, low and close must have equal lengths")
+    plus_dm, minus_dm = [], []
+    for i, (h, l) in enumerate(zip(highs, lows)):
+        if h is None or l is None:
+            plus_dm.append(None)
+            minus_dm.append(None)
+            continue
+        if h < l:
+            raise ValueError("high must be greater than or equal to low")
+        if i == 0 or highs[i - 1] is None or lows[i - 1] is None:
+            plus_dm.append(0.0)
+            minus_dm.append(0.0)
+            continue
+        up_move = h - highs[i - 1]
+        down_move = lows[i - 1] - l
+        plus_dm.append(up_move if up_move > down_move and up_move > 0 else 0.0)
+        minus_dm.append(down_move if down_move > up_move and down_move > 0 else 0.0)
+
+    smoothed_plus = pine_rma(plus_dm, di_length)
+    smoothed_minus = pine_rma(minus_dm, di_length)
+    smoothed_tr = pine_rma(pine_true_range(high=highs, low=lows, close=closes), di_length)
+    plus_di, minus_di, dx = [], [], []
+    for plus, minus, tr in zip(smoothed_plus, smoothed_minus, smoothed_tr):
+        if plus is None or minus is None or tr is None:
+            plus_di.append(None)
+            minus_di.append(None)
+            dx.append(None)
+            continue
+        pdi = 0.0 if tr == 0 else 100.0 * plus / tr
+        mdi = 0.0 if tr == 0 else 100.0 * minus / tr
+        denominator = pdi + mdi
+        plus_di.append(pdi)
+        minus_di.append(mdi)
+        dx.append(0.0 if denominator == 0 else 100.0 * abs(pdi - mdi) / denominator)
+    return plus_di, minus_di, pine_rma(dx, adx_smoothing)
