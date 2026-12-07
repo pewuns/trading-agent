@@ -99,6 +99,22 @@ class RegimeAwareStrategySelectionTests(unittest.TestCase):
         self.assertFalse(result['deployment_eligible'])
         self.assertEqual(result['selection_status'], 'PROVISIONAL_COSTS_INCOMPLETE')
 
+    def test_cost_disabled_selection_uses_gross_metrics_and_marks_research_only(self):
+        selector = MarketRegimeSelector(confirm_bars=1, cost_mode='disabled')
+        trend = snapshot({'adx': 32, 'atr_pct': 0.5, 'atr_pct_percentile': 0.5,
+                          'ema_slope_pct': 0.1, 'trend_score': 0.9})
+        result = selector.select('DAX', trend, {
+            'TREND': {'trend_pullback': {'n_trades': 80, 'folds_evaluated': 4,
+                                         'folds_with_trades': 4, 'positive_folds': 3,
+                                         'expectancy_r': 0.25, 'fold_expectancy_std_r': 0.1,
+                                         'max_drawdown_r': 8, 'costs_complete': False}},
+        })
+        self.assertEqual(result['selection']['decision'], 'SELECTED')
+        self.assertEqual(result['selection_status'], 'RESEARCH_SELECTED_COSTS_DISABLED')
+        self.assertFalse(result['costs_complete'])
+        self.assertEqual(result['cost_mode'], 'disabled')
+        self.assertFalse(result['deployment_eligible'])
+
     def test_no_fallback_to_strategy_from_another_regime(self):
         selector = MarketRegimeSelector(confirm_bars=1, require_complete_costs=False)
         trend = snapshot({'adx': 32, 'atr_pct': 0.5, 'atr_pct_percentile': 0.5,
