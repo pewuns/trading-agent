@@ -223,6 +223,25 @@ class ShadowModeTests(unittest.TestCase):
             self.assertEqual(result['signal_count'], 1)
             self.assertGreater(result['trade_count'], 0)
 
+    def test_risk_layer_blocks_overlapping_same_strategy_candidate_but_keeps_later_signal(self):
+        rows = [
+            {'market_regime': 'TREND', 'oos_strategy_id': 'trend_candidate_v1',
+             'selection_status': 'RESEARCH_SELECTED_COSTS_DISABLED',
+             'costs_complete': False}
+            for _ in range(3)
+        ]
+        manifest = freeze_manifest(rows, ['trend_candidate_v1'], cost_mode='disabled')
+        with tempfile.TemporaryDirectory() as directory:
+            result = run_shadow_cycle(
+                self.bars, 'DAX', [FixedStrategy()], snapshot_factory(self.bars, (2, 3, 5)),
+                {}, manifest, Path(directory) / 'shadow.jsonl', cycle_id='risk-gate',
+                execution_options={'eod_close': False, 'weekend_close': False},
+            )
+            self.assertEqual(result['backtest']['strategies']['trend_candidate_v1']['candidate_trade_count'], 3)
+            self.assertEqual(result['trade_count'], 2)
+            self.assertEqual(result['risk_layer']['blocked_trades'][0]['risk_block_reason'],
+                             'strategy_position_already_open')
+
     def test_shadow_uses_midpoint_and_disables_supplied_broker_costs(self):
         rows = [
             {'market_regime': 'TREND', 'oos_strategy_id': 'trend_candidate_v1',
