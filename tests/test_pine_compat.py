@@ -62,7 +62,7 @@ class PineCompatibleExecutionTests(unittest.TestCase):
         values = pine_sma_rsi([10.0, 11.0, 12.0, 10.0], length=2)
         self.assertIsNone(values[1])
         self.assertEqual(values[2], 100.0)
-        self.assertAlmostEqual(values[3], 50.0)
+        self.assertAlmostEqual(values[3], 100.0 / 3.0)
 
     def test_pine_sma_rsi_flat_series_returns_neutral(self):
         from pine_compat import pine_sma_rsi
