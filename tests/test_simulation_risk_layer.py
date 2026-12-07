@@ -28,6 +28,14 @@ class SimulationRiskLayerTests(unittest.TestCase):
                          'max_concurrent_positions')
         self.assertEqual(result['max_observed_open_risk_pct'], 2.0)
 
+    def test_strategy_cannot_hold_two_positions_even_when_portfolio_capacity_remains(self):
+        result = apply_simulated_risk_layer(
+            [trade('same', 1, 6, 1), trade('same', 2, 5, 1)], bars(),
+        )
+        self.assertEqual(len(result['accepted_trades']), 1)
+        self.assertEqual(result['blocked_trades'][0]['risk_block_reason'],
+                         'strategy_position_already_open')
+
     def test_daily_loss_kill_switch_blocks_later_entries(self):
         result = apply_simulated_risk_layer(
             [trade('a', 1, 2, -3.2), trade('b', 3, 4, 1)],
