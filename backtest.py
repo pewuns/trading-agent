@@ -367,12 +367,13 @@ def run_portfolio_backtest(quote_bars, market, *, threshold=0.60, lookback=60,
                            slippage_bps_per_side=None, initial_equity=1000.0,
                            risk_per_trade_pct=1.0, daily_loss_limit_r=2.0,
                            max_trades_per_day=3, eod_close=True,
-                           weekend_close=True, session_timezone='Europe/Warsaw'):
+                           weekend_close=True, session_timezone='Europe/Warsaw',
+                           cost_mode='disabled'):
     """Run the deterministic scorer through the executable-quote portfolio engine.
 
     This is still a single-timeframe historical scorer (not the full live AI/MTF
-    stack). BID/ASK quotes are used for fills; XTB snapshot provides commission
-    and financing. The snapshot leaves spread/slippage numeric values unknown.
+    stack). The default cost-neutral mode executes at midpoint and excludes all
+    costs. The legacy XTB cost snapshot is available only with cost_mode='included'.
     """
     from backtest_engine import simulate_portfolio
     from strategy_rules import validate_pullback_entry
@@ -433,12 +434,15 @@ def run_portfolio_backtest(quote_bars, market, *, threshold=0.60, lookback=60,
         max_trades_per_day=max_trades_per_day,
         eod_close=eod_close, weekend_close=weekend_close,
         session_timezone=session_timezone, initial_equity=initial_equity,
-        risk_per_trade_pct=risk_per_trade_pct,
+        risk_per_trade_pct=risk_per_trade_pct, cost_mode=cost_mode,
     )
     result.update({
         'market': market, 'signal_count': len(signals), 'threshold': threshold,
         'pullback_gate': pullback_gate, 'cost_profile': profile,
-        'slippage_status': 'unavailable_from_XTB_snapshot' if slippage_bps_per_side is None else 'explicit_scenario',
+        'cost_mode': cost_mode, 'costs_applied': cost_mode != 'disabled',
+        'slippage_status': ('disabled_by_research_policy' if cost_mode == 'disabled'
+                            else 'unavailable_from_XTB_snapshot' if slippage_bps_per_side is None
+                            else 'explicit_scenario'),
         'quote_source': 'Dukascopy BID/ASK proxy; not actual XTB fills',
     })
     return result
