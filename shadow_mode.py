@@ -323,6 +323,8 @@ def run_shadow_cycle(
          if float(bar['timestamp']) > activation_epoch),
         len(quote_bars),
     )
+    if selection_by_regime.get('cost_mode') != 'disabled':
+        raise ValueError('shadow mode requires a cost-disabled research selection manifest')
     selection_map = dict(selection_by_regime['selection_by_regime'])
     if set(selection_map) - set(SELECTABLE_REGIMES):
         raise ValueError('selection map contains unsupported regimes')
@@ -343,6 +345,16 @@ def run_shadow_cycle(
     if shadow_execution_options.get('close_at_end_of_data', False) is not False:
         raise ValueError('shadow mode must preserve open positions; close_at_end_of_data cannot be enabled')
     shadow_execution_options['close_at_end_of_data'] = False
+    shadow_execution_options['cost_mode'] = 'disabled'
+    shadow_execution_options['slippage_bps_per_side'] = 0.0
+    neutral_cost_profile = {
+        'commission_bps_per_side': 0.0,
+        'financing_daily_pct': {'long': 0.0, 'short': 0.0},
+        'spread_is_broker_actual': False,
+        'spread_source': 'disabled; midpoint execution',
+        'financing_source': 'disabled',
+        'quote_source': 'midpoint cost-neutral research mode',
+    }
 
     context = context or StrategyContext()
     if not isinstance(context, StrategyContext):
@@ -385,8 +397,9 @@ def run_shadow_cycle(
                               selection_map, captured_signals, first_eligible_index)
         for strategy in strategies
     ]
+    execution_bars = midpoint_execution_bars(quote_bars)
     backtest = run_multi_strategy_backtest(
-        quote_bars, instrument, routed, snapshot_factory, cost_profile,
+        execution_bars, instrument, routed, snapshot_factory, neutral_cost_profile,
         context=context, execution_options=shadow_execution_options,
     )
 
@@ -397,7 +410,8 @@ def run_shadow_cycle(
         {key: bar[key] for key in sorted(bar)} for bar in quote_bars
     ])
     execution_hash = _canonical_hash({
-        'cost_profile': cost_profile,
+        'cost_mode': 'disabled',
+        'cost_profile': neutral_cost_profile,
         'execution_options': shadow_execution_options,
         'hysteresis_confirm_bars': hysteresis_confirm_bars,
         'context': {'parameters': dict(context.parameters),
