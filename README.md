@@ -15,6 +15,14 @@ Automatyczny agent do **analizy rynków i wysyłania sygnałów na Telegram**. �
 - Osobny model sygnałów (Kalman/Supertrend) działający jako model-cień do porównania — jego wynik nie steruje sygnałami produkcyjnymi.
 - Skrypty do backtestów jedno- i wielointerwałowych.
 
+## Badania strategii i Shadow Mode
+
+- Stage 5 walk-forward selector działa w trybie `cost_mode=disabled`: egzekucja midpoint BID/ASK, bez spreadu, prowizji, poślizgu i finansowania. Raporty są wynikami brutto; `costs_complete=false` pozostaje jawne i nie wolno ich traktować jako prognozy netto.
+- `scripts/freeze_shadow_selection.py` zamraża wyłącznie raport Stage 5 jawnie oznaczony `cost_mode=disabled`, wraz z końcowym timestampem danych. Shadow nie odtwarza sygnałów sprzed tego timestampu.
+- Stage 6 `scripts/run_strategy_shadow.py` nie łączy się z brokerem. Używa midpoint execution i niezależnego symulacyjnego Risk Layer: ryzyko 1% equity na transakcję, dzienny kill switch przy -3%, maksymalnie 2 równoczesne pozycje, 2% łącznego otwartego ryzyka i 3 wejścia dziennie.
+- Risk Layer jest obecnie agregowany w obrębie jednego instrumentu i wszystkich jego strategii; nie ma jeszcze wspólnego limitu ekspozycji między różnymi instrumentami. Wyniki i dziennik są badawcze, nie są trybem paper/live.
+- Następny etap: analiza sygnałów przez AI w trybie obserwatora oraz porównanie selekcji deterministycznej z selekcją AI na tych samych zamrożonych sygnałach. AI nie będzie sterować egzekucją.
+
 ## Tryby pracy
 
 Tryb wybiera zmienna `AGENT_MODE`; domyślnie jest to `shadow`.
