@@ -395,9 +395,9 @@ In this hybrid research mode, long trades enter at ASK and exit at BID; short tr
 
 The portfolio simulator is available as `backtest.run_portfolio_backtest()` and `backtest_engine.simulate_portfolio()`. **Default is `cost_mode='disabled'`**: BID/ASK is converted to midpoint OHLC and spread, commission, slippage and financing are all excluded from gross research calculations and strategy selection. Reports keep `costs_complete=false`; this is not a net-performance estimate. The legacy broker-cost mode is opt-in via `cost_mode='included'` and must not be used for selection until a reliable provider supplies all current costs. In that mode, longs enter ASK/exit BID and shorts enter BID/exit ASK. SL/TP use executable-side OHLC, stop wins ambiguous candles, and gaps through stops fill at the worse open.
 
-The simulator adds one-position-per-instrument handling, configurable 1% equity risk per trade (default nominal account equity 1,000 units; PLN conversion is not modeled), compounding equity curve, daily realized-loss guard (default 2R), max three entries per Warsaw-local day, forced weekday EOD close (default 22:30 Europe/Warsaw), Friday/weekend close (default 21:30 Europe/Warsaw), maximum holding period, and financing at a configurable UTC rollover proxy. Crypto callers should set `weekend_close=False`; EOD remains configurable.
+The simulator retains one-position-per-instrument handling, configurable 1% equity risk per trade (default nominal account equity 1,000 units; PLN conversion is not modeled), compounding equity curve, daily realized-loss guard, max three entries per Warsaw-local day, forced weekday EOD close, Friday/weekend close, and maximum holding period. Crypto callers should set `weekend_close=False`; EOD remains configurable. **No spread, commission, slippage or financing is applied by default.**
 
-The XTB Standard snapshot is loaded from `cost_assumptions.json`: commission and long/short daily financing rates are applied. XTB's published specification only identifies spreads as variable and the snapshot has no numeric spread or slippage values. Consequently, executable spread comes from the historical Dukascopy BID/ASK proxy, not actual XTB fills. `slippage_bps_per_side=None` means zero is used only as a lower-bound placeholder and costs remain marked incomplete; an explicit value enables slippage sensitivity but does not make Dukascopy spread an actual XTB spread. The UTC rollover time is a proxy; instrument-specific triple-swap calendars and FX conversion are not modeled.
+`cost_assumptions.json` and the XTB Standard table are retained as historical reference/provenance only; they are not used in current strategy calculations or selection. The table does not provide a complete, current executable-cost feed (notably numeric variable spread and slippage), so the current policy is midpoint gross research with `costs_complete=false`. The legacy `cost_mode='included'` path is available only for explicitly requested historical sensitivity experiments and is blocked in the strategy selector and Shadow Mode. Do not interpret gross results as net profitability. Cross-currency conversion and instrument-specific triple-swap calendars also remain unresolved.
 
 Example:
 
@@ -411,7 +411,7 @@ result = run_portfolio_backtest(
     bars, 'EUR/USD', threshold=0.60, initial_equity=1000,
     risk_per_trade_pct=1.0, daily_loss_limit_r=2.0,
     max_trades_per_day=3, eod_close=True, weekend_close=True,
-    slippage_bps_per_side=None,
+    cost_mode='disabled',
 )
 ```
 
