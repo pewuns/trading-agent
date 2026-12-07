@@ -18,6 +18,7 @@ Lista kontrolna rzeczy celowo odłożonych na późniejszy etap. Nie traktować 
 - [x] Niezależny risk overlay w symulacji: 1% equity ryzyka na transakcję, -3% dzienny kill switch, max 2 pozycje jednocześnie, max 2% otwartego ryzyka, max 3 wejścia dziennie.
 - [ ] Rozszerzyć Risk Layer o wspólne limity ekspozycji i korelacji między instrumentami; obecny limit jest agregowany per instrument.
 - [ ] Rozszerzyć dzienny kill switch o niezrealizowany PnL (mark-to-market) i testy luk cenowych; obecna blokada bazuje na zrealizowanym PnL.
+- [ ] Zdefiniować i przetestować wymuszone zamknięcie otwartych pozycji po aktywacji dziennego kill switch; obecna wersja blokuje tylko nowe wejścia.
 - [ ] Dodać okresową walidację Shadow na kolejnych nowych świecach i raporty driftu.
 
 ## Kolejny etap — AI signal analysis and selection comparison
