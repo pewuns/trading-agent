@@ -139,8 +139,11 @@ def run_multi_strategy_backtest(
             return decision
 
         strategy_execution_options = dict(options)
-        if hasattr(strategy, 'max_daily_trades'):
+        if (hasattr(strategy, 'max_daily_trades')
+                and strategy_execution_options.pop('apply_strategy_daily_limit', True)):
             strategy_execution_options['max_trades_per_day'] = int(strategy.max_daily_trades)
+        else:
+            strategy_execution_options.pop('apply_strategy_daily_limit', None)
         result = simulate_portfolio(
             quote_bars[:stop_index], signals, dict(cost_profile),
             position_manager=position_manager, **strategy_execution_options,
