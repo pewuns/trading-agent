@@ -158,6 +158,7 @@ def apply_simulated_risk_layer(
         'max_concurrent_positions': max_concurrent_positions,
         'max_open_risk_pct': max_open_risk_pct,
         'max_trades_per_day': max_trades_per_day,
+        'strategy_max_trades_per_day': dict(strategy_max_trades_per_day or {}),
         'daily_realized_pnl': daily_pnl,
         'daily_entry_counts': daily_entries,
         'strategy_daily_entry_counts': {f'{strategy}|{day}': count
