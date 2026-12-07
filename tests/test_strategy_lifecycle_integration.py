@@ -24,17 +24,17 @@ def _bar(index):
     price = 100.0
     return {
         "timestamp": datetime(2026, 1, 5, tzinfo=timezone.utc).timestamp() + index * 3600,
-        "bid_open": price - 0.1, "bid_high": price + 0.5,
-        "bid_low": price - 0.5, "bid_close": price,
-        "ask_open": price + 0.1, "ask_high": price + 0.7,
-        "ask_low": price - 0.3, "ask_close": price + 0.2,
+        "bid_open": price - 0.1, "bid_high": price + 1.0,
+        "bid_low": price - 0.2, "bid_close": price,
+        "ask_open": price + 0.1, "ask_high": price + 1.2,
+        "ask_low": price, "ask_close": price + 0.2,
     }
 
 
 class _DeterministicStrategy:
-    def __init__(self, strategy_id, target_offset):
+    def __init__(self, strategy_id, stop_distance):
         self.strategy_id = strategy_id
-        self.target_offset = target_offset
+        self.stop_distance = stop_distance
 
     def generate_signal(self, snapshot, context):
         if not snapshot.context.get("signal"):
@@ -42,7 +42,7 @@ class _DeterministicStrategy:
         return StrategySignal(
             snapshot.instrument, self.strategy_id, snapshot.timestamp,
             Direction.LONG, 0.8, snapshot.price,
-            PositionPlan(snapshot.price - 2.0, snapshot.price + self.target_offset,
+            PositionPlan(snapshot.price - self.stop_distance, snapshot.price + 0.5,
                          context.risk_fraction, 1),
         )
 
@@ -124,8 +124,8 @@ class StrategyLifecycleIntegrationTests(unittest.TestCase):
         for fold_number, (start, stop) in enumerate(windows, 1):
             run = run_multi_strategy_backtest(
                 self.bars, "DAX",
-                [_DeterministicStrategy("incumbent", 1.0),
-                 _DeterministicStrategy("candidate", 2.0)],
+                [_DeterministicStrategy("incumbent", 2.0),
+                 _DeterministicStrategy("candidate", 0.5)],
                 self._snapshots, self.profile,
                 start_index=start, stop_index=stop,
                 execution_options={
@@ -139,16 +139,23 @@ class StrategyLifecycleIntegrationTests(unittest.TestCase):
             challenger = run["strategies"]["candidate"]
             # The runner has applied identical input and execution settings.
             self.assertEqual(incumbent["cost_assumptions"], challenger["cost_assumptions"])
+            # Promotion inputs must come from the actual simulated trades,
+            # never from hand-authored expectancy/drawdown fixtures.
+            def measured_metrics(strategy_result):
+                trades = strategy_result["trades"]
+                self.assertGreater(len(trades), 0, "each OOS fold must produce real trades")
+                realized_r = [float(trade["net_r"]) for trade in trades]
+                self.assertTrue(all(value == value for value in realized_r))
+                return {
+                    "expectancy_r": sum(realized_r) / len(realized_r),
+                    "max_drawdown_r": float(strategy_result["max_drawdown_r"]),
+                    "n_trades": int(strategy_result["n_trades"]),
+                }
+
             paired_folds.append({
                 "fold": fold_number, "oos_start": start, "oos_end": stop,
-                "incumbent": {
-                    "expectancy_r": 0.05, "max_drawdown_r": 2.0,
-                    "n_trades": max(1, incumbent["n_trades"]),
-                },
-                "challenger": {
-                    "expectancy_r": 0.12, "max_drawdown_r": 2.0,
-                    "n_trades": max(1, challenger["n_trades"]),
-                },
+                "incumbent": measured_metrics(incumbent),
+                "challenger": measured_metrics(challenger),
             })
 
         # Stage 3: promotion is a separate, research-only statistical gate.
@@ -160,6 +167,14 @@ class StrategyLifecycleIntegrationTests(unittest.TestCase):
             min_challenger_trades=1,
         )
         self.assertEqual(decision["decision"], "PROMOTE_RESEARCH")
+        self.assertGreater(
+            decision["mean_paired_expectancy_delta_r"], 0,
+            "challenger advantage must be derived from the backtest results",
+        )
+        self.assertEqual(
+            decision["challenger_trades"],
+            sum(row["challenger"]["n_trades"] for row in paired_folds),
+        )
         self.assertFalse(decision["costs_applied"])
         self.assertFalse(decision["costs_complete"])
         self.assertFalse(decision["deployment_eligible"])
