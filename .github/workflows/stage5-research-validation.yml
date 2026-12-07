@@ -1,0 +1,65 @@
+name: Stage 5 research validation
+
+on:
+  pull_request:
+    branches:
+      - main
+    paths:
+      - 'market_regime_selector.py'
+      - 'strategy_selector.py'
+      - 'multi_strategy_backtest.py'
+      - 'strategies/historical_snapshots.py'
+      - 'scripts/run_multi_strategy_walk_forward.py'
+      - 'scripts/run_m15_strategy_selector.py'
+      - '.github/workflows/stage5-research-validation.yml'
+  workflow_dispatch:
+
+concurrency:
+  group: stage5-research-validation
+  cancel-in-progress: false
+
+jobs:
+  full-walk-forward:
+    runs-on: ubuntu-latest
+    timeout-minutes: 180
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - name: Install dependencies
+        run: pip install -r requirements.txt
+      - name: Download fresh H1 BID/ASK history
+        run: |
+          python scripts/dukascopy_data.py --timeframe h1 \
+            --markets 'EUR/USD' 'S&P500' DAX GOLD BITCOIN ETHEREUM \
+            --from 2021-12-07 --to 2026-12-07 --output-dir data/dukascopy
+      - name: Download fresh M15 BID/ASK history
+        run: |
+          python scripts/dukascopy_data.py --timeframe m15 \
+            --markets 'EUR/USD' 'S&P500' DAX GOLD BITCOIN ETHEREUM \
+            --from 2021-12-07 --to 2026-12-07 --output-dir data/dukascopy_m15
+      - name: Run H1 regime-aware walk-forward
+        run: |
+          python scripts/run_multi_strategy_walk_forward.py \
+            --markets 'EUR/USD' 'S&P500' DAX GOLD BITCOIN ETHEREUM \
+            --data-dir data/dukascopy \
+            --output-dir walk_forward_reports_stage5_h1 \
+            --train-size 4000 --validation-size 250 --test-size 1000 \
+            --step 3000 --embargo-bars 24
+      - name: Run M15 regime-aware walk-forward
+        run: |
+          python scripts/run_m15_strategy_selector.py \
+            --markets 'EUR/USD' 'S&P500' DAX GOLD BITCOIN ETHEREUM \
+            --data-dir data/dukascopy_m15 \
+            --output-dir walk_forward_reports_stage5_m15
+      - name: Upload Stage 5 reports
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: stage5-regime-selector-reports
+          path: |
+            walk_forward_reports_stage5_h1/
+            walk_forward_reports_stage5_m15/
+          if-no-files-found: warn
+          retention-days: 30

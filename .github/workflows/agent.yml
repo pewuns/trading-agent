@@ -1,0 +1,132 @@
+name: Trading Agent
+
+on:
+  schedule:
+    # Uruchamiaj co 15 min przez całą dobę: monitoring otwartych pozycji działa
+    # w każdym cyklu, a analiza nowych rynków jest ograniczona do raz na godzinę
+    # i filtrowana według rzeczywistych sesji instrumentów.
+    - cron: '*/15 * * * *'
+  workflow_dispatch:
+    inputs:
+      agent_mode:
+        description: 'Tryb pracy agenta (shadow = bezpieczny test, live = produkcja)'
+        required: false
+        default: 'shadow'
+        type: choice
+        options:
+          - shadow
+          - live
+
+concurrency:
+  group: trading-agent
+  cancel-in-progress: false
+
+jobs:
+  run-agent:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+    - uses: actions/checkout@v4
+
+    - name: Setup Python
+      uses: actions/setup-python@v5
+      with:
+        python-version: '3.11'
+
+    - name: Install dependencies
+      run: pip install -r requirements.txt
+
+    # Runtime state is persisted only as an encrypted Actions cache.
+    - name: Restore encrypted runtime state
+      id: restore-runtime-state
+      uses: actions/cache/restore@v4
+      with:
+        path: |
+          .runtime-state.enc
+          .runtime-state.mac
+        key: ${{ runner.os }}-trading-agent-state-v2-${{ github.ref_name }}-${{ github.run_id }}
+        restore-keys: |
+          ${{ runner.os }}-trading-agent-state-v2-${{ github.ref_name }}-
+
+    - name: Decrypt runtime state
+      env:
+        STATE_ENCRYPTION_KEY: ${{ secrets.STATE_ENCRYPTION_KEY }}
+      run: |
+        set -euo pipefail
+        if [ -z "$STATE_ENCRYPTION_KEY" ]; then
+          echo "Missing required GitHub Actions secret STATE_ENCRYPTION_KEY."
+          exit 1
+        fi
+        if [ -f .runtime-state.enc ]; then
+          expected_mac="$(python -c 'import hashlib,hmac,os,pathlib; print(hmac.new(os.environ["STATE_ENCRYPTION_KEY"].encode(), pathlib.Path(".runtime-state.enc").read_bytes(), hashlib.sha256).hexdigest())')"
+          actual_mac="$(cat .runtime-state.mac)"
+          if [ "$expected_mac" != "$actual_mac" ]; then
+            echo "Encrypted runtime state integrity check failed."
+            exit 1
+          fi
+          openssl enc -d -aes-256-cbc -pbkdf2 -iter 200000 -md sha256 -pass env:STATE_ENCRYPTION_KEY \
+            -in .runtime-state.enc | tar -xz --overwrite
+        else
+          echo "No encrypted runtime snapshot found; using repository bootstrap state."
+        fi
+
+    - name: Run agent
+      env:
+        TELEGRAM_TOKEN: ${{ secrets.TELEGRAM_TOKEN }}
+        TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
+        MISTRAL_API_KEY: ${{ secrets.MISTRAL_API_KEY }}
+        GROQ_API_KEY: ${{ secrets.GROQ_API_KEY }}
+        CRYPTOCOMPARE_API_KEY: ${{ secrets.CRYPTOCOMPARE_API_KEY }}
+        # Twelve Data (GŁÓWNE źródło cen dla 6 par forex - patrz FOREX_SYMBOLS
+        # w agent.py). Bez tego sekretu forex automatycznie spada na Yahoo.
+        TWELVEDATA_API_KEY: ${{ secrets.TWELVEDATA_API_KEY }}
+        # Domyślnie 'shadow' przy uruchomieniu z harmonogramu (cron): wysyła
+        # powiadomienia i uczy osobne kopie wag/statystyk. Ręczne uruchomienie
+        # (workflow_dispatch) pozwala wybrać 'live'.
+        AGENT_MODE: ${{ github.event.inputs.agent_mode || 'shadow' }}
+      run: python agent.py
+
+    - name: Encrypt updated runtime state
+      if: always()
+      env:
+        STATE_ENCRYPTION_KEY: ${{ secrets.STATE_ENCRYPTION_KEY }}
+      run: |
+        set -euo pipefail
+        if [ -z "$STATE_ENCRYPTION_KEY" ]; then
+          echo "Cannot persist runtime state without STATE_ENCRYPTION_KEY."
+          exit 1
+        fi
+        tar -czf .runtime-state.tar.gz --ignore-failed-read \
+          signals_history.json signal_archive.jsonl ai_memory.json \
+          timeframe_weights.json feature_weights.json feature_store.jsonl \
+          adaptive_thresholds.json performance_stats.json circuit_breaker_state.json \
+          shadow_timeframe_weights.json shadow_feature_weights.json shadow_feature_store.jsonl \
+          shadow_adaptive_thresholds.json shadow_performance_stats.json shadow_circuit_breaker_state.json \
+          shadow_signals_history.json shadow_signal_archive.jsonl shadow_ai_memory.json \
+          shadow_scoring_log.jsonl learning_events.jsonl shadow_learning_events.jsonl \
+          log_maintenance_state.json telegram_heartbeat_state.json \
+          near_miss_pending.json shadow_near_miss_pending.json \
+          macro_data_history.jsonl macro_state.json daily_scores_cache.json \
+          shadow_daily_scores_cache.json chart_ai_state.json market_analysis_history.jsonl \
+          vision_forecasts.jsonl morning_report_state.json market_schedule_state.json \
+          api_usage.json price_request_cache.json \
+          data_fetch_errors.jsonl near_miss_log.jsonl near_miss_log_summary.jsonl \
+          shadow_near_miss_log.jsonl shadow_near_miss_log_summary.jsonl \
+          shadow_scoring_log_summary.jsonl research_experiments strategy_archive \
+          shadow_strategy_ledger
+        rm -f .runtime-state.enc .runtime-state.mac
+        openssl enc -aes-256-cbc -pbkdf2 -iter 200000 -md sha256 -salt -pass env:STATE_ENCRYPTION_KEY \
+          -in .runtime-state.tar.gz -out .runtime-state.enc
+        python -c 'import hashlib,hmac,os,pathlib; print(hmac.new(os.environ["STATE_ENCRYPTION_KEY"].encode(), pathlib.Path(".runtime-state.enc").read_bytes(), hashlib.sha256).hexdigest())' > .runtime-state.mac
+        rm -f .runtime-state.tar.gz
+
+    - name: Save encrypted runtime state
+      if: always()
+      uses: actions/cache/save@v4
+      with:
+        path: |
+          .runtime-state.enc
+          .runtime-state.mac
+        key: ${{ runner.os }}-trading-agent-state-v2-${{ github.ref_name }}-${{ github.run_id }}
+
+    # Runtime state is intentionally not committed to Git or uploaded as plaintext artifacts.

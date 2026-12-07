@@ -1,281 +1,148 @@
-"""Independent, pre-outcome AI observer and deterministic-selector comparison.
-
-Research only: this module cannot execute orders, modify strategies, or access
-trade outcomes. The evaluator is injected so tests can use a frozen fixture.
-"""
+"""Independent, pre-outcome AI observer and deterministic-selector comparison."""
 from __future__ import annotations
-
-import hashlib
-import json
-import os
+import hashlib, json, os
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Callable, Mapping
-
 import requests
 
 PROMPT_VERSION = "ai-observer-v1"
 ALLOWED_DECISIONS = frozenset({"SELECT", "REJECT", "ABSTAIN"})
-OUTCOME_KEYS = frozenset({
-    "outcome", "outcomes", "pnl", "profit", "loss", "realized_pnl",
-    "realized_return", "return_r", "net_r", "gross_r", "trade_result",
-    "win", "won", "is_win", "exit_price", "exit_timestamp",
-})
-SYSTEM_PROMPT = """You are an independent trading-signal research observer.
-Evaluate only the supplied point-in-time signal and context. You must not infer
-or invent missing data. Do not execute, alter, or create trades or strategies.
-Return one JSON object with decision (SELECT, REJECT, or ABSTAIN), score
-(0..1), confidence (0..1), reasoning (array of concise strings), and
-risk_flags (array of strings). Prefer ABSTAIN when evidence is incomplete.
-The input contains no trade outcome; never request or infer one."""
+OUTCOME_KEYS = frozenset({"outcome","outcomes","pnl","profit","loss","realized_pnl","realized_return","return_r","net_r","gross_r","trade_result","win","won","is_win","exit_price","exit_timestamp"})
+SYSTEM_PROMPT = """You are an independent trading-signal research observer. Evaluate only the supplied point-in-time signal and context. Do not invent missing data, execute or alter trades/strategies, or request/infer outcomes. Return JSON: decision (SELECT, REJECT, ABSTAIN), score and confidence (0..1), reasoning (string array), risk_flags (string array). Prefer ABSTAIN when evidence is incomplete."""
 
+def _canonical(value):
+    return json.dumps(value, sort_keys=True, separators=(",", ":"), ensure_ascii=False, allow_nan=False).encode("utf-8")
 
-def _canonical(value: object) -> bytes:
-    return json.dumps(value, sort_keys=True, separators=(",", ":"),
-                      ensure_ascii=False, allow_nan=False).encode("utf-8")
-
-
-def _strip_outcomes(value: object, *, reject: bool, path: str = "$") -> object:
+def _strip(value, reject=False, path="$"):
     if isinstance(value, Mapping):
-        cleaned = {}
+        result = {}
         for key, item in value.items():
-            normalized = str(key).strip().lower()
-            if normalized in OUTCOME_KEYS:
-                if reject:
-                    raise ValueError(f"post-outcome field is forbidden at {path}.{key}")
+            if str(key).strip().lower() in OUTCOME_KEYS:
+                if reject: raise ValueError(f"post-outcome field is forbidden at {path}.{key}")
                 continue
-            cleaned[str(key)] = _strip_outcomes(item, reject=reject, path=f"{path}.{key}")
-        return cleaned
+            result[str(key)] = _strip(item, reject, f"{path}.{key}")
+        return result
     if isinstance(value, (list, tuple)):
-        return [_strip_outcomes(item, reject=reject, path=f"{path}[{i}]")
-                for i, item in enumerate(value)]
+        return [_strip(item, reject, f"{path}[{i}]") for i,item in enumerate(value)]
     if isinstance(value, float) and not __import__("math").isfinite(value):
         raise ValueError(f"non-finite number at {path}")
     return value
 
-
-def sanitize_pre_outcome_signal(signal: Mapping, *, reject_outcome_fields: bool = False) -> dict:
-    """Return a JSON-safe signal with post-outcome fields recursively removed."""
-    if not isinstance(signal, Mapping):
-        raise TypeError("signal must be a mapping")
-    clean = _strip_outcomes(signal, reject=reject_outcome_fields)
-    if not isinstance(clean, dict):
-        raise ValueError("signal must be a JSON object")
-    required = ("signal_id", "instrument", "timestamp")
-    missing = [key for key in required if not clean.get(key)]
-    if missing:
-        raise ValueError(f"signal missing required fields: {', '.join(missing)}")
-    _canonical(clean)  # Reject non-JSON values before any evaluator is called.
+def sanitize_pre_outcome_signal(signal: Mapping, *, reject_outcome_fields=False) -> dict:
+    if not isinstance(signal, Mapping): raise TypeError("signal must be a mapping")
+    clean = _strip(signal, reject_outcome_fields)
+    missing = [k for k in ("signal_id","instrument","timestamp") if not clean.get(k)]
+    if missing: raise ValueError(f"signal missing required fields: {', '.join(missing)}")
+    _canonical(clean)
     return clean
 
-
 class MistralJSONEvaluator:
-    """Small, explicit Mistral adapter; no network call occurs at import time."""
-
-    def __init__(self, api_key: str, model: str = "mistral-small-2506", timeout: int = 20):
-        if not api_key:
-            raise ValueError("MISTRAL_API_KEY is required")
-        self.api_key = api_key
-        self.model = model
-        self.timeout = timeout
-
-    def __call__(self, payload: Mapping) -> dict:
-        response = requests.post(
-            "https://api.mistral.ai/v1/chat/completions",
-            headers={"Authorization": f"Bearer {self.api_key}",
-                     "Content-Type": "application/json"},
-            json={
-                "model": self.model,
-                "temperature": 0,
-                "response_format": {"type": "json_object"},
-                "messages": [
-                    {"role": "system", "content": SYSTEM_PROMPT},
-                    {"role": "user", "content": json.dumps(payload, sort_keys=True,
-                                                           ensure_ascii=False)},
-                ],
-            },
-            timeout=self.timeout,
-        )
+    def __init__(self, api_key, model="mistral-small-2506", timeout=20):
+        if not api_key: raise ValueError("MISTRAL_API_KEY is required")
+        self.api_key, self.model, self.timeout = api_key, model, timeout
+    def __call__(self, payload):
+        response = requests.post("https://api.mistral.ai/v1/chat/completions",
+            headers={"Authorization": f"Bearer {self.api_key}", "Content-Type":"application/json"},
+            json={"model":self.model,"temperature":0,"response_format":{"type":"json_object"},
+                  "messages":[{"role":"system","content":SYSTEM_PROMPT},
+                              {"role":"user","content":json.dumps(payload,sort_keys=True,ensure_ascii=False)}]},
+            timeout=self.timeout)
         response.raise_for_status()
-        body = response.json()
-        content = body["choices"][0]["message"]["content"]
-        result = json.loads(content)
-        result["model"] = body.get("model", self.model)
+        body=response.json()
+        result=json.loads(body["choices"][0]["message"]["content"])
+        result["model"]=body.get("model",self.model)
         return result
 
-
-class AIObserver:
-    """Evaluate a single pre-outcome signal and optionally append an audit record."""
-
-    def __init__(self, evaluator: Callable[[Mapping], Mapping], *,
-                 model: str, prompt_version: str = PROMPT_VERSION,
-                 audit_log: "AppendOnlyAuditLog | None" = None):
-        if not callable(evaluator):
-            raise TypeError("evaluator must be callable")
-        if not model or not prompt_version:
-            raise ValueError("model and prompt_version are required")
-        self.evaluator = evaluator
-        self.model = model
-        self.prompt_version = prompt_version
-        self.audit_log = audit_log
-
-    def evaluate(self, signal: Mapping) -> dict:
-        clean = sanitize_pre_outcome_signal(signal)
-        input_hash = hashlib.sha256(_canonical(clean)).hexdigest()
-        payload = {
-            "prompt_version": self.prompt_version,
-            "signal": clean,
-            "output_schema": {
-                "decision": sorted(ALLOWED_DECISIONS),
-                "score": "number in [0,1]",
-                "confidence": "number in [0,1]",
-                "reasoning": "array of strings",
-                "risk_flags": "array of strings",
-            },
-        }
-        raw = self.evaluator(payload)
-        if not isinstance(raw, Mapping):
-            raise ValueError("AI evaluator must return an object")
-        decision = str(raw.get("decision", "")).upper()
-        if decision not in ALLOWED_DECISIONS:
-            raise ValueError(f"invalid AI decision: {decision!r}")
-        score = _unit_interval(raw.get("score"), "score")
-        confidence = _unit_interval(raw.get("confidence"), "confidence")
-        reasoning = raw.get("reasoning", [])
-        risk_flags = raw.get("risk_flags", [])
-        if not isinstance(reasoning, list) or not all(isinstance(x, str) for x in reasoning):
-            raise ValueError("reasoning must be an array of strings")
-        if not isinstance(risk_flags, list) or not all(isinstance(x, str) for x in risk_flags):
-            raise ValueError("risk_flags must be an array of strings")
-        result = {
-            "recorded_at": datetime.now(timezone.utc).isoformat(),
-            "signal_id": str(clean["signal_id"]),
-            "instrument": str(clean["instrument"]),
-            "signal_timestamp": str(clean["timestamp"]),
-            "model": str(raw.get("model") or self.model),
-            "prompt_version": self.prompt_version,
-            "input_sha256": input_hash,
-            "ai_decision": decision,
-            "ai_score": score,
-            "ai_confidence": confidence,
-            "reasoning": reasoning[:12],
-            "risk_flags": risk_flags[:12],
-            "deterministic_decision": _deterministic_decision(clean),
-            "execution_enabled": False,
-            "strategy_mutation_enabled": False,
-            "cost_mode": "disabled",
-            "costs_complete": False,
-        }
-        if self.audit_log is not None:
-            result = self.audit_log.append(result)
-        return result
-
-
-def _unit_interval(value: object, name: str) -> float:
-    try:
-        number = float(value)
-    except (TypeError, ValueError):
-        raise ValueError(f"{name} must be a number in [0,1]") from None
-    if not 0 <= number <= 1 or number != number or number in (float("inf"), float("-inf")):
+def _unit(value, name):
+    try: number=float(value)
+    except (TypeError,ValueError): raise ValueError(f"{name} must be a number in [0,1]") from None
+    if not 0 <= number <= 1 or not __import__("math").isfinite(number):
         raise ValueError(f"{name} must be a finite number in [0,1]")
     return number
 
-
-def _deterministic_decision(signal: Mapping) -> str:
-    decision = signal.get("deterministic", {}).get("decision", "NO_STRATEGY")
-    return "SELECT" if str(decision).upper() in {"SELECTED", "SELECT"} else "ABSTAIN"
-
+def _deterministic(signal):
+    decision=signal.get("deterministic",{}).get("decision","NO_STRATEGY")
+    return "SELECT" if str(decision).upper() in {"SELECTED","SELECT"} else "ABSTAIN"
 
 class AppendOnlyAuditLog:
-    """Hash-chained JSONL audit log. Existing records are never rewritten."""
-
-    def __init__(self, path: str | Path):
-        self.path = Path(path)
-        self.path.parent.mkdir(parents=True, exist_ok=True)
-
-    def verify(self) -> dict:
-        previous = "0" * 64
-        count = 0
-        if not self.path.exists():
-            return {"valid": True, "records": 0, "last_hash": previous}
+    """Hash-chained JSONL ledger; integrity failures block further writes."""
+    def __init__(self,path):
+        self.path=Path(path); self.path.parent.mkdir(parents=True,exist_ok=True)
+    def verify(self):
+        previous="0"*64; count=0
+        if not self.path.exists(): return {"valid":True,"records":0,"last_hash":previous}
         try:
-            with self.path.open("r", encoding="utf-8") as handle:
-                for line_number, line in enumerate(handle, 1):
-                    if not line.strip():
-                        continue
-                    record = json.loads(line)
-                    claimed = record.pop("record_hash")
+            with self.path.open(encoding="utf-8") as handle:
+                for number,line in enumerate(handle,1):
+                    if not line.strip(): continue
+                    record=json.loads(line); claimed=record.pop("record_hash")
                     if record.get("previous_hash") != previous:
-                        return {"valid": False, "records": count,
-                                "line": line_number, "reason": "previous_hash_mismatch"}
-                    actual = hashlib.sha256(_canonical(record)).hexdigest()
-                    if claimed != actual:
-                        return {"valid": False, "records": count,
-                                "line": line_number, "reason": "record_hash_mismatch"}
-                    previous = claimed
-                    count += 1
-        except (OSError, ValueError, KeyError, TypeError):
-            return {"valid": False, "records": count, "reason": "invalid_json_or_hash"}
-        return {"valid": True, "records": count, "last_hash": previous}
-
-    def append(self, record: Mapping) -> dict:
-        status = self.verify()
-        if not status["valid"]:
-            raise ValueError("audit log integrity check failed; refusing to append")
-        payload = dict(record)
-        payload["previous_hash"] = status["last_hash"]
-        payload["record_hash"] = hashlib.sha256(_canonical(payload)).hexdigest()
-        # Exclusive create/append mode; this log is not a mutable state store.
-        with self.path.open("a", encoding="utf-8") as handle:
-            handle.write(json.dumps(payload, sort_keys=True, ensure_ascii=False,
-                                    allow_nan=False) + "\n")
-            handle.flush()
-            os.fsync(handle.fileno())
+                        return {"valid":False,"records":count,"line":number,"reason":"previous_hash_mismatch"}
+                    if hashlib.sha256(_canonical(record)).hexdigest() != claimed:
+                        return {"valid":False,"records":count,"line":number,"reason":"record_hash_mismatch"}
+                    previous=claimed; count+=1
+        except (OSError,ValueError,KeyError,TypeError):
+            return {"valid":False,"records":count,"reason":"invalid_json_or_hash"}
+        return {"valid":True,"records":count,"last_hash":previous}
+    def append(self,record):
+        state=self.verify()
+        if not state["valid"]: raise ValueError("audit log integrity check failed; refusing to append")
+        payload=dict(record); payload["previous_hash"]=state["last_hash"]
+        payload["record_hash"]=hashlib.sha256(_canonical(payload)).hexdigest()
+        with self.path.open("a",encoding="utf-8") as handle:
+            handle.write(json.dumps(payload,sort_keys=True,ensure_ascii=False,allow_nan=False)+"\n")
+            handle.flush(); os.fsync(handle.fileno())
         return payload
 
+class AIObserver:
+    def __init__(self,evaluator:Callable,*,model,prompt_version=PROMPT_VERSION,audit_log=None):
+        if not callable(evaluator): raise TypeError("evaluator must be callable")
+        if not model or not prompt_version: raise ValueError("model and prompt_version are required")
+        self.evaluator,self.model,self.prompt_version,self.audit_log=evaluator,model,prompt_version,audit_log
+    def evaluate(self,signal):
+        clean=sanitize_pre_outcome_signal(signal)
+        input_hash=hashlib.sha256(_canonical(clean)).hexdigest()
+        payload={"prompt_version":self.prompt_version,"signal":clean,
+                 "output_schema":{"decision":sorted(ALLOWED_DECISIONS),"score":"number in [0,1]",
+                                  "confidence":"number in [0,1]","reasoning":"array of strings",
+                                  "risk_flags":"array of strings"}}
+        raw=self.evaluator(payload)
+        if not isinstance(raw,Mapping): raise ValueError("AI evaluator must return an object")
+        decision=str(raw.get("decision","")).upper()
+        if decision not in ALLOWED_DECISIONS: raise ValueError(f"invalid AI decision: {decision!r}")
+        reasoning,risk=raw.get("reasoning",[]),raw.get("risk_flags",[])
+        if not isinstance(reasoning,list) or not all(isinstance(x,str) for x in reasoning): raise ValueError("reasoning must be an array of strings")
+        if not isinstance(risk,list) or not all(isinstance(x,str) for x in risk): raise ValueError("risk_flags must be an array of strings")
+        result={"recorded_at":datetime.now(timezone.utc).isoformat(),"signal_id":str(clean["signal_id"]),
+            "instrument":str(clean["instrument"]),"signal_timestamp":str(clean["timestamp"]),
+            "model":str(raw.get("model") or self.model),"prompt_version":self.prompt_version,
+            "input_sha256":input_hash,"ai_decision":decision,"ai_score":_unit(raw.get("score"),"score"),
+            "ai_confidence":_unit(raw.get("confidence"),"confidence"),"reasoning":reasoning[:12],
+            "risk_flags":risk[:12],"deterministic_decision":_deterministic(clean),
+            "execution_enabled":False,"strategy_mutation_enabled":False,
+            "cost_mode":"disabled","costs_complete":False}
+        return self.audit_log.append(result) if self.audit_log else result
 
-def compare_selections(records: list[Mapping]) -> dict:
-    """Compare AI and deterministic decisions on one identical, unique signal batch."""
-    if not isinstance(records, list):
-        raise TypeError("records must be a list")
-    ids = []
-    disagreements = []
-    ai_selected = deterministic_selected = 0
+def compare_selections(records):
+    if not isinstance(records,list): raise TypeError("records must be a list")
+    ids=set(); disagreements=[]; ai_count=det_count=0
     for item in records:
-        signal_id = str(item.get("signal_id", ""))
-        if not signal_id or signal_id in ids:
-            raise ValueError("every comparison record needs a unique signal_id")
-        ids.append(signal_id)
-        deterministic = str(item.get("deterministic_decision", "ABSTAIN")).upper()
-        ai = str(item.get("ai_decision", "ABSTAIN")).upper()
-        if deterministic not in {"SELECT", "ABSTAIN"} or ai not in ALLOWED_DECISIONS:
-            raise ValueError(f"invalid comparison decision for {signal_id}")
-        deterministic_selected += deterministic == "SELECT"
-        ai_selected += ai == "SELECT"
-        if deterministic != ("SELECT" if ai == "SELECT" else "ABSTAIN"):
-            disagreements.append({
-                "signal_id": signal_id,
-                "deterministic_decision": deterministic,
-                "ai_decision": ai,
-                "ai_score": item.get("ai_score"),
-            })
-    count = len(records)
-    return {
-        "n_signals": count,
-        "deterministic_selected": deterministic_selected,
-        "ai_selected": ai_selected,
-        "agreement_rate": (count - len(disagreements)) / count if count else None,
-        "disagreements": disagreements,
-        "cost_mode": "disabled",
-        "costs_complete": False,
-        "deployment_eligible": False,
-        "execution_enabled": False,
-        "strategy_mutation_enabled": False,
-    }
+        sid=str(item.get("signal_id",""))
+        if not sid or sid in ids: raise ValueError("every comparison record needs a unique signal_id")
+        ids.add(sid)
+        det=str(item.get("deterministic_decision","ABSTAIN")).upper()
+        ai=str(item.get("ai_decision","ABSTAIN")).upper()
+        if det not in {"SELECT","ABSTAIN"} or ai not in ALLOWED_DECISIONS: raise ValueError(f"invalid comparison decision for {sid}")
+        det_count += det=="SELECT"; ai_count += ai=="SELECT"
+        if det != ("SELECT" if ai=="SELECT" else "ABSTAIN"):
+            disagreements.append({"signal_id":sid,"deterministic_decision":det,"ai_decision":ai,"ai_score":item.get("ai_score")})
+    n=len(records)
+    return {"n_signals":n,"deterministic_selected":det_count,"ai_selected":ai_count,
+        "agreement_rate":(n-len(disagreements))/n if n else None,"disagreements":disagreements,
+        "cost_mode":"disabled","costs_complete":False,"deployment_eligible":False,
+        "execution_enabled":False,"strategy_mutation_enabled":False}
 
-
-def mistral_evaluator_from_env() -> MistralJSONEvaluator:
-    return MistralJSONEvaluator(
-        os.environ.get("MISTRAL_API_KEY", ""),
-        model=os.environ.get("AI_OBSERVER_MODEL", "mistral-small-2506"),
-    )
+def mistral_evaluator_from_env():
+    return MistralJSONEvaluator(os.environ.get("MISTRAL_API_KEY",""),
+        model=os.environ.get("AI_OBSERVER_MODEL","mistral-small-2506"))

@@ -1,0 +1,258 @@
+{
+  "timeframe": "15m",
+  "fold_config": {
+    "train_size": 20000,
+    "validation_size": 3000,
+    "test_size": 3000,
+    "step": 3000,
+    "embargo_bars": 96
+  },
+  "markets": {
+    "EUR/USD": {
+      "bars": 73031,
+      "first_timestamp_utc": "2024-01-01T22:00:00+00:00",
+      "last_timestamp_utc": "2026-12-04T21:45:00+00:00",
+      "timeframe": "15m",
+      "bar_seconds": 900,
+      "timestamp_gaps_over_15m": 163,
+      "largest_timestamp_gap_hours": 49.25,
+      "volume_bars": 73031,
+      "volume_coverage_pct": 100.0,
+      "volume_available": true,
+      "volume_semantics": "Dukascopy-reported provider volume (default CLI units: millions); not XTB traded volume",
+      "source": "Dukascopy external BID/ASK CFD proxy",
+      "data_integrity": {
+        "timestamp_integrity": {
+          "pass": true,
+          "strictly_increasing_utc": true
+        },
+        "lookahead_check": {
+          "pass": true,
+          "indices_checked": [
+            73029
+          ],
+          "method": "full-series snapshot equals prefix-truncated snapshot"
+        },
+        "dst_session_checks": {
+          "pass": true,
+          "timezone": "Europe/Warsaw",
+          "transition_dates": {
+            "2026-03-29": {
+              "start_utc": "2026-03-29T07:00:00+00:00",
+              "end_utc": "2026-03-29T08:00:00+00:00"
+            },
+            "2026-10-25": {
+              "start_utc": "2026-10-25T08:00:00+00:00",
+              "end_utc": "2026-10-25T09:00:00+00:00"
+            }
+          }
+        }
+      }
+    },
+    "S&P500": {
+      "bars": 66930,
+      "first_timestamp_utc": "2024-01-01T23:00:00+00:00",
+      "last_timestamp_utc": "2026-12-04T21:00:00+00:00",
+      "timeframe": "15m",
+      "bar_seconds": 900,
+      "timestamp_gaps_over_15m": 766,
+      "largest_timestamp_gap_hours": 74.0,
+      "volume_bars": 66930,
+      "volume_coverage_pct": 100.0,
+      "volume_available": true,
+      "volume_semantics": "Dukascopy-reported provider volume (default CLI units: millions); not XTB traded volume",
+      "source": "Dukascopy external BID/ASK CFD proxy",
+      "data_integrity": {
+        "timestamp_integrity": {
+          "pass": true,
+          "strictly_increasing_utc": true
+        },
+        "lookahead_check": {
+          "pass": true,
+          "indices_checked": [
+            66928
+          ],
+          "method": "full-series snapshot equals prefix-truncated snapshot"
+        },
+        "dst_session_checks": {
+          "pass": true,
+          "timezone": "Europe/Warsaw",
+          "transition_dates": {
+            "2026-03-29": {
+              "start_utc": "2026-03-29T07:00:00+00:00",
+              "end_utc": "2026-03-29T08:00:00+00:00"
+            },
+            "2026-10-25": {
+              "start_utc": "2026-10-25T08:00:00+00:00",
+              "end_utc": "2026-10-25T09:00:00+00:00"
+            }
+          }
+        }
+      }
+    },
+    "DAX": {
+      "bars": 67111,
+      "first_timestamp_utc": "2024-01-01T23:00:00+00:00",
+      "last_timestamp_utc": "2026-12-04T20:45:00+00:00",
+      "timeframe": "15m",
+      "bar_seconds": 900,
+      "timestamp_gaps_over_15m": 766,
+      "largest_timestamp_gap_hours": 74.0,
+      "volume_bars": 67111,
+      "volume_coverage_pct": 100.0,
+      "volume_available": true,
+      "volume_semantics": "Dukascopy-reported provider volume (default CLI units: millions); not XTB traded volume",
+      "source": "Dukascopy external BID/ASK CFD proxy",
+      "data_integrity": {
+        "timestamp_integrity": {
+          "pass": true,
+          "strictly_increasing_utc": true
+        },
+        "lookahead_check": {
+          "pass": true,
+          "indices_checked": [
+            67109
+          ],
+          "method": "full-series snapshot equals prefix-truncated snapshot"
+        },
+        "dst_session_checks": {
+          "pass": true,
+          "timezone": "Europe/Warsaw",
+          "transition_dates": {
+            "2026-03-29": {
+              "start_utc": "2026-03-29T07:00:00+00:00",
+              "end_utc": "2026-03-29T08:00:00+00:00"
+            },
+            "2026-10-25": {
+              "start_utc": "2026-10-25T08:00:00+00:00",
+              "end_utc": "2026-10-25T09:00:00+00:00"
+            }
+          }
+        }
+      }
+    },
+    "GOLD": {
+      "bars": 69359,
+      "first_timestamp_utc": "2024-01-01T23:00:00+00:00",
+      "last_timestamp_utc": "2026-12-04T21:45:00+00:00",
+      "timeframe": "15m",
+      "bar_seconds": 900,
+      "timestamp_gaps_over_15m": 758,
+      "largest_timestamp_gap_hours": 73.25,
+      "volume_bars": 69359,
+      "volume_coverage_pct": 100.0,
+      "volume_available": true,
+      "volume_semantics": "Dukascopy-reported provider volume (default CLI units: millions); not XTB traded volume",
+      "source": "Dukascopy external BID/ASK CFD proxy",
+      "data_integrity": {
+        "timestamp_integrity": {
+          "pass": true,
+          "strictly_increasing_utc": true
+        },
+        "lookahead_check": {
+          "pass": true,
+          "indices_checked": [
+            69357
+          ],
+          "method": "full-series snapshot equals prefix-truncated snapshot"
+        },
+        "dst_session_checks": {
+          "pass": true,
+          "timezone": "Europe/Warsaw",
+          "transition_dates": {
+            "2026-03-29": {
+              "start_utc": "2026-03-29T07:00:00+00:00",
+              "end_utc": "2026-03-29T08:00:00+00:00"
+            },
+            "2026-10-25": {
+              "start_utc": "2026-10-25T08:00:00+00:00",
+              "end_utc": "2026-10-25T09:00:00+00:00"
+            }
+          }
+        }
+      }
+    },
+    "BITCOIN": {
+      "bars": 102446,
+      "first_timestamp_utc": "2024-01-01T21:00:00+00:00",
+      "last_timestamp_utc": "2026-12-06T17:45:00+00:00",
+      "timeframe": "15m",
+      "bar_seconds": 900,
+      "timestamp_gaps_over_15m": 18,
+      "largest_timestamp_gap_hours": 23.25,
+      "volume_bars": 102446,
+      "volume_coverage_pct": 100.0,
+      "volume_available": true,
+      "volume_semantics": "Dukascopy-reported provider volume (default CLI units: millions); not XTB traded volume",
+      "source": "Dukascopy external BID/ASK CFD proxy",
+      "data_integrity": {
+        "timestamp_integrity": {
+          "pass": true,
+          "strictly_increasing_utc": true
+        },
+        "lookahead_check": {
+          "pass": true,
+          "indices_checked": [
+            102444
+          ],
+          "method": "full-series snapshot equals prefix-truncated snapshot"
+        },
+        "dst_session_checks": {
+          "pass": true,
+          "timezone": "Europe/Warsaw",
+          "transition_dates": {
+            "2026-03-29": {
+              "start_utc": "2026-03-29T07:00:00+00:00",
+              "end_utc": "2026-03-29T08:00:00+00:00"
+            },
+            "2026-10-25": {
+              "start_utc": "2026-10-25T08:00:00+00:00",
+              "end_utc": "2026-10-25T09:00:00+00:00"
+            }
+          }
+        }
+      }
+    },
+    "ETHEREUM": {
+      "bars": 102473,
+      "first_timestamp_utc": "2024-01-01T21:00:00+00:00",
+      "last_timestamp_utc": "2026-12-06T17:45:00+00:00",
+      "timeframe": "15m",
+      "bar_seconds": 900,
+      "timestamp_gaps_over_15m": 19,
+      "largest_timestamp_gap_hours": 23.25,
+      "volume_bars": 102473,
+      "volume_coverage_pct": 100.0,
+      "volume_available": true,
+      "volume_semantics": "Dukascopy-reported provider volume (default CLI units: millions); not XTB traded volume",
+      "source": "Dukascopy external BID/ASK CFD proxy",
+      "data_integrity": {
+        "timestamp_integrity": {
+          "pass": true,
+          "strictly_increasing_utc": true
+        },
+        "lookahead_check": {
+          "pass": true,
+          "indices_checked": [
+            102471
+          ],
+          "method": "full-series snapshot equals prefix-truncated snapshot"
+        },
+        "dst_session_checks": {
+          "pass": true,
+          "timezone": "Europe/Warsaw",
+          "transition_dates": {
+            "2026-03-29": {
+              "start_utc": "2026-03-29T07:00:00+00:00",
+              "end_utc": "2026-03-29T08:00:00+00:00"
+            },
+            "2026-10-25": {
+              "start_utc": "2026-10-25T08:00:00+00:00",
+              "end_utc": "2026-10-25T09:00:00+00:00"
+            }
+          }
+        }
+      }
+    }
+  }
+}
