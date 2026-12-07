@@ -24,7 +24,7 @@ class PineTradeLedgerTests(unittest.TestCase):
         self.assertTrue(result["closed"])
         self.assertEqual(result["remaining_fraction"], 0.0)
         self.assertAlmostEqual(result["gross_pnl"], 5.0)
-        self.assertAlmostEqual(result["net_r"], 0.5)
+        self.assertAlmostEqual(result["gross_r"], 0.5)
 
     def test_short_pnl_is_mirrored(self):
         trade = TradeSpec(
