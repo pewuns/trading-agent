@@ -23,7 +23,7 @@ from strategies.trend_pullback import TrendPullbackStrategy
 from strategies.mean_reversion_trend import MeanReversionTrendM15Strategy
 from strategies.interface import StrategyContext
 from scripts.run_multi_strategy_walk_forward import (
-    MARKETS, load_quote_csv, load_cost_profile, market_filename,
+    MARKETS, load_quote_csv, market_filename,
 )
 from scripts.run_m15_strategy_selector import load_m15_quote_csv
 
@@ -68,7 +68,6 @@ def main():
     parser.add_argument('--timeframe', choices=('1h', '15m'), default='1h')
     parser.add_argument('--data-file')
     parser.add_argument('--selection-manifest', required=True)
-    parser.add_argument('--cost-config', default='cost_assumptions.json')
     parser.add_argument('--ledger')
     parser.add_argument('--cycle-id')
     parser.add_argument('--summary-output')
@@ -97,7 +96,7 @@ def main():
         max_bars, daily_trades = 128, 2
         close_hour, close_minute = 21, 30
     is_crypto = args.market in ('BITCOIN', 'ETHEREUM')
-    cost_profile = load_cost_profile(args.market, args.cost_config)
+    cost_profile = {}
     ledger_path = Path(args.ledger or
                        (Path('shadow_strategy_ledger') / f'{args.market.replace("/", "_")}_{args.timeframe}.jsonl'))
     result = run_shadow_cycle(
@@ -106,7 +105,8 @@ def main():
         context=StrategyContext(risk_fraction=0.01),
         execution_options={
             'bar_seconds': bar_seconds, 'max_bars': max_bars,
-            'slippage_bps_per_side': None,
+            'slippage_bps_per_side': 0.0,
+            'cost_mode': 'disabled',
             'daily_loss_limit_r': 2.0, 'max_trades_per_day': daily_trades,
             'eod_close': not is_crypto, 'weekend_close': not is_crypto,
             'eod_close_hour': close_hour, 'eod_close_minute': close_minute,
