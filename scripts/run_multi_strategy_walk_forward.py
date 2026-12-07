@@ -289,8 +289,8 @@ def write_report(results, manifest, output_dir):
         *[f"- {market}: timestamp UTC={result.get('data_integrity', {}).get('timestamp_integrity', {}).get('pass')}, look-ahead={result.get('data_integrity', {}).get('lookahead_check', {}).get('pass')}, DST={result.get('data_integrity', {}).get('dst_session_checks', {}).get('pass')}" for market, result in results.items()],
         '', '## Ograniczenia',
         '',
-        '- Koszty używają prowizji i finansowania z historycznej tabeli XTB; spread pochodzi z Dukascopy BID/ASK i nie jest spreadem XTB.',
-        '- Poślizg XTB jest nieznany; scenariusz używa placeholdera 0 i `costs_complete=false`.',
+        '- Koszty są celowo wyłączone: wykonanie midpoint BID/ASK, prowizja=0, finansowanie=0, poślizg=0. Wyniki są brutto i nie mogą być interpretowane jako wynik po kosztach.',
+        '- `costs_complete=false` pozostaje jawne. Kosztów nie używa się ani do liczenia expectancy, ani do wyboru strategii; ich ponowne włączenie wymaga wiarygodnego źródła wszystkich kosztów.',
         '- Brak FX conversion, kalendarza potrójnego swapu i rzeczywistych filli XTB.',
         '- `current_available_inputs_proxy_v1` nie ma historycznych newsów, makro, Vision AI, FeatureWeights, wolumenu/POC i pełnych MTF S/R; score jest normalizowany do maksymalnej punktacji dostępnych wejść, więc próg 0.60 nie jest skalibrowanym progiem live.',
         '- `trend_pullback_v1` używa tylko zamkniętych 1h oraz kompletnych 4h/1d bucketów; volume-derived inputs are omitted when absent.',
@@ -349,7 +349,8 @@ def main():
 
     manifest = {
         'provider': 'Dukascopy',
-        'source_type': 'external CFD BID/ASK proxy, not XTB fills',
+        'source_type': 'external CFD BID/ASK proxy; midpoint cost-neutral execution',
+        'cost_mode': 'disabled', 'costs_applied': False,
         'fold_config': fold_config,
         'strategies': [
             {'strategy_id': 'current_available_inputs_proxy_v1', 'threshold': 0.60,
