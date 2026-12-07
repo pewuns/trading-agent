@@ -40,8 +40,8 @@ class SimulationRiskLayerTests(unittest.TestCase):
 
     def test_max_daily_entries_is_shared_across_strategy_books(self):
         result = apply_simulated_risk_layer(
-            [trade('a', 1, 1, 0.2), trade('b', 2, 2, 0.2),
-             trade('c', 3, 3, 0.2), trade('d', 4, 4, 0.2)],
+            [trade('a', 1, 2, 0.2), trade('b', 3, 4, 0.2),
+             trade('c', 5, 6, 0.2), trade('d', 7, 8, 0.2)],
             bars(),
         )
         self.assertEqual(len(result['accepted_trades']), 3)
