@@ -108,6 +108,7 @@ class ShadowModeTests(unittest.TestCase):
             report = {
                 'DAX': {
                     'strategy_definitions': [{'strategy_id': 'trend_candidate_v1'}],
+                    'cost_mode': 'disabled',
                     'data': {'last_timestamp_utc': datetime.fromtimestamp(
                         self.bars[0]['timestamp'], timezone.utc).isoformat()},
                     'selections': [
@@ -220,6 +221,38 @@ class ShadowModeTests(unittest.TestCase):
                                                      timezone.utc).isoformat())
             self.assertEqual(result['signal_count'], 1)
             self.assertGreater(result['trade_count'], 0)
+
+    def test_shadow_uses_midpoint_and_disables_supplied_broker_costs(self):
+        rows = [
+            {'market_regime': 'TREND', 'oos_strategy_id': 'trend_candidate_v1',
+             'selection_status': 'RESEARCH_SELECTED_COSTS_DISABLED',
+             'costs_complete': False}
+            for _ in range(3)
+        ]
+        manifest = freeze_manifest(rows, ['trend_candidate_v1'], cost_mode='disabled')
+        expensive_profile = {
+            'commission_bps_per_side': 50.0,
+            'financing_daily_pct': {'long': -2.0, 'short': -2.0},
+            'spread_is_broker_actual': True,
+        }
+        with tempfile.TemporaryDirectory() as directory:
+            result = run_shadow_cycle(
+                self.bars, 'DAX', [FixedStrategy()], snapshot_factory(self.bars, (2,)),
+                expensive_profile, manifest, Path(directory) / 'shadow.jsonl',
+                cycle_id='cost-neutral',
+                execution_options={'eod_close': False, 'weekend_close': False},
+            )
+            self.assertEqual(result['cost_mode'], 'disabled')
+            self.assertFalse(result['costs_applied'])
+            self.assertGreater(result['trade_count'], 0)
+            trade = result['closed_trades'][0]
+            self.assertAlmostEqual(trade['entry_price'], 100.0)
+            self.assertEqual(trade['commission_cost'], 0.0)
+            self.assertEqual(trade['financing_cost'], 0.0)
+            self.assertEqual(trade['slippage_bps_per_side'], 0.0)
+            self.assertFalse(trade['costs_complete'])
+            self.assertEqual(result['risk_layer']['risk_per_trade_pct'], 1.0)
+            self.assertEqual(result['risk_layer']['max_daily_loss_pct'], 3.0)
 
     def test_selected_strategy_generates_shadow_signals_and_closed_trade_events(self):
         with tempfile.TemporaryDirectory() as directory:
