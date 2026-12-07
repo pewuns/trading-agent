@@ -672,3 +672,17 @@ spread/slippage gaps mean the current Stage-5 reports may produce an all-
 hypothetical trades rather than bypassing selector gates. The actual
 observation period starts only after a cost-complete candidate is frozen and
 the separate shadow runner is deliberately scheduled.
+
+
+## Pine-compatible backtest engine
+
+A separate research-only execution kernel is being added to reproduce the
+execution rules of the supplied Pine v5 strategies without requiring TradingView.
+It is intentionally isolated from Stage 5 WFO and Stage 6 Shadow Mode.
+
+Current status and parity limitations: [docs/PINE_BACKTEST_ENGINE.md](docs/PINE_BACKTEST_ENGINE.md).
+The first kernel implements conservative OHLC stop/target ordering, 50% TP1,
+break-even handling, TP2, the source scripts' custom SMA-RSI and MTF vote
+calculation. It is not yet a full Core v1/v2 replication: the uploaded report
+contains only partial Pine source excerpts. Missing historical AI/news/macro
+inputs will remain unavailable rather than being fabricated.
