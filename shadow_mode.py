@@ -22,6 +22,8 @@ from market_regime_selector import (
     classify_market_regime,
 )
 from multi_strategy_backtest import run_multi_strategy_backtest
+from backtest_engine import midpoint_execution_bars
+from simulation_risk_layer import apply_simulated_risk_layer
 from strategies.interface import MarketSnapshot, StrategyContext
 
 
@@ -63,7 +65,7 @@ def _utc_iso(value) -> str:
 def freeze_shadow_selection(
     selections: Iterable[Mapping], strategy_ids: Iterable[str], *,
     min_folds: int = 3, min_selection_ratio: float = 0.75,
-    activation_after_bar_timestamp: str,
+    activation_after_bar_timestamp: str, cost_mode: str = 'disabled',
 ) -> dict:
     """Freeze a regime map only from repeated, cost-complete Stage-5 selections.
 
@@ -71,6 +73,8 @@ def freeze_shadow_selection(
     observed folds for that regime, with at least three observed folds.
     NO_STRATEGY and provisional/incomplete-cost folds remain in the denominator.
     """
+    if cost_mode not in ('included', 'disabled'):
+        raise ValueError("cost_mode must be 'included' or 'disabled'")
     if not isinstance(min_folds, int) or min_folds < 3:
         raise ValueError('min_folds must be at least three')
     ratio = float(min_selection_ratio)
@@ -101,9 +105,13 @@ def freeze_shadow_selection(
         counts = {}
         for row in observed:
             strategy_id = row.get('oos_strategy_id')
-            if (strategy_id in known_ids
-                    and row.get('selection_status') in _APPROVED_SELECTION_STATUSES
-                    and row.get('costs_complete') is True):
+            approved_status = row.get('selection_status') in _APPROVED_SELECTION_STATUSES
+            if cost_mode == 'disabled':
+                approved_status = approved_status or row.get('selection_status') == 'RESEARCH_SELECTED_COSTS_DISABLED'
+            if (strategy_id in known_ids and approved_status
+                    and (row.get('costs_complete') is True
+                         or (cost_mode == 'disabled'
+                             and row.get('selection_status') == 'RESEARCH_SELECTED_COSTS_DISABLED'))):
                 counts[strategy_id] = counts.get(strategy_id, 0) + 1
         winner = max(counts, key=counts.get) if counts else None
         winner_count = counts.get(winner, 0) if winner else 0
@@ -124,6 +132,7 @@ def freeze_shadow_selection(
         }
     manifest = {
         'schema_version': 1,
+        'cost_mode': cost_mode,
         'selection_by_regime': selection_by_regime,
         'diagnostics': diagnostics,
         'source_fold_count': len(rows),
