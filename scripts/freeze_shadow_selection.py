@@ -25,6 +25,7 @@ def main():
     parser.add_argument('--output', required=True)
     parser.add_argument('--min-folds', type=int, default=3)
     parser.add_argument('--min-selection-ratio', type=float, default=0.75)
+    parser.add_argument('--cost-mode', choices=('disabled', 'included'))
     args = parser.parse_args()
 
     report_path = Path(args.report)
@@ -46,10 +47,14 @@ def main():
     activation_timestamp = data.get('last_timestamp_utc')
     if not activation_timestamp:
         raise ValueError('Stage-5 report is missing data.last_timestamp_utc; cannot define a forward-only shadow start')
+    cost_mode = args.cost_mode or instrument_result.get('cost_mode') or report.get('cost_mode')
+    if cost_mode != 'disabled':
+        raise ValueError('Stage-5 report must explicitly declare cost_mode=disabled before freezing Shadow selection')
     manifest = freeze_shadow_selection(
         selections, strategy_ids, min_folds=args.min_folds,
         min_selection_ratio=args.min_selection_ratio,
         activation_after_bar_timestamp=activation_timestamp,
+        cost_mode=cost_mode,
     )
     manifest['source_report'] = str(report_path)
     manifest['source_report_sha256'] = __import__('hashlib').sha256(
