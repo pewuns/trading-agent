@@ -19,7 +19,7 @@ class PineCompatibleExecutionTests(unittest.TestCase):
             direction="LONG", entry=100.0, stop=95.0,
             target_1=105.0, target_2=110.0,
         )
-        updated, fills = simulate_bracket_bar(position, high=106.0, low=100.0)
+        updated, fills = simulate_bracket_bar(position, high=106.0, low=101.0)
         self.assertEqual([(fill["reason"], fill["price"], fill["fraction"]) for fill in fills],
                          [("partial_take_profit", 105.0, 0.5)])
         self.assertTrue(updated.partial_taken)
