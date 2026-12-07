@@ -672,3 +672,26 @@ spread/slippage gaps mean the current Stage-5 reports may produce an all-
 hypothetical trades rather than bypassing selector gates. The actual
 observation period starts only after a cost-complete candidate is frozen and
 the separate shadow runner is deliberately scheduled.
+
+
+## Pine-compatible backtest engine
+
+A separate research-only execution kernel is being added to reproduce the
+execution rules of the supplied Pine v5 strategies without requiring TradingView.
+It is intentionally isolated from Stage 5 WFO and Stage 6 Shadow Mode.
+
+Current status and parity limitations: [docs/PINE_BACKTEST_ENGINE.md](docs/PINE_BACKTEST_ENGINE.md).
+The standalone compatibility layer now includes conservative OHLC
+stop/target ordering, 50% TP1, break-even handling, TP2, Pine-style indicator
+primitives (SMA/EMA/RMA/ATR/RSI/DMI-ADX/Bollinger/Stochastic), causal completed
+HTF alignment and a partial-fill gross-R ledger. These are audit primitives,
+not a replacement for existing strategy or snapshot code. No strategy source,
+parameters or signal rules are modified. It is not yet a claim of full Core
+v1/v2 parity: the uploaded report contains only partial Pine source excerpts.
+Missing historical AI/news/macro inputs remain unavailable rather than being
+fabricated.
+
+
+## Strategy lifecycle and challenger promotion
+
+The project also supports immutable strategy challengers and a sustained out-of-sample promotion gate. See [docs/STRATEGY_LIFECYCLE.md](docs/STRATEGY_LIFECYCLE.md) and `strategy_promotion.py`. A candidate must outperform the incumbent over repeated paired OOS folds before it can become the research champion. This never rewrites strategy code or enables live execution; current cost-neutral results remain research-only.
