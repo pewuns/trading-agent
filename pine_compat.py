@@ -104,3 +104,63 @@ def simulate_bracket_bar(
              "fraction": remaining},
         ]
     return updated, [fill]
+
+
+def pine_sma(values, length: int) -> list[float | None]:
+    """Pine ta.sma semantics for a complete numeric series."""
+    if not isinstance(length, int) or length < 1:
+        raise ValueError("length must be a positive integer")
+    result = [None] * len(values)
+    for index in range(length - 1, len(values)):
+        window = [float(value) for value in values[index - length + 1:index + 1]]
+        if all(isfinite(value) for value in window):
+            result[index] = sum(window) / length
+    return result
+
+
+def pine_sma_rsi(closes, length: int = 14) -> list[float | None]:
+    """Reproduce the custom f_smaRsi() from the supplied Pine v5 scripts.
+
+    This is intentionally NOT Wilder's RSI / ta.rsi: the source computes
+    simple moving averages of positive and negative one-bar changes.
+    """
+    if not isinstance(length, int) or length < 1:
+        raise ValueError("length must be a positive integer")
+    prices = [float(value) for value in closes]
+    if any(not isfinite(value) for value in prices):
+        raise ValueError("closes must contain only finite numbers")
+    changes = [None] + [prices[i] - prices[i - 1] for i in range(1, len(prices))]
+    gains = [None if value is None else max(value, 0.0) for value in changes]
+    losses = [None if value is None else max(-value, 0.0) for value in changes]
+    result = [None] * len(prices)
+    for index in range(length, len(prices)):
+        gain_window = gains[index - length + 1:index + 1]
+        loss_window = losses[index - length + 1:index + 1]
+        if any(value is None for value in gain_window + loss_window):
+            continue
+        avg_gain = sum(gain_window) / length
+        avg_loss = sum(loss_window) / length
+        if avg_gain == 0 and avg_loss == 0:
+            result[index] = 50.0
+        elif avg_loss == 0:
+            result[index] = 100.0
+        elif avg_gain == 0:
+            result[index] = 0.0
+        else:
+            result[index] = 100.0 - 100.0 / (1.0 + avg_gain / avg_loss)
+    return result
+
+
+def pine_tf_trend_score(*, close: float, sma20: float | None,
+                        sma50: float | None) -> float | None:
+    """Three-vote trend score used by f_tfTrendScore() in Pine v5."""
+    values = (float(close),)
+    if not isfinite(values[0]):
+        raise ValueError("close must be finite")
+    if sma20 is None or sma50 is None:
+        return None
+    fast, slow = float(sma20), float(sma50)
+    if not isfinite(fast) or not isfinite(slow):
+        return None
+    votes = (close > fast, close > slow, fast > slow)
+    return sum(bool(vote) for vote in votes) / 3.0
