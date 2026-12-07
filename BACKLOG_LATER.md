@@ -116,6 +116,18 @@ Lista kontrolna rzeczy celowo odłożonych na późniejszy etap. Nie traktować 
 - [ ] Dostarczyć świeże dane z okresu po zamrożeniu modelu/strategii. Dane Dukascopy do 2026-12-03 były już badane i nie nadają się na sealed hold-out.
 - [ ] Dodać dedykowany, ręcznie zatwierdzany workflow evaluator po przygotowaniu nowego holdout i ochrony środowiska GitHub.
 
+
+## Stage 5 — refreshed six-market validation (2026-12-07, run #41)
+- [x] GitHub Actions workflow `Stage 5 research validation` completed successfully (run ID `47823887330`; artifact `stage5-regime-selector-reports`, ID `16079058171`). Python CI also passed: 377 tests.
+- [x] Refreshed five-year Dukascopy BID/ASK history (2021-12-07–2026-12-06): H1 and M15 for EUR/USD, S&P500, DAX, GOLD, BITCOIN and ETHEREUM. UTC timestamp monotonicity, prefix-truncation look-ahead checks and Warsaw DST checks passed for all six markets/timeframes.
+- [x] Confirmed `cost_mode=disabled`, `costs_applied=false`, `costs_complete=false` throughout. Results are gross midpoint research diagnostics only, not net profitability or broker-executable performance.
+- H1 current-available-input proxy: EUR/USD -0.078R / PF 0.859; S&P500 +0.001R / PF 1.002; DAX +0.081R / PF 1.169 (7/9 positive folds); GOLD +0.056R / PF 1.113; BITCOIN +0.023R / PF 1.037; ETHEREUM +0.009R / PF 1.015. Trend Pullback was negative on five markets and only marginally positive on GOLD (+0.016R / PF 1.032). All candidate rows were marked REVISE; none is deployment-approved.
+- H1 regime selector produced only two research-only selections, both DAX/TREND, and one BITCOIN/HIGH_VOLATILITY selection. All other folds were NO_STRATEGY. No market/strategy qualifies for production.
+- M15 selector: NO_STRATEGY in 33/33 EUR/USD, 30/30 S&P500, 30/30 DAX, 31/31 GOLD, 46/50 BITCOIN and 49/50 ETHEREUM folds. BTC selected-OOS aggregate was only 37 trades across 4 folds (+0.051R, PF 1.082; 1 positive fold); ETH was 19 trades in 1 fold (-0.157R, PF 0.787). Neither is sufficient for promotion.
+- [x] Audited H1 summary drawdown fields: `max_drawdown_r` equals the worst independently reset `max_fold_drawdown_r` for every candidate summary in this run.
+- [ ] AI observer / AI-vs-deterministic selection experiment remains gated: there is no stable frozen Stage-5 regime selection with adequate fold coverage to generate a valid selected-strategy shadow signal set. Do not weaken the selector or synthesize eligibility. Build/test the observer against immutable pre-outcome signal fixtures first; run the live-data comparison only after eligible forward-only signals exist.
+- Source: GitHub Actions run `47823887330`, artifact `16079058171`; report archive retained as Actions artifact.
+
 ## Robustness Suite follow-up
 - Wire per-candidate IS/OOS trade streams from the WFO runner into `evaluate_strategy_robustness` and persist WFE/plateau/Monte Carlo diagnostics in every strategy report.
 - Calibrate ATR-slippage coefficients from real fills when available; current model is a stress assumption, not observed execution quality.
@@ -167,6 +179,6 @@ Lista kontrolna rzeczy celowo odłożonych na późniejszy etap. Nie traktować 
 - [x] Per-instrument regime hysteresis; TRANSITION/UNKNOWN disable selection immediately and HIGH_VOLATILITY is an immediate risk override.
 - [x] Tag backtest trades with signal-time regime and report per-regime IS/OOS expectancy and WFE.
 - [x] Sequential regime-aware WFO selection using strictly prior OOS folds, matching-regime metrics only, WFE majority gate and NO_STRATEGY fallback.
-- [ ] Run and inspect the complete refreshed six-market H1 and M15 regime-selector reports before any promotion.
+- [x] Run and inspect the complete refreshed six-market H1 and M15 regime-selector reports before any promotion (Stage 5 run #41; findings recorded below).
 - [ ] Calibrate execution costs from broker fills; current spread/slippage assumptions prevent research selection from being deployment eligible.
-- [ ] Stage 6 Shadow Mode remains separate and must not begin until the regime-selector reports and cost data are reviewed.
+- [ ] Stage 6 Shadow Mode promotion remains blocked until a stable frozen selection and reliable broker cost data are available; Stage 5 report review is complete, but these prerequisites are not met.
