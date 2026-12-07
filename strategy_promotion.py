@@ -127,8 +127,8 @@ def evaluate_challenger_promotion(
         critical = _T95_ONE_SIDED.get(len(deltas) - 1, 1.645)
         delta_std = stdev(deltas)
         lower_bound = mean(deltas) - critical * delta_std / math.sqrt(len(deltas))
-    total_challenger_trades = sum(row["challenger_trades"] for row in rows)
-    avg_challenger_exp = mean(row["challenger_expectancy_r"] for row in rows)
+    total_challenger_trades = sum(row["challenger_trades"] for row in streak)
+    avg_challenger_exp = mean(row["challenger_expectancy_r"] for row in streak) if streak else 0.0
     reasons = []
     if consecutive < min_consecutive_folds:
         reasons.append("insufficient_consecutive_outperformance")
