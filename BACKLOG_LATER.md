@@ -138,6 +138,7 @@ Lista kontrolna rzeczy celowo odłożonych na późniejszy etap. Nie traktować 
 
 ## Stage 6 — Strategy Shadow Mode
 - [x] Isolated shadow runner using only a frozen, hash-verified Stage-5 selector manifest.
+- [x] Forward-only activation: no shadow trades are replayed on bars at or before the Stage-5 report cutoff.
 - [x] Regime-gated signals, independent hypothetical strategy books, BID/ASK simulation, open-position snapshots, and closed-trade events.
 - [x] Append-only, process-locked, idempotent JSONL ledger; immutable selector/version/history-prefix checks.
 - [x] Explicit execution/notification disable flags; no broker or Telegram dependency.

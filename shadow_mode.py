@@ -14,6 +14,7 @@ import json
 import math
 import os
 from pathlib import Path
+from datetime import datetime, timezone
 from typing import Iterable, Mapping
 
 from market_regime_selector import (
@@ -62,6 +63,7 @@ def _utc_iso(value) -> str:
 def freeze_shadow_selection(
     selections: Iterable[Mapping], strategy_ids: Iterable[str], *,
     min_folds: int = 3, min_selection_ratio: float = 0.75,
+    activation_after_bar_timestamp: str,
 ) -> dict:
     """Freeze a regime map only from repeated, cost-complete Stage-5 selections.
 
@@ -74,6 +76,17 @@ def freeze_shadow_selection(
     ratio = float(min_selection_ratio)
     if not math.isfinite(ratio) or not 0.5 < ratio <= 1:
         raise ValueError('min_selection_ratio must be greater than 0.5 and at most 1')
+    if not isinstance(activation_after_bar_timestamp, str):
+        raise TypeError('activation_after_bar_timestamp must be a timezone-aware ISO timestamp')
+    try:
+        activation_dt = datetime.fromisoformat(
+            activation_after_bar_timestamp.replace('Z', '+00:00'))
+    except ValueError as exc:
+        raise ValueError('activation_after_bar_timestamp must be a valid ISO timestamp') from exc
+    if activation_dt.tzinfo is None or activation_dt.utcoffset() is None:
+        raise ValueError('activation_after_bar_timestamp must be timezone-aware')
+    activation_after_bar_timestamp = activation_dt.astimezone(timezone.utc).isoformat()
+
     known_ids = set(strategy_ids)
     if not known_ids or any(not isinstance(item, str) or not item for item in known_ids):
         raise ValueError('strategy_ids must contain non-empty identifiers')
@@ -115,6 +128,7 @@ def freeze_shadow_selection(
         'diagnostics': diagnostics,
         'source_fold_count': len(rows),
         'strategy_ids': sorted(known_ids),
+        'activation_after_bar_timestamp': activation_after_bar_timestamp,
         'deployment_eligible': False,
         'execution_enabled': False,
     }
@@ -218,13 +232,14 @@ class ShadowLedger:
 
 class _RegimeRoutedStrategy:
     def __init__(self, strategy, regimes_by_index, index_by_timestamp, selection_by_regime,
-                 captured_signals):
+                 captured_signals, first_eligible_index=0):
         self.strategy = strategy
         self.strategy_id = strategy.strategy_id
         self.regimes_by_index = regimes_by_index
         self.index_by_timestamp = index_by_timestamp
         self.selection_by_regime = selection_by_regime
         self.captured_signals = captured_signals
+        self.first_eligible_index = first_eligible_index
 
     def __getattr__(self, name):
         return getattr(self.strategy, name)
@@ -233,6 +248,8 @@ class _RegimeRoutedStrategy:
         timestamp = _utc_iso(snapshot.timestamp)
         index = self.index_by_timestamp[timestamp]
         regime = self.regimes_by_index[index]
+        if index < self.first_eligible_index:
+            return None
         if self.selection_by_regime.get(regime) != self.strategy_id:
             return None
         signal = self.strategy.generate_signal(snapshot, context)
@@ -282,6 +299,21 @@ def run_shadow_cycle(
         raise ValueError('frozen selection manifest hash mismatch')
     if selection_by_regime.get('deployment_eligible') is not False or selection_by_regime.get('execution_enabled') is not False:
         raise ValueError('selection manifest must be research-only and execution-disabled')
+    activation_value = selection_by_regime.get('activation_after_bar_timestamp')
+    if not isinstance(activation_value, str):
+        raise ValueError('frozen selection manifest requires activation_after_bar_timestamp')
+    try:
+        activation_dt = datetime.fromisoformat(activation_value.replace('Z', '+00:00'))
+    except ValueError as exc:
+        raise ValueError('invalid frozen activation timestamp') from exc
+    if activation_dt.tzinfo is None or activation_dt.utcoffset() is None:
+        raise ValueError('frozen activation timestamp must be timezone-aware')
+    activation_epoch = activation_dt.timestamp()
+    first_eligible_index = next(
+        (index for index, bar in enumerate(quote_bars)
+         if float(bar['timestamp']) > activation_epoch),
+        len(quote_bars),
+    )
     selection_map = dict(selection_by_regime['selection_by_regime'])
     if set(selection_map) - set(SELECTABLE_REGIMES):
         raise ValueError('selection map contains unsupported regimes')
@@ -341,7 +373,7 @@ def run_shadow_cycle(
     captured_signals = []
     routed = [
         _RegimeRoutedStrategy(strategy, regimes_by_index, index_by_timestamp,
-                              selection_map, captured_signals)
+                              selection_map, captured_signals, first_eligible_index)
         for strategy in strategies
     ]
     backtest = run_multi_strategy_backtest(
@@ -429,7 +461,6 @@ def run_shadow_cycle(
             trade_row['market_regime'] = trade_regime
             closed_trades.append(trade_row)
             signal_time = _utc_iso(snapshot_factory(signal_index).timestamp)
-            from datetime import datetime, timezone
             close_offset = datetime.fromisoformat(as_of).astimezone(timezone.utc).timestamp() - float(quote_bars[-1]['timestamp'])
             entry_time = _utc_iso(float(quote_bars[entry_index]['timestamp']))
             exit_time = _utc_iso(float(quote_bars[exit_index]['timestamp']) + close_offset)
