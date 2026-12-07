@@ -67,11 +67,11 @@ def freeze_shadow_selection(
     min_folds: int = 3, min_selection_ratio: float = 0.75,
     activation_after_bar_timestamp: str, cost_mode: str = 'disabled',
 ) -> dict:
-    """Freeze a regime map only from repeated, cost-complete Stage-5 selections.
+    """Freeze a stable Stage-5 map from prior research selections.
 
-    A strategy must be marked RESEARCH_SELECTED in at least 75% of all
-    observed folds for that regime, with at least three observed folds.
-    NO_STRATEGY and provisional/incomplete-cost folds remain in the denominator.
+    In cost-disabled mode, only RESEARCH_SELECTED_COSTS_DISABLED rows qualify;
+    cost-complete rows may also be used. NO_STRATEGY and provisional folds remain
+    in the denominator. The manifest is always research-only.
     """
     if cost_mode not in ('included', 'disabled'):
         raise ValueError("cost_mode must be 'included' or 'disabled'")
