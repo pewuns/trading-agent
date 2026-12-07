@@ -681,8 +681,12 @@ execution rules of the supplied Pine v5 strategies without requiring TradingView
 It is intentionally isolated from Stage 5 WFO and Stage 6 Shadow Mode.
 
 Current status and parity limitations: [docs/PINE_BACKTEST_ENGINE.md](docs/PINE_BACKTEST_ENGINE.md).
-The first kernel implements conservative OHLC stop/target ordering, 50% TP1,
-break-even handling, TP2, the source scripts' custom SMA-RSI and MTF vote
-calculation. It is not yet a full Core v1/v2 replication: the uploaded report
-contains only partial Pine source excerpts. Missing historical AI/news/macro
-inputs will remain unavailable rather than being fabricated.
+The standalone compatibility layer now includes conservative OHLC
+stop/target ordering, 50% TP1, break-even handling, TP2, Pine-style indicator
+primitives (SMA/EMA/RMA/ATR/RSI/DMI-ADX/Bollinger/Stochastic), causal completed
+HTF alignment and a partial-fill gross-R ledger. These are audit primitives,
+not a replacement for existing strategy or snapshot code. No strategy source,
+parameters or signal rules are modified. It is not yet a claim of full Core
+v1/v2 parity: the uploaded report contains only partial Pine source excerpts.
+Missing historical AI/news/macro inputs remain unavailable rather than being
+fabricated.
