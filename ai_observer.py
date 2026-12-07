@@ -117,7 +117,7 @@ class AIObserver:
         result={"recorded_at":datetime.now(timezone.utc).isoformat(),"signal_id":str(clean["signal_id"]),
             "instrument":str(clean["instrument"]),"signal_timestamp":str(clean["timestamp"]),
             "model":str(raw.get("model") or self.model),"prompt_version":self.prompt_version,
-            "input_sha256":input_hash,"ai_decision":decision,"ai_score":_unit(raw.get("score"),"score"),
+            "input_sha256":input_hash,"input_snapshot":clean,"ai_decision":decision,"ai_score":_unit(raw.get("score"),"score"),
             "ai_confidence":_unit(raw.get("confidence"),"confidence"),"reasoning":reasoning[:12],
             "risk_flags":risk[:12],"deterministic_decision":_deterministic(clean),
             "execution_enabled":False,"strategy_mutation_enabled":False,
