@@ -461,7 +461,6 @@ def run_shadow_cycle(
             trade_row['market_regime'] = trade_regime
             closed_trades.append(trade_row)
             signal_time = _utc_iso(snapshot_factory(signal_index).timestamp)
-            from datetime import datetime, timezone
             close_offset = datetime.fromisoformat(as_of).astimezone(timezone.utc).timestamp() - float(quote_bars[-1]['timestamp'])
             entry_time = _utc_iso(float(quote_bars[entry_index]['timestamp']))
             exit_time = _utc_iso(float(quote_bars[exit_index]['timestamp']) + close_offset)
