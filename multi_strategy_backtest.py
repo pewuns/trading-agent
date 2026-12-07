@@ -145,6 +145,10 @@ def run_multi_strategy_backtest(
             quote_bars[:stop_index], signals, dict(cost_profile),
             position_manager=position_manager, **strategy_execution_options,
         )
+        for trade in result.get('trades', []):
+            trade['strategy_id'] = strategy.strategy_id
+        if result.get('open_position') is not None:
+            result['open_position']['strategy_id'] = strategy.strategy_id
         regime_trade_counts = {}
         for trade in result.get('trades', []):
             signal_index = int(trade['signal_index'])
