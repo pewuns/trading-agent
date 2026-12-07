@@ -69,6 +69,13 @@ class StrategyPromotionTests(unittest.TestCase):
                 incumbent_id="core_v1", challenger_id="candidate",
                 folds=[fold(i) for i in range(5)], cost_mode="estimated")
 
+    def test_latest_sustained_streak_can_recover_after_older_failed_fold(self):
+        rows = [fold(0, challenger=0.01)] + [fold(i) for i in range(1, 6)]
+        result = evaluate_challenger_promotion(
+            incumbent_id="core_v1", challenger_id="candidate", folds=rows)
+        self.assertEqual(result["decision"], "PROMOTE_RESEARCH")
+        self.assertEqual(result["consecutive_passing_folds"], 5)
+
     def test_insufficient_fold_history_never_promotes(self):
         result = evaluate_challenger_promotion(
             incumbent_id="core_v1", challenger_id="candidate",
