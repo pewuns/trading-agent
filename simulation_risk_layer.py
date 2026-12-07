@@ -15,6 +15,7 @@ def apply_simulated_risk_layer(
     trades, bars, *, open_positions=(), risk_per_trade_pct=1.0,
     max_daily_loss_pct=3.0, max_concurrent_positions=2,
     max_open_risk_pct=2.0, max_trades_per_day=3,
+    strategy_max_trades_per_day=None,
     session_timezone='Europe/Warsaw', bar_seconds=3600,
 ):
     """Filter simulated trades using one shared portfolio risk budget.
@@ -77,7 +78,7 @@ def apply_simulated_risk_layer(
     accepted_ids = set()
     accepted_trades, blocked_trades = [], []
     accepted_open_positions, blocked_open_positions = [], []
-    daily_entries, daily_pnl, day_start_equity = {}, {}, {}
+    daily_entries, strategy_daily_entries, daily_pnl, day_start_equity = {}, {}, {}, {}
     kill_switch_days = set()
     equity = 1000.0
     max_open_risk = 0.0
@@ -109,6 +110,8 @@ def apply_simulated_risk_layer(
             reason = 'daily_loss_kill_switch'
         elif daily_entries.get(day, 0) >= max_trades_per_day:
             reason = 'max_trades_per_day'
+        elif strategy_daily_entries.get((str(row.get('strategy_id', 'strategy')), day), 0) >= int((strategy_max_trades_per_day or {}).get(str(row.get('strategy_id', 'strategy')), max_trades_per_day)):
+            reason = 'strategy_max_trades_per_day'
         elif any(item['strategy_id'] == str(row.get('strategy_id', 'strategy'))
                  for item in active.values()):
             reason = 'strategy_position_already_open'
@@ -124,6 +127,8 @@ def apply_simulated_risk_layer(
             continue
 
         daily_entries[day] = daily_entries.get(day, 0) + 1
+        strategy_key = (str(row.get('strategy_id', 'strategy')), day)
+        strategy_daily_entries[strategy_key] = strategy_daily_entries.get(strategy_key, 0) + 1
         active[identity] = {'risk_pct': risk_per_trade_pct, 'row': row,
                             'strategy_id': str(row.get('strategy_id', 'strategy'))}
         max_open_risk = max(max_open_risk,
@@ -149,6 +154,8 @@ def apply_simulated_risk_layer(
         'max_trades_per_day': max_trades_per_day,
         'daily_realized_pnl': daily_pnl,
         'daily_entry_counts': daily_entries,
+        'strategy_daily_entry_counts': {f'{strategy}|{day}': count
+                                        for (strategy, day), count in strategy_daily_entries.items()},
         'kill_switch_days': sorted(kill_switch_days),
         'max_observed_open_risk_pct': max_open_risk,
         'max_observed_concurrent_positions': max_concurrent,
