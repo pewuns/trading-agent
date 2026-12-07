@@ -12,10 +12,8 @@ from ai_observer import (
 class AIObserverTests(unittest.TestCase):
     def setUp(self):
         self.signal = {
-            "signal_id": "sig-001",
-            "instrument": "DAX",
-            "timeframe": "1h",
-            "timestamp": "2026-12-07T10:00:00Z",
+            "signal_id": "sig-001", "instrument": "DAX",
+            "timeframe": "1h", "timestamp": "2026-12-07T10:00:00Z",
             "market_regime": "TREND",
             "features": {"adx": 31.0, "atr_pct": 0.6, "trend_score": 0.9},
             "context": {"macro": "neutral", "news": []},
@@ -23,8 +21,7 @@ class AIObserverTests(unittest.TestCase):
         }
 
     def test_outcome_fields_are_removed_before_observer_sees_signal(self):
-        signal = dict(self.signal, outcome={"r": 3.0}, pnl=100, win=True)
-        clean = sanitize_pre_outcome_signal(signal)
+        clean = sanitize_pre_outcome_signal(dict(self.signal, outcome={"r": 3.0}, pnl=100, win=True))
         self.assertNotIn("outcome", clean)
         self.assertNotIn("pnl", clean)
         self.assertNotIn("win", clean)
@@ -57,20 +54,21 @@ class AIObserverTests(unittest.TestCase):
 
     def test_audit_log_is_append_only_and_hash_chained(self):
         with tempfile.TemporaryDirectory() as tmp:
-            log = AppendOnlyAuditLog(Path(tmp) / "observer.jsonl")
+            path = Path(tmp) / "observer.jsonl"
+            log = AppendOnlyAuditLog(path)
             first = log.append({"signal_id": "a", "ai_decision": "SELECT"})
             second = log.append({"signal_id": "b", "ai_decision": "ABSTAIN"})
             self.assertEqual(second["previous_hash"], first["record_hash"])
             self.assertTrue(log.verify()["valid"])
-            with (Path(tmp) / "observer.jsonl").open("a") as handle:
-                handle.write(json.dumps({"tampered": True}) + "\\n")
+            with path.open("a") as handle:
+                handle.write(json.dumps({"tampered": True}) + "\n")
             self.assertFalse(log.verify()["valid"])
 
     def test_comparison_uses_identical_batch_and_reports_disagreement(self):
         records = [
-            {"signal_id": "a", "instrument": "DAX", "deterministic_decision": "SELECT",
+            {"signal_id": "a", "deterministic_decision": "SELECT",
              "ai_decision": "ABSTAIN", "ai_score": 0.2},
-            {"signal_id": "b", "instrument": "GOLD", "deterministic_decision": "NO_STRATEGY",
+            {"signal_id": "b", "deterministic_decision": "ABSTAIN",
              "ai_decision": "SELECT", "ai_score": 0.8},
         ]
         result = compare_selections(records)
@@ -78,7 +76,7 @@ class AIObserverTests(unittest.TestCase):
         self.assertEqual(result["agreement_rate"], 0.0)
         self.assertEqual(result["deterministic_selected"], 1)
         self.assertEqual(result["ai_selected"], 1)
-        self.assertEqual(result["disagreements"], 2)
+        self.assertEqual(len(result["disagreements"]), 2)
         self.assertFalse(result["deployment_eligible"])
 
 
