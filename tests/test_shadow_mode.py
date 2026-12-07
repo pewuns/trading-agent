@@ -137,6 +137,36 @@ class ShadowModeTests(unittest.TestCase):
             self.assertEqual(result['selection_by_regime']['TREND'], 'trend_candidate_v1')
             self.assertFalse(result['deployment_eligible'])
 
+    def test_freeze_cli_accepts_h1_nested_regime_selector_report(self):
+        with tempfile.TemporaryDirectory() as directory:
+            report_path = Path(directory) / 'summary.json'
+            manifest_path = Path(directory) / 'selection.json'
+            activation = datetime.fromtimestamp(
+                self.bars[0]['timestamp'], timezone.utc).isoformat()
+            report = {
+                'DAX': {
+                    'strategy_definitions': [{'strategy_id': 'trend_candidate_v1'}],
+                    'data': {'last_timestamp_utc': activation},
+                    'regime_selector': {'selections': [
+                        {'market_regime': 'TREND', 'selection_status': 'NO_STRATEGY',
+                         'costs_complete': False, 'oos_strategy_id': None,
+                         'selection': {'decision': 'NO_STRATEGY',
+                                       'selected_strategy_id': None}}
+                        for _ in range(3)
+                    ]},
+                }
+            }
+            report_path.write_text(json.dumps(report), encoding='utf-8')
+            script = Path(__file__).resolve().parents[1] / 'scripts' / 'freeze_shadow_selection.py'
+            subprocess.run(
+                [sys.executable, str(script), '--report', str(report_path),
+                 '--instrument', 'DAX', '--output', str(manifest_path)],
+                capture_output=True, text=True, check=True,
+            )
+            manifest = json.loads(manifest_path.read_text(encoding='utf-8'))
+            self.assertEqual(manifest['activation_after_bar_timestamp'], activation)
+            self.assertIsNone(manifest['selection_by_regime']['TREND'])
+
     def test_freeze_selection_returns_no_strategy_when_history_is_unstable(self):
         selections = [
             {'market_regime': 'TREND', 'oos_strategy_id': 'trend_candidate_v1',
