@@ -33,12 +33,12 @@ jobs:
         run: |
           python scripts/dukascopy_data.py --timeframe h1 \
             --markets 'EUR/USD' 'S&P500' DAX GOLD BITCOIN ETHEREUM \
-            --from 2024-01-01 --to 2026-12-07 --output-dir data/dukascopy
+            --from 2021-12-07 --to 2026-12-07 --output-dir data/dukascopy
       - name: Download fresh M15 BID/ASK history
         run: |
           python scripts/dukascopy_data.py --timeframe m15 \
             --markets 'EUR/USD' 'S&P500' DAX GOLD BITCOIN ETHEREUM \
-            --from 2024-01-01 --to 2026-12-07 --output-dir data/dukascopy_m15
+            --from 2021-12-07 --to 2026-12-07 --output-dir data/dukascopy_m15
       - name: Run H1 regime-aware walk-forward
         run: |
           python scripts/run_multi_strategy_walk_forward.py \
