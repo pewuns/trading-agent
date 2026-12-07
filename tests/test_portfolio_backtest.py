@@ -141,7 +141,7 @@ class QuoteValidationTests(unittest.TestCase):
             simulate_portfolio(bars, {}, PortfolioBacktestTests().profile())
 
 class PortfolioBacktestAdapterTests(unittest.TestCase):
-    def test_adapter_builds_next_bar_signals_and_uses_xbt_cost_snapshot(self):
+    def test_adapter_builds_next_bar_signals_and_defaults_to_cost_neutral(self):
         from unittest.mock import patch
         from backtest import run_portfolio_backtest
         bars = [bar('2026-01-05T09:00:00', bid=100, ask=100.2, high=101, low=99),
@@ -156,7 +156,8 @@ class PortfolioBacktestAdapterTests(unittest.TestCase):
         self.assertEqual(result['signal_count'], 1)
         self.assertEqual(result['n_trades'], 1)
         self.assertEqual(result['trades'][0]['entry_index'], 2)
-        self.assertEqual(result['slippage_status'], 'unavailable_from_XTB_snapshot')
+        self.assertEqual(result['slippage_status'], 'disabled_by_research_policy')
+        self.assertEqual(result['cost_mode'], 'disabled')
         self.assertFalse(result['costs_complete'])
 
 class PerSignalHoldingPeriodTests(unittest.TestCase):
