@@ -80,6 +80,23 @@ class PortfolioBacktestTests(unittest.TestCase):
         self.assertFalse(result['trades'][0]['costs_complete'])
         self.assertIsNone(result['trades'][0]['slippage_bps_per_side'])
 
+    def test_cost_neutral_mode_uses_midpoint_and_disables_all_cost_components(self):
+        bars = [bar('2026-01-05T10:00:00', bid=100, ask=102),
+                bar('2026-01-05T11:00:00', bid=101, ask=103, high=104, low=100)]
+        profile = {'commission_bps_per_side': 25.0,
+                   'financing_daily_pct': {'long': -1.0, 'short': -1.0}}
+        result = simulate_portfolio(
+            bars, {0: {'direction': 'LONG', 'stop_loss': 98, 'take_profit': 110}},
+            profile, cost_mode='disabled', eod_close=False, weekend_close=False,
+        )
+        trade = result['trades'][0]
+        self.assertAlmostEqual(trade['entry_price'], 102.0)
+        self.assertEqual(trade['commission_cost'], 0.0)
+        self.assertEqual(trade['financing_cost'], 0.0)
+        self.assertEqual(trade['slippage_bps_per_side'], 0.0)
+        self.assertEqual(result['cost_mode'], 'disabled')
+        self.assertFalse(result['costs_complete'])
+
     def test_explicit_slippage_does_not_make_external_spread_proxy_complete(self):
         bars = [bar('2026-01-05T10:00:00'), bar('2026-01-05T11:00:00')]
         result = simulate_portfolio(bars, {0: {'direction': 'LONG', 'stop_loss': 90, 'take_profit': 120}},
