@@ -361,3 +361,16 @@ class StrategySelectorTests(unittest.TestCase):
         second = result['selections'][1]
         self.assertEqual(second['selection_history_folds'], [first['fold']])
         self.assertIsNone(second['oos_strategy_id'])
+
+
+    def test_drawdown_resets_between_independent_walk_forward_folds(self):
+        from multi_strategy_backtest import _summarize_strategy_folds
+        result = _summarize_strategy_folds([
+            (1, {'trades': [{'net_r': 10.0}], 'equity_end': 1100.0,
+                 'max_drawdown_r': 0.0, 'costs_complete': False}),
+            (2, {'trades': [{'net_r': -5.0}], 'equity_end': 950.0,
+                 'max_drawdown_r': 5.0, 'costs_complete': False}),
+        ])
+        # Fold 2 starts from reset equity, so the first fold's +10R
+        # must not inflate its independent 5R drawdown to 15R.
+        self.assertEqual(result['max_drawdown_r'], 5.0)
