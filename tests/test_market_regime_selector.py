@@ -97,7 +97,9 @@ class RegimeAwareStrategySelectionTests(unittest.TestCase):
         self.assertEqual(result['selection']['selected_strategy_id'], 'trend_pullback')
         self.assertEqual(result['selection']['decision'], 'SELECTED')
         self.assertFalse(result['deployment_eligible'])
-        self.assertEqual(result['selection_status'], 'PROVISIONAL_COSTS_INCOMPLETE')
+        self.assertEqual(result['selection_status'], 'RESEARCH_SELECTED_COSTS_DISABLED')
+        self.assertEqual(result['cost_mode'], 'disabled')
+        self.assertFalse(result['costs_complete'])
 
     def test_cost_disabled_selection_uses_gross_metrics_and_marks_research_only(self):
         selector = MarketRegimeSelector(confirm_bars=1, cost_mode='disabled')
