@@ -479,6 +479,9 @@ def run_shadow_cycle(
         'risk_layer_config': {'risk_per_trade_pct': 1.0, 'max_daily_loss_pct': 3.0,
                               'max_concurrent_positions': 2, 'max_open_risk_pct': 2.0,
                               'max_trades_per_day': 3,
+                              'strategy_max_trades_per_day': {
+                                  strategy.strategy_id: int(strategy.max_daily_trades)
+                                  for strategy in strategies if hasattr(strategy, 'max_daily_trades')},
                               'session_timezone': shadow_execution_options.get('session_timezone', 'Europe/Warsaw')},
         'risk_layer_source_sha256': hashlib.sha256(inspect.getsource(apply_simulated_risk_layer).encode('utf-8')).hexdigest(),
         'hysteresis_confirm_bars': hysteresis_confirm_bars,
@@ -519,8 +522,13 @@ def run_shadow_cycle(
             dict(position, strategy_id=strategy_id)
             for position in result.get('open_positions', [])
         )
+    strategy_daily_limits = {
+        strategy.strategy_id: int(strategy.max_daily_trades)
+        for strategy in strategies if hasattr(strategy, 'max_daily_trades')
+    }
     risk_layer = apply_simulated_risk_layer(
         candidate_trades, execution_bars, open_positions=candidate_open_positions,
+        strategy_max_trades_per_day=strategy_daily_limits,
         risk_per_trade_pct=1.0, max_daily_loss_pct=3.0,
         max_concurrent_positions=2, max_open_risk_pct=2.0,
         max_trades_per_day=3,
