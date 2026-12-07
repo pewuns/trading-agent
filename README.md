@@ -15,6 +15,10 @@ Automatyczny agent do **analizy rynków i wysyłania sygnałów na Telegram**. �
 - Osobny model sygnałów (Kalman/Supertrend) działający jako model-cień do porównania — jego wynik nie steruje sygnałami produkcyjnymi.
 - Skrypty do backtestów jedno- i wielointerwałowych.
 
+## Katalog strategii
+
+- Strategie mają stałe numery chronologiczne: **#1** oryginalna wielointerwałowa, **#2** Trend Pullback, **#3** Mean Reversion Trend (Pine M15). Szczegóły, zakres testów i rozróżnienie adaptera od pełnej strategii: [docs/STRATEGY_CATALOG.md](docs/STRATEGY_CATALOG.md).
+
 ## Badania strategii i Shadow Mode
 
 - Stage 5 walk-forward selector działa w trybie `cost_mode=disabled`: egzekucja midpoint BID/ASK, bez spreadu, prowizji, poślizgu i finansowania. Raporty są wynikami brutto; `costs_complete=false` pozostaje jawne i nie wolno ich traktować jako prognozy netto.
