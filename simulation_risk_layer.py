@@ -109,6 +109,9 @@ def apply_simulated_risk_layer(
             reason = 'daily_loss_kill_switch'
         elif daily_entries.get(day, 0) >= max_trades_per_day:
             reason = 'max_trades_per_day'
+        elif any(item['strategy_id'] == str(row.get('strategy_id', 'strategy'))
+                 for item in active.values()):
+            reason = 'strategy_position_already_open'
         elif len(active) >= max_concurrent_positions:
             reason = 'max_concurrent_positions'
         elif sum(item['risk_pct'] for item in active.values()) + risk_per_trade_pct > max_open_risk_pct + 1e-12:
@@ -121,7 +124,8 @@ def apply_simulated_risk_layer(
             continue
 
         daily_entries[day] = daily_entries.get(day, 0) + 1
-        active[identity] = {'risk_pct': risk_per_trade_pct, 'row': row}
+        active[identity] = {'risk_pct': risk_per_trade_pct, 'row': row,
+                            'strategy_id': str(row.get('strategy_id', 'strategy'))}
         max_open_risk = max(max_open_risk,
                             sum(item['risk_pct'] for item in active.values()))
         max_concurrent = max(max_concurrent, len(active))
