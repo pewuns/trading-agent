@@ -139,7 +139,7 @@ class MarketRegimeSelector:
 
     def __init__(self, *, confirm_bars: int = 2, thresholds: RegimeThresholds | None = None,
                  require_complete_costs: bool = True, selector_options: Mapping | None = None,
-                 cost_mode: str = 'included'):
+                 cost_mode: str = 'disabled'):
         if cost_mode not in ('included', 'disabled'):
             raise ValueError("cost_mode must be 'included' or 'disabled'")
         self.cost_mode = cost_mode
