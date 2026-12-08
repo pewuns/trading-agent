@@ -85,6 +85,7 @@ class RoutedJSONEvaluator:
             else:
                 request["max_tokens"] = self.MAX_TOKENS
             started = time.monotonic()
+            response = None
             try:
                 response = requests.post(
                     url,
@@ -122,7 +123,7 @@ class RoutedJSONEvaluator:
                 result["provider"] = provider
                 return result
             except (requests.RequestException, ValueError, KeyError, IndexError, TypeError):
-                if 'response' not in locals():
+                if response is None:
                     self.usage_monitor.record(
                         provider, None, error="network_or_response_error",
                         operation=self.OPERATION, model=model,

@@ -13,10 +13,7 @@ def main():
     parser.add_argument("--output"); parser.add_argument("--model")
     args=parser.parse_args()
     evaluator=mistral_evaluator_from_env()
-    if args.model:
-        evaluator.model=args.model
-        if hasattr(evaluator, 'models'):
-            evaluator.models['mistral']=args.model
+    if args.model: evaluator.model=args.model
     log=AppendOnlyAuditLog(args.audit_log)
     observer=AIObserver(evaluator,model=evaluator.model,audit_log=log)
     outputs=[]
