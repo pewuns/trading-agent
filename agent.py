@@ -40,6 +40,7 @@ from data_sources import (
 )
 from backtest_engine import filter_closed_ohlcv
 from api_usage import APIUsageMonitor
+from provider_controls import RateLimitManager, TokenBudgetManager
 from data_request_controls import interval_slot, interval_cache_is_fresh, request_slot_due
 
 # ============================================
@@ -112,6 +113,8 @@ HEARTBEAT_STATE_FILE = 'telegram_heartbeat_state.json'
 API_USAGE_FILE = 'api_usage.json'
 PRICE_REQUEST_CACHE_FILE = 'price_request_cache.json'
 API_USAGE = APIUsageMonitor(API_USAGE_FILE)
+RATE_LIMIT_MANAGER = RateLimitManager(API_USAGE)
+TOKEN_BUDGET_MANAGER = TokenBudgetManager(API_USAGE)
 
 
 def _log_api_usage_summary():
@@ -349,9 +352,16 @@ def http_post_with_retry(url, json_payload=None, headers=None, timeout=25, retri
     last_exc = None
     host = requests.utils.urlparse(url).hostname or ''
     provider = 'mistral' if 'mistral.ai' in host else 'groq' if 'groq.com' in host else None
-    if provider and API_USAGE.is_blocked(provider):
-        logger.warning('Pomijam %s request: aktywna blokada limitu API.', provider)
-        return None
+    if provider:
+        messages = (json_payload or {}).get('messages', [])
+        max_tokens = (json_payload or {}).get('max_tokens',
+            (json_payload or {}).get('max_completion_tokens', 0))
+        if not RATE_LIMIT_MANAGER.can_request(provider):
+            logger.warning('Pomijam %s request: aktywny cooldown lub wyczerpany limit zapytań.', provider)
+            return None
+        if not TOKEN_BUDGET_MANAGER.can_request(provider, messages, max_tokens):
+            logger.warning('Pomijam %s request: rezerwa tokenów przekracza pozostały budżet dostawcy.', provider)
+            return None
     safe_url = re.sub(r'(https://api\.telegram\.org/bot)[^/]+', r'\1[REDACTED]', url)
     for attempt in range(retries):
         try:
