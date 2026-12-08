@@ -107,13 +107,13 @@ SHADOW_SIGNALS_FILE = str(state_path('shadow_signals_history.json'))
 SHADOW_SIGNAL_ARCHIVE_FILE = str(state_path('shadow_signal_archive.jsonl'))
 SHADOW_AI_MEMORY_FILE = str(state_path('shadow_ai_memory.json'))
 SHADOW_FEATURE_STORE_FILE = str(state_path('shadow_feature_store.jsonl'))
-SHADOW_LOG_FILE = 'shadow_scoring_log.jsonl'
+SHADOW_LOG_FILE = str(state_path('shadow_scoring_log.jsonl'))
 LEARNING_EVENTS_FILE = str(state_path('learning_events.jsonl'))
 SHADOW_LEARNING_EVENTS_FILE = str(state_path('shadow_learning_events.jsonl'))
-LOG_MAINTENANCE_STATE_FILE = 'log_maintenance_state.json'
-HEARTBEAT_STATE_FILE = 'telegram_heartbeat_state.json'
+LOG_MAINTENANCE_STATE_FILE = str(state_path('log_maintenance_state.json'))
+HEARTBEAT_STATE_FILE = str(state_path('telegram_heartbeat_state.json'))
 API_USAGE_FILE = str(state_path('api_usage.json'))
-PRICE_REQUEST_CACHE_FILE = 'price_request_cache.json'
+PRICE_REQUEST_CACHE_FILE = str(state_path('price_request_cache.json'))
 API_USAGE = APIUsageMonitor(API_USAGE_FILE)
 RATE_LIMIT_MANAGER = RateLimitManager(API_USAGE)
 TOKEN_BUDGET_MANAGER = TokenBudgetManager(API_USAGE)
@@ -147,22 +147,22 @@ def _near_miss_files_for_mode():
     return NEAR_MISS_LOG_FILE, NEAR_MISS_PENDING_FILE, DAILY_SCORES_CACHE_FILE
 
 # --- Nowe pliki: błędy pobierania danych, near-miss, dane makro ---
-DATA_FETCH_ERRORS_FILE = 'data_fetch_errors.jsonl'     # log błędów każdego źródła danych
-NEAR_MISS_LOG_FILE = 'near_miss_log.jsonl'             # log KAŻDEJ próby scoringu (append-only, do audytu)
-NEAR_MISS_PENDING_FILE = 'near_miss_pending.json'      # sygnały "co by było gdyby" czekające na ewaluację
-SHADOW_NEAR_MISS_LOG_FILE = 'shadow_near_miss_log.jsonl'
-SHADOW_NEAR_MISS_PENDING_FILE = 'shadow_near_miss_pending.json'
+DATA_FETCH_ERRORS_FILE = str(state_path('data_fetch_errors.jsonl'))     # log błędów każdego źródła danych
+NEAR_MISS_LOG_FILE = str(state_path('near_miss_log.jsonl'))             # log KAŻDEJ próby scoringu (append-only, do audytu)
+NEAR_MISS_PENDING_FILE = str(state_path('near_miss_pending.json'))      # sygnały "co by było gdyby" czekające na ewaluację
+SHADOW_NEAR_MISS_LOG_FILE = str(state_path('shadow_near_miss_log.jsonl'))
+SHADOW_NEAR_MISS_PENDING_FILE = str(state_path('shadow_near_miss_pending.json'))
 NEAR_MISS_TTL_HOURS = 48
 MAX_NEAR_MISS_PENDING = 5000
-MACRO_DATA_FILE = 'macro_data_history.jsonl'           # WSZYSTKIE dane makro (append-only, do nauki)
-MACRO_STATE_FILE = 'macro_state.json'                  # ostatnie pobrania/analizy makro + cache sentymentu
-DAILY_SCORES_CACHE_FILE = 'daily_scores_cache.json'     # max confidence per rynek DZIŚ, do podsumowania Top 3
-SHADOW_DAILY_SCORES_CACHE_FILE = 'shadow_daily_scores_cache.json'
-CHART_AI_STATE_FILE = 'chart_ai_state.json'              # cache analiz wykresów AI per rynek + ostatnie uruchomienie
-MARKET_ANALYSIS_HISTORY_FILE = 'market_analysis_history.jsonl'
-VISION_FORECASTS_FILE = 'vision_forecasts.jsonl'
-MORNING_REPORT_STATE_FILE = 'morning_report_state.json'
-MARKET_SCHEDULE_STATE_FILE = 'market_schedule_state.json'
+MACRO_DATA_FILE = str(state_path('macro_data_history.jsonl'))           # WSZYSTKIE dane makro (append-only, do nauki)
+MACRO_STATE_FILE = str(state_path('macro_state.json'))                  # ostatnie pobrania/analizy makro + cache sentymentu
+DAILY_SCORES_CACHE_FILE = str(state_path('daily_scores_cache.json'))     # max confidence per rynek DZIŚ, do podsumowania Top 3
+SHADOW_DAILY_SCORES_CACHE_FILE = str(state_path('shadow_daily_scores_cache.json'))
+CHART_AI_STATE_FILE = str(state_path('chart_ai_state.json'))              # cache analiz wykresów AI per rynek + ostatnie uruchomienie
+MARKET_ANALYSIS_HISTORY_FILE = str(state_path('market_analysis_history.jsonl'))
+VISION_FORECASTS_FILE = str(state_path('vision_forecasts.jsonl'))
+MORNING_REPORT_STATE_FILE = str(state_path('morning_report_state.json'))
+MARKET_SCHEDULE_STATE_FILE = str(state_path('market_schedule_state.json'))
 MAX_VISION_MARKETS_PER_CYCLE = 8
 VISION_ALERT_COOLDOWN_HOURS = 4
 
