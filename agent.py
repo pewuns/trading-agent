@@ -41,6 +41,7 @@ from data_sources import (
 from backtest_engine import filter_closed_ohlcv
 from api_usage import APIUsageMonitor
 from provider_controls import RateLimitManager, TokenBudgetManager
+from provider_router import ProviderRouter
 from data_request_controls import interval_slot, interval_cache_is_fresh, request_slot_due
 
 # ============================================
@@ -115,6 +116,7 @@ PRICE_REQUEST_CACHE_FILE = 'price_request_cache.json'
 API_USAGE = APIUsageMonitor(API_USAGE_FILE)
 RATE_LIMIT_MANAGER = RateLimitManager(API_USAGE)
 TOKEN_BUDGET_MANAGER = TokenBudgetManager(API_USAGE)
+AI_PROVIDER_ROUTER = ProviderRouter(RATE_LIMIT_MANAGER, TOKEN_BUDGET_MANAGER)
 
 
 def _log_api_usage_summary():
@@ -3109,18 +3111,30 @@ def _call_ai_provider(provider, model, messages, temperature, max_tokens, timeou
 
 
 def _call_ai_with_fallback(messages, temperature, max_tokens, vision=False, operation='unspecified'):
-    primary_model = MISTRAL_VISION_MODEL if vision else MISTRAL_TEXT_MODEL
-    fallback_model = GROQ_VISION_MODEL if vision else GROQ_TEXT_MODEL
-    primary = _call_ai_provider('mistral', primary_model, messages, temperature, max_tokens,
-                                timeout=40 if vision else 25, operation=operation)
-    if primary:
-        return primary
-    if not GROQ_API_KEY:
-        logger.warning('Mistral nie zwrócił odpowiedzi, a GROQ_API_KEY nie jest skonfigurowany.')
+    """Route one operation through the shared capability/quota-aware provider policy."""
+    candidates = AI_PROVIDER_ROUTER.candidates(
+        operation, vision=vision, messages=messages, max_tokens=max_tokens
+    )
+    if not candidates:
+        logger.warning('Brak dostępnego dostawcy AI dla operacji %s (%s).',
+                       operation, 'Vision' if vision else 'text')
         return None
-    logger.warning('Przełączam na Groq jako dostawcę rezerwowego (%s).', 'Vision' if vision else 'text')
-    return _call_ai_provider('groq', fallback_model, messages, temperature, max_tokens,
-                              timeout=40 if vision else 25, operation=operation)
+    for index, candidate in enumerate(candidates):
+        provider = candidate['provider']
+        if provider == 'mistral':
+            model = MISTRAL_VISION_MODEL if vision else MISTRAL_TEXT_MODEL
+        else:
+            model = GROQ_VISION_MODEL if vision else GROQ_TEXT_MODEL
+        if index:
+            logger.info('Routing fallback dla %s: %s.', operation, provider)
+        result = _call_ai_provider(
+            provider, model, messages, temperature, max_tokens,
+            timeout=40 if vision else 25, operation=operation
+        )
+        if result:
+            return result
+    logger.warning('Wszyscy dostępni dostawcy AI nie zwrócili odpowiedzi dla %s.', operation)
+    return None
 
 
 def call_groq(system_prompt, user_prompt, temperature=0.3, max_tokens=800, operation='text_analysis'):
