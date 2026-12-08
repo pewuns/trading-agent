@@ -40,6 +40,7 @@ from data_sources import (
 )
 from backtest_engine import filter_closed_ohlcv
 from api_usage import APIUsageMonitor
+from state_paths import state_path
 from provider_controls import RateLimitManager, TokenBudgetManager
 from provider_router import ProviderRouter
 from data_request_controls import interval_slot, interval_cache_is_fresh, request_slot_due
@@ -111,7 +112,7 @@ LEARNING_EVENTS_FILE = 'learning_events.jsonl'
 SHADOW_LEARNING_EVENTS_FILE = 'shadow_learning_events.jsonl'
 LOG_MAINTENANCE_STATE_FILE = 'log_maintenance_state.json'
 HEARTBEAT_STATE_FILE = 'telegram_heartbeat_state.json'
-API_USAGE_FILE = 'api_usage.json'
+API_USAGE_FILE = str(state_path('api_usage.json'))
 PRICE_REQUEST_CACHE_FILE = 'price_request_cache.json'
 API_USAGE = APIUsageMonitor(API_USAGE_FILE)
 RATE_LIMIT_MANAGER = RateLimitManager(API_USAGE)
