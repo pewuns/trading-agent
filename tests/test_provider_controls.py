@@ -41,7 +41,7 @@ class ProviderControlTests(unittest.TestCase):
                 {"type": "image_url", "image_url": {"url": "data:image/png;base64,AAAA"}},
             ]},
         ], max_tokens=500)
-        self.assertGreaterEqual(estimate, 5500)
+        self.assertGreaterEqual(estimate, 6000)
 
     def test_token_budget_blocks_when_remaining_tokens_below_reservation(self):
         self.monitor.record("groq", 200, {
