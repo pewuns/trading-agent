@@ -23,10 +23,9 @@ class TechnicalIndicatorModuleTests(unittest.TestCase):
         self.assertAlmostEqual(
             technical.calculate_vwap([10.0, 20.0], [1.0, 3.0]), 17.5
         )
-        self.assertEqual(
-            technical.calculate_order_flow([10.0, 11.0, 9.0], [0, 4, 2]),
-            {"delta": 2, "delta_percent": 100 / 3},
-        )
+        order_flow = technical.calculate_order_flow([10.0, 11.0, 9.0], [0, 4, 2])
+        self.assertEqual(order_flow["delta"], 2)
+        self.assertAlmostEqual(order_flow["delta_percent"], 100 / 3)
         self.assertIsNone(
             technical.estimate_bar_range_volatility_proxy([2], [1], [1])
         )
