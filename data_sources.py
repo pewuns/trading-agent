@@ -24,8 +24,10 @@ import pytz
 import requests
 import xml.etree.ElementTree as ET
 
+from state_paths import state_path
+
 logger = logging.getLogger('trading_bot')
-ERROR_LOG_FILE = 'data_fetch_errors.jsonl'
+ERROR_LOG_FILE = str(state_path('data_fetch_errors.jsonl'))
 
 HEADERS = {
     'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 '
