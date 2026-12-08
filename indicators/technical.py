@@ -141,3 +141,151 @@ def calculate_adx(highs, lows, closes, period=14):
     if len(dx) < period:
         return sum(dx) / len(dx) if dx else None
     return sum(dx[-period:]) / period
+
+def calculate_support_resistance(prices, lookback=160, highs=None, lows=None, atr=None):
+    """Point-in-time pivot zones; legacy scalar fields remain for callers."""
+    if highs is None or lows is None or atr is None:
+        if len(prices) < 20:
+            return {'support': None, 'resistance': None, 'nearest_level': None}
+        recent = prices[-min(lookback, len(prices)):]
+        support, resistance, current = min(recent), max(recent), prices[-1]
+        return {'support': support, 'resistance': resistance,
+                'nearest_level': 'SUPPORT' if current - support < resistance - current else 'RESISTANCE'}
+    from support_resistance import analyze_support_resistance
+    analysis = analyze_support_resistance(highs, lows, prices, atr, lookback=lookback)
+    support_zone = analysis['nearest_support']
+    resistance_zone = analysis['nearest_resistance']
+    current = float(prices[-1])
+    support = support_zone['price'] if support_zone else None
+    resistance = resistance_zone['price'] if resistance_zone else None
+    nearest = None
+    if support is not None or resistance is not None:
+        nearest = 'SUPPORT' if resistance is None or (support is not None and current-support <= resistance-current) else 'RESISTANCE'
+    return {
+        'support': support, 'resistance': resistance, 'nearest_level': nearest,
+        **analysis,
+    }
+
+def calculate_base_indicators(data):
+    if not data or len(data['prices']) < 20:
+        return None
+    prices = data['prices']
+    highs = data['highs']
+    lows = data['lows']
+    current_price = prices[-1]
+
+    def sma(arr, period):
+        if len(arr) < period:
+            return None
+        return sum(arr[-period:]) / period
+
+    def rsi(arr, period=14):
+        if len(arr) < period + 1:
+            return 50
+        gains, losses = [], []
+        for i in range(1, len(arr)):
+            change = arr[i] - arr[i - 1]
+            gains.append(max(0, change))
+            losses.append(max(0, -change))
+        avg_gain = sum(gains[-period:]) / period
+        avg_loss = sum(losses[-period:]) / period
+        if avg_loss == 0:
+            return 100
+        return 100 - (100 / (1 + avg_gain / avg_loss))
+
+    def atr(highs, lows, closes, period=14):
+        if len(closes) < period + 1:
+            return 0
+        trs = []
+        for i in range(1, len(closes)):
+            tr = max(highs[i] - lows[i], abs(highs[i] - closes[i - 1]), abs(lows[i] - closes[i - 1]))
+            trs.append(tr)
+        return sum(trs[-period:]) / period
+
+    sma20 = sma(prices, 20)
+    sma50 = sma(prices, 50)
+
+    def ema_series(arr, period):
+        if len(arr) < period:
+            return []
+        multiplier = 2 / (period + 1)
+        current = sum(arr[:period]) / period
+        values = [None] * (period - 1) + [current]
+        for value in arr[period:]:
+            current = (value - current) * multiplier + current
+            values.append(current)
+        return values
+
+    ema20_values = ema_series(prices, 20)
+    ema50_values = ema_series(prices, 50)
+    ema200_values = ema_series(prices, 200)
+    ema12_values = ema_series(prices, 12)
+    ema26_values = ema_series(prices, 26)
+    macd_histogram = None
+    if ema12_values and ema26_values:
+        macd_values = [a - b for a, b in zip(ema12_values[25:], ema26_values[25:])]
+        signal_values = ema_series(macd_values, 9)
+        if signal_values:
+            macd_histogram = macd_values[-1] - signal_values[-1]
+
+    rsi_val = rsi(prices)
+    atr_val = atr(highs, lows, prices)
+    atr_percent = (atr_val / current_price) * 100 if current_price else 0
+    avg_volume = sum(data['volumes'][-20:]) / min(len(data['volumes']), 20) if data.get('volumes') else 0
+
+    return {
+        'price': current_price,
+        'sma20': sma20,
+        'sma50': sma50,
+        'ema20': ema20_values[-1] if ema20_values else None,
+        'ema50': ema50_values[-1] if ema50_values else None,
+        'ema200': ema200_values[-1] if ema200_values else None,
+        'macd_histogram': macd_histogram,
+        'rsi': rsi_val,
+        'atr': atr_val,
+        'atr_percent': atr_percent,
+        'avg_volume': avg_volume,
+        'highs': highs,
+        'lows': lows,
+        'opens': data.get('opens', []),
+        'volumes': data.get('volumes', []),
+    }
+
+def calculate_full_indicators(data):
+    base = calculate_base_indicators(data)
+    if not base:
+        return None
+
+    prices = data['prices']
+    volumes = data.get('volumes', [])
+    highs = data['highs']
+    lows = data['lows']
+    opens = data.get('opens', [])
+
+    vwap = calculate_vwap(prices, volumes)
+    sr_levels = calculate_support_resistance(prices, highs=highs, lows=lows, atr=base.get('atr'))
+    patterns = detect_candlestick_patterns(opens, highs, lows, prices)
+    order_flow = calculate_order_flow(prices, volumes)
+    volume_profile = calculate_volume_profile(prices, volumes)
+    bar_range_volatility_proxy = estimate_bar_range_volatility_proxy(highs, lows, prices)
+
+    base['vwap'] = vwap
+    base['support'] = sr_levels.get('support')
+    base['resistance'] = sr_levels.get('resistance')
+    base['nearest_level'] = sr_levels.get('nearest_level')
+    # Persist point-in-time S/R evidence for shadow records and the controlled dataset.
+    base['support_distance_atr'] = sr_levels.get('nearest_support_distance_atr')
+    base['resistance_distance_atr'] = sr_levels.get('nearest_resistance_distance_atr')
+    base['support_strength'] = (sr_levels.get('nearest_support') or {}).get('strength')
+    base['resistance_strength'] = (sr_levels.get('nearest_resistance') or {}).get('strength')
+    base['support_touch_count'] = (sr_levels.get('nearest_support') or {}).get('touch_count')
+    base['resistance_touch_count'] = (sr_levels.get('nearest_resistance') or {}).get('touch_count')
+    base['price_behavior'] = sr_levels.get('price_behavior')
+    base['support_zones'] = sr_levels.get('support_zones', [])
+    base['resistance_zones'] = sr_levels.get('resistance_zones', [])
+    base['candlestick_patterns'] = patterns
+    base['order_flow'] = order_flow
+    base['volume_profile'] = volume_profile
+    base['bar_range_volatility_proxy'] = bar_range_volatility_proxy
+
+    return base
