@@ -94,6 +94,9 @@ def main():
                     "score": result.get("score") if valid else None,
                     "confidence": result.get("confidence") if valid else None,
                     "model": result.get("model"), "latency_ms": latency_ms,
+                    "prompt_tokens": result.get("usage", {}).get("prompt_tokens", 0),
+                    "completion_tokens": result.get("usage", {}).get("completion_tokens", 0),
+                    "total_tokens": result.get("usage", {}).get("total_tokens", 0),
                 })
             except Exception as error:
                 results.append({

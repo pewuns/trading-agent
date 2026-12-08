@@ -122,6 +122,7 @@ class RoutedJSONEvaluator:
                 result = dict(result)
                 result["model"] = body.get("model", model)
                 result["provider"] = provider
+                result["usage"] = usage
                 return result
             except (requests.RequestException, ValueError, KeyError, IndexError, TypeError):
                 if response is None:
