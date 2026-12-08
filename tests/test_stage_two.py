@@ -34,7 +34,10 @@ class StageTwoTests(unittest.TestCase):
         self.assertTrue(shadow['record_performance_stats'])
         self.assertTrue(shadow['update_adaptive_threshold'])
         self.assertNotEqual(agent.SHADOW_FEATURE_WEIGHTS_FILE, agent.FEATURE_WEIGHTS_FILE)
-        self.assertEqual(agent.SHADOW_PERFORMANCE_STATS_FILE, 'shadow_performance_stats.json')
+        self.assertEqual(
+            Path(agent.SHADOW_PERFORMANCE_STATS_FILE),
+            Path(agent.__file__).resolve().parent / 'state' / 'shadow_performance_stats.json',
+        )
         with patch.object(agent, 'AGENT_MODE', agent.RunMode.SHADOW):
             self.assertEqual(
                 agent._near_miss_files_for_mode(),
