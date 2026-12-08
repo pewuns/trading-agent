@@ -45,6 +45,26 @@ class StatePathTests(unittest.TestCase):
             self.assertEqual(legacy.read_text(encoding="utf-8"), "legacy")
             self.assertEqual(canonical.read_text(encoding="utf-8"), "canonical")
 
+    def test_report_path_migrates_legacy_report(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            legacy = root / "backtest_results.json"
+            legacy.write_text('[{"market":"DAX"}]', encoding="utf-8")
+
+            resolved = report_path("backtest_results.json", root=root)
+
+            self.assertEqual(resolved, root / "reports" / "backtest_results.json")
+            self.assertEqual(resolved.read_text(encoding="utf-8"), '[{"market":"DAX"}]')
+            self.assertFalse(legacy.exists())
+
+    def test_state_path_preserves_nested_relative_names(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            resolved = state_path("shadow_strategy_ledger/DAX_1h.jsonl", root=root)
+            self.assertEqual(
+                resolved, root / "state" / "shadow_strategy_ledger" / "DAX_1h.jsonl"
+            )
+
     def test_state_path_rejects_traversal(self):
         with tempfile.TemporaryDirectory() as directory:
             with self.assertRaises(ValueError):
