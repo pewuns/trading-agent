@@ -17,6 +17,7 @@ if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 
 from shadow_mode import run_shadow_cycle
+from state_paths import state_path
 from strategies.historical_snapshots import build_quote_snapshot_factory
 from strategies.legacy_current import LegacyCurrentStrategy
 from strategies.trend_pullback import TrendPullbackStrategy

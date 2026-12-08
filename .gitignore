@@ -22,6 +22,7 @@ venv/
 /data/dukascopy/
 
 # Mutable trading runtime state: persisted only in an encrypted Actions cache.
+/state/
 /.runtime-state.enc
 /.runtime-state.tar.gz
 /signals_history.json
