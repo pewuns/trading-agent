@@ -1,0 +1,45 @@
+name: AI provider comparison benchmark
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ai-provider-benchmark-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  benchmark:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+      - name: Install dependency
+        run: python -m pip install requests==2.31.0
+      - name: Run paired frozen-fixture benchmark
+        env:
+          MISTRAL_API_KEY: ${{ secrets.MISTRAL_API_KEY }}
+          GROQ_API_KEY: ${{ secrets.GROQ_API_KEY }}
+          AI_OBSERVER_MODEL: mistral-small-2506
+          AI_OBSERVER_GROQ_MODEL: openai/gpt-oss-120b
+          API_USAGE_FILE: provider_benchmark/usage.json
+        run: |
+          python scripts/benchmark_ai_providers.py \
+            --signals fixtures/ai_observer/pre_outcome_signals.jsonl \
+            --output provider_benchmark/report.json \
+            --usage-file provider_benchmark/usage.json
+      - name: Upload benchmark
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: ai-provider-benchmark-${{ github.run_id }}
+          path: provider_benchmark/
+          if-no-files-found: warn
+          retention-days: 30

@@ -46,12 +46,13 @@ class RoutedJSONEvaluator:
     OPERATION = "ai_observer"
     MAX_TOKENS = 1200
 
-    def __init__(self, api_keys, models, router, usage_monitor, timeout=20):
+    def __init__(self, api_keys, models, router, usage_monitor, timeout=20, operation=OPERATION):
         self.api_keys = dict(api_keys)
         self.models = dict(models)
         self.router = router
         self.usage_monitor = usage_monitor
         self.timeout = timeout
+        self.operation = operation
         self.model = self.models.get("mistral") or self.models.get("groq") or "unknown"
 
     def __call__(self, payload):
@@ -60,7 +61,7 @@ class RoutedJSONEvaluator:
             {"role": "user", "content": json.dumps(payload, sort_keys=True, ensure_ascii=False)},
         ]
         candidates = self.router.candidates(
-            self.OPERATION, vision=False, messages=messages, max_tokens=self.MAX_TOKENS
+            self.operation, vision=False, messages=messages, max_tokens=self.MAX_TOKENS
         )
         candidates = [item for item in candidates if self.api_keys.get(item["provider"])]
         if not candidates:
@@ -104,7 +105,7 @@ class RoutedJSONEvaluator:
                 self.usage_monitor.record(
                     provider, response.status_code, response.headers,
                     error=f"HTTP {response.status_code}" if response.status_code >= 400 else None,
-                    operation=self.OPERATION, model=model, latency_ms=latency_ms,
+                    operation=self.operation, model=model, latency_ms=latency_ms,
                     request_metadata=metadata,
                 )
                 if response.status_code >= 400:
@@ -112,7 +113,7 @@ class RoutedJSONEvaluator:
                 body = response.json()
                 usage = body.get("usage", {}) if isinstance(body, Mapping) else {}
                 self.usage_monitor.record_token_usage(
-                    provider, usage, model=model, operation=self.OPERATION
+                    provider, usage, model=model, operation=self.operation
                 )
                 content = body["choices"][0]["message"]["content"]
                 result = json.loads(content)
@@ -126,7 +127,7 @@ class RoutedJSONEvaluator:
                 if response is None:
                     self.usage_monitor.record(
                         provider, None, error="network_or_response_error",
-                        operation=self.OPERATION, model=model,
+                        operation=self.operation, model=model,
                     )
                 continue
         raise RuntimeError("All eligible AI Observer providers failed")
