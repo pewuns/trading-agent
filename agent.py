@@ -343,7 +343,8 @@ def http_get_with_retry(url, params=None, headers=None, timeout=10, retries=3, b
     return None, (last_detail or 'nieznany błąd')
 
 
-def http_post_with_retry(url, json_payload=None, headers=None, timeout=25, retries=3, backoff=1.5):
+def http_post_with_retry(url, json_payload=None, headers=None, timeout=25, retries=3, backoff=1.5,
+                         telemetry_operation='unspecified', telemetry_model=None):
     """Retry transient failures; never retry HTTP 429 or permanent 4xx."""
     last_exc = None
     host = requests.utils.urlparse(url).hostname or ''
@@ -354,11 +355,33 @@ def http_post_with_retry(url, json_payload=None, headers=None, timeout=25, retri
     safe_url = re.sub(r'(https://api\.telegram\.org/bot)[^/]+', r'\1[REDACTED]', url)
     for attempt in range(retries):
         try:
+            request_started = time.monotonic()
             resp = requests.post(url, json=json_payload, headers=headers, timeout=timeout)
+            latency_ms = (time.monotonic() - request_started) * 1000
             host = requests.utils.urlparse(url).hostname or ''
             provider = 'mistral' if 'mistral.ai' in host else 'groq' if 'groq.com' in host else None
             if provider:
-                API_USAGE.record(provider, resp.status_code, resp.headers, error=f'HTTP {resp.status_code}' if resp.status_code >= 400 else None)
+                user_content = []
+                for message in (json_payload or {}).get('messages', []):
+                    content = message.get('content', '')
+                    if isinstance(content, list):
+                        user_content.extend(content)
+                image_items = [part for part in user_content if isinstance(part, dict) and
+                               (part.get('type') == 'image_url' or 'image_url' in part)]
+                image_bytes = 0
+                for part in image_items:
+                    image_url = (part.get('image_url') or {}).get('url', '')
+                    if isinstance(image_url, str) and image_url.startswith('data:') and ',' in image_url:
+                        image_bytes += len(image_url.split(',', 1)[1]) * 3 // 4
+                prompt_chars = sum(len(str(m.get('content', ''))) for m in (json_payload or {}).get('messages', []))
+                metadata = {'image_count': len(image_items), 'image_bytes': image_bytes,
+                            'prompt_chars': prompt_chars,
+                            'max_tokens': (json_payload or {}).get('max_tokens',
+                                (json_payload or {}).get('max_completion_tokens', 0))}
+                API_USAGE.record(provider, resp.status_code, resp.headers,
+                    error=f'HTTP {resp.status_code}' if resp.status_code >= 400 else None,
+                    operation=telemetry_operation, model=telemetry_model,
+                    latency_ms=latency_ms, request_metadata=metadata)
                 if resp.status_code == 429:
                     logger.warning('API quota %s: HTTP 429; limit headers=%s', provider, {k: v for k, v in resp.headers.items() if 'limit' in k.lower() or 'retry' in k.lower()})
             if resp.status_code == 200:
@@ -3032,7 +3055,7 @@ def _content_text(message):
     return None
 
 
-def _call_ai_provider(provider, model, messages, temperature, max_tokens, timeout=25):
+def _call_ai_provider(provider, model, messages, temperature, max_tokens, timeout=25, operation='unspecified'):
     """One bounded request to an OpenAI-compatible provider; telemetry is provider-isolated."""
     if provider == 'mistral':
         api_key = MISTRAL_API_KEY
@@ -3052,14 +3075,15 @@ def _call_ai_provider(provider, model, messages, temperature, max_tokens, timeou
     else:
         payload['max_tokens'] = max_tokens
     headers = {'Authorization': f'Bearer {api_key}', 'Content-Type': 'application/json'}
-    response = http_post_with_retry(url, json_payload=payload, headers=headers, timeout=timeout, retries=2)
+    response = http_post_with_retry(url, json_payload=payload, headers=headers, timeout=timeout, retries=2,
+                                   telemetry_operation=operation, telemetry_model=model)
     if response is None:
         logger.warning('%s niedostępny; sprawdzam dostawcę rezerwowego.', provider)
         return None
     try:
         result = response.json()
         if isinstance(result, dict):
-            API_USAGE.record_token_usage(provider, result.get('usage', {}), model=model)
+            API_USAGE.record_token_usage(provider, result.get('usage', {}), model=model, operation=operation)
         choices = result.get('choices', []) if isinstance(result, dict) else []
         if not choices:
             logger.warning('%s zwrócił odpowiedź bez choices.', provider)
@@ -3074,11 +3098,11 @@ def _call_ai_provider(provider, model, messages, temperature, max_tokens, timeou
         return None
 
 
-def _call_ai_with_fallback(messages, temperature, max_tokens, vision=False):
+def _call_ai_with_fallback(messages, temperature, max_tokens, vision=False, operation='unspecified'):
     primary_model = MISTRAL_VISION_MODEL if vision else MISTRAL_TEXT_MODEL
     fallback_model = GROQ_VISION_MODEL if vision else GROQ_TEXT_MODEL
     primary = _call_ai_provider('mistral', primary_model, messages, temperature, max_tokens,
-                                timeout=40 if vision else 25)
+                                timeout=40 if vision else 25, operation=operation)
     if primary:
         return primary
     if not GROQ_API_KEY:
@@ -3086,10 +3110,10 @@ def _call_ai_with_fallback(messages, temperature, max_tokens, vision=False):
         return None
     logger.warning('Przełączam na Groq jako dostawcę rezerwowego (%s).', 'Vision' if vision else 'text')
     return _call_ai_provider('groq', fallback_model, messages, temperature, max_tokens,
-                              timeout=40 if vision else 25)
+                              timeout=40 if vision else 25, operation=operation)
 
 
-def call_groq(system_prompt, user_prompt, temperature=0.3, max_tokens=800):
+def call_groq(system_prompt, user_prompt, temperature=0.3, max_tokens=800, operation='text_analysis'):
     """Compatibility wrapper: Mistral primary, Groq fallback for text requests."""
     global _mistral_missing_key_warned
     if not MISTRAL_API_KEY and not _mistral_missing_key_warned:
@@ -3099,10 +3123,10 @@ def call_groq(system_prompt, user_prompt, temperature=0.3, max_tokens=800):
         {'role': 'system', 'content': system_prompt},
         {'role': 'user', 'content': user_prompt},
     ]
-    return _call_ai_with_fallback(messages, temperature, max_tokens, vision=False)
+    return _call_ai_with_fallback(messages, temperature, max_tokens, vision=False, operation=operation)
 
 
-def call_groq_vision(system_prompt, user_prompt, images_base64, temperature=0.3, max_tokens=800):
+def call_groq_vision(system_prompt, user_prompt, images_base64, temperature=0.3, max_tokens=800, operation='vision_analysis'):
     """Compatibility wrapper: Mistral Small Vision primary, Groq Vision fallback."""
     global _groq_vision_last_request_at
     elapsed = time.monotonic() - _groq_vision_last_request_at
@@ -3116,7 +3140,7 @@ def call_groq_vision(system_prompt, user_prompt, images_base64, temperature=0.3,
         {'role': 'system', 'content': system_prompt},
         {'role': 'user', 'content': content},
     ]
-    return _call_ai_with_fallback(messages, temperature, max_tokens, vision=True)
+    return _call_ai_with_fallback(messages, temperature, max_tokens, vision=True, operation=operation)
 
 
 def generate_chart_image(data, title, max_bars=80):
@@ -3192,7 +3216,7 @@ Odpowiedz WYŁĄCZNIE w JSON, bez żadnego dodatkowego tekstu:
     result = call_groq_vision(
         "Jesteś analitykiem technicznym rynków finansowych. Analizujesz wyłącznie to, co widać na "
         "załączonych wykresach świecowych. Odpowiadaj tylko w formacie JSON.",
-        prompt, images, max_tokens=1000,
+        prompt, images, max_tokens=1000, operation='vision',
     )
     if not result:
         return None
@@ -3451,7 +3475,7 @@ Odpowiedz w JSON:
     "reasoning": <uzasadnienie po polsku>
 }}
 """
-    result = call_groq("Analityk rynkowy. Odpowiadaj tylko JSON.", prompt, max_tokens=400)
+    result = call_groq("Analityk rynkowy. Odpowiadaj tylko JSON.", prompt, max_tokens=400, operation='news')
     if result:
         json_match = re.search(r'\{.*\}', result, re.DOTALL)
         if json_match:
@@ -3536,7 +3560,7 @@ Odpowiedz WYŁĄCZNIE w JSON, bez żadnego dodatkowego tekstu:
   "summary": <2-3 zdania po polsku>
 }}"""
     result = call_groq("Analityk makroekonomiczny rynków finansowych. Odpowiadaj tylko JSON, bazuj wyłącznie na podanych danych.",
-                        prompt, max_tokens=1200)
+                        prompt, max_tokens=1200, operation='macro')
     if not result:
         return None
     json_match = re.search(r'\{.*\}', result, re.DOTALL)

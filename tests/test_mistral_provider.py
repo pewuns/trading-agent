@@ -30,7 +30,7 @@ class MistralPrimaryProviderTests(unittest.TestCase):
         self.assertEqual(result, 'MISTRAL_TEXT_OK')
         self.assertEqual(post.call_count, 1)
         self.assertEqual(post.call_args.args[0], 'https://api.mistral.ai/v1/chat/completions')
-        self.mock_usage.assert_called_once_with('mistral', response.json.return_value['usage'], model=agent.MISTRAL_TEXT_MODEL)
+        self.mock_usage.assert_called_once_with('mistral', response.json.return_value['usage'], model=agent.MISTRAL_TEXT_MODEL, operation='text_analysis')
 
     @patch('agent.http_post_with_retry')
     def test_vision_uses_mistral_first_and_keeps_image_blocks(self, post):

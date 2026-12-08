@@ -11,6 +11,20 @@ HEADER_ALIASES = {
     'x-ratelimit-limit-tokens': 'limit_tokens',
     'x-ratelimit-remaining-tokens': 'remaining_tokens',
     'x-ratelimit-reset-tokens': 'reset_tokens',
+    'x-ratelimit-limit-req-minute': 'limit_requests_minute',
+    'x-ratelimit-remaining-req-minute': 'remaining_requests_minute',
+    'x-ratelimit-limit-tokens-minute': 'limit_tokens_minute',
+    'x-ratelimit-remaining-tokens-minute': 'remaining_tokens_minute',
+    'x-ratelimit-reset-req-minute': 'reset_requests_minute',
+    'x-ratelimit-reset-tokens-minute': 'reset_tokens_minute',
+    'x-ratelimit-limit-req-second': 'limit_requests_second',
+    'x-ratelimit-remaining-req-second': 'remaining_requests_second',
+    'x-ratelimit-limit-tokens-second': 'limit_tokens_second',
+    'x-ratelimit-remaining-tokens-second': 'remaining_tokens_second',
+    'ratelimit-limit-requests': 'limit_requests',
+    'ratelimit-remaining-requests': 'remaining_requests',
+    'ratelimit-limit-tokens': 'limit_tokens',
+    'ratelimit-remaining-tokens': 'remaining_tokens',
     'api-credits-used': 'credits_used',
     'api-credits-left': 'credits_left',
     'x-ratelimit-limit': 'limit',
@@ -34,7 +48,8 @@ class APIUsageMonitor:
         except (OSError, ValueError):
             return {'providers': {}}
 
-    def record(self, provider, status, headers=None, error=None, count_request=True):
+    def record(self, provider, status, headers=None, error=None, count_request=True,
+               operation='unspecified', model=None, latency_ms=None, request_metadata=None):
         providers = self.data.setdefault('providers', {})
         item = providers.setdefault(provider, {'requests': 0, 'http_429': 0, 'http_errors': 0, 'rate_limit_errors': 0})
         now = datetime.now(timezone.utc)
@@ -44,6 +59,37 @@ class APIUsageMonitor:
         daily = item.setdefault('daily', {}).setdefault(now.strftime('%Y-%m-%d'), {'requests': 0, 'http_429': 0, 'http_errors': 0, 'rate_limit_errors': 0})
         if count_request:
             daily['requests'] += 1
+            operation_name = str(operation or 'unspecified')[:80]
+            operation_stats = daily.setdefault('operations', {}).setdefault(
+                operation_name, {'requests': 0, 'http_429': 0, 'http_errors': 0,
+                                 'latency_ms_total': 0.0, 'latency_samples': 0}
+            )
+            operation_stats['requests'] += 1
+            if status == 429:
+                operation_stats['http_429'] += 1
+            if status is not None and status >= 400:
+                operation_stats['http_errors'] += 1
+            if latency_ms is not None:
+                try:
+                    elapsed = max(0.0, float(latency_ms))
+                    operation_stats['latency_ms_total'] = round(operation_stats['latency_ms_total'] + elapsed, 3)
+                    operation_stats['latency_samples'] += 1
+                except (TypeError, ValueError):
+                    pass
+            if model:
+                operation_stats['model'] = str(model)[:100]
+            if request_metadata:
+                safe_metadata = {}
+                for key in ('image_count', 'image_bytes', 'prompt_chars', 'max_tokens'):
+                    try:
+                        if key in request_metadata:
+                            safe_metadata[key] = max(0, int(request_metadata[key] or 0))
+                    except (TypeError, ValueError):
+                        continue
+                if safe_metadata:
+                    totals = operation_stats.setdefault('request_metadata_totals', {})
+                    for key, value in safe_metadata.items():
+                        totals[key] = totals.get(key, 0) + value
         is_rate_limit = status == 429 or any(token in str(error or '').lower() for token in ('rate limit', 'rate_limit', 'quota', 'credits', 'limit exceeded'))
         if count_request and status == 429:
             item['http_429'] += 1
@@ -129,7 +175,7 @@ class APIUsageMonitor:
                 continue
         return max(exhausted) + 1.0 if exhausted else 60.0
 
-    def record_token_usage(self, provider, usage, now=None, model=None):
+    def record_token_usage(self, provider, usage, now=None, model=None, operation='unspecified'):
         """Accumulate provider-reported token consumption and per-model totals."""
         if not isinstance(usage, dict):
             return
@@ -148,12 +194,18 @@ class APIUsageMonitor:
             )
         else:
             model_daily = None
+        operation_name = str(operation or 'unspecified')[:80]
+        operation_tokens = daily.setdefault('operations', {}).setdefault(
+            operation_name, {'requests': 0, 'http_429': 0, 'http_errors': 0,
+                             'latency_ms_total': 0.0, 'latency_samples': 0}
+        )
         for field in ('prompt_tokens', 'completion_tokens', 'total_tokens'):
             try:
                 value = max(0, int(usage.get(field, 0) or 0))
             except (TypeError, ValueError):
                 value = 0
             daily[field] = daily.get(field, 0) + value
+            operation_tokens[field] = operation_tokens.get(field, 0) + value
             if model_daily is not None:
                 model_daily[field] = model_daily.get(field, 0) + value
         self._save()
