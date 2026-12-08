@@ -1,0 +1,61 @@
+import tempfile
+import unittest
+from pathlib import Path
+
+from state_paths import state_path, report_path
+
+
+class StatePathTests(unittest.TestCase):
+    def test_state_path_migrates_existing_legacy_file(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            legacy = root / "shadow_trades.jsonl"
+            legacy.write_text('{"event":"old"}\n', encoding="utf-8")
+
+            resolved = state_path("shadow_trades.jsonl", root=root)
+
+            self.assertEqual(resolved, root / "state" / "shadow_trades.jsonl")
+            self.assertEqual(resolved.read_text(encoding="utf-8"), '{"event":"old"}\n')
+            self.assertFalse(legacy.exists())
+
+    def test_state_path_migrates_existing_legacy_directory(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            legacy = root / "shadow_strategy_ledger"
+            legacy.mkdir()
+            (legacy / "DAX_1h.jsonl").write_text('{"event_id":"x"}\n', encoding="utf-8")
+
+            resolved = state_path("shadow_strategy_ledger", root=root)
+
+            self.assertTrue((resolved / "DAX_1h.jsonl").is_file())
+            self.assertFalse(legacy.exists())
+
+    def test_state_path_refuses_to_overwrite_when_both_locations_exist(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            legacy = root / "api_usage.json"
+            legacy.write_text("legacy", encoding="utf-8")
+            canonical = root / "state" / "api_usage.json"
+            canonical.parent.mkdir()
+            canonical.write_text("canonical", encoding="utf-8")
+
+            with self.assertRaises(FileExistsError):
+                state_path("api_usage.json", root=root)
+
+            self.assertEqual(legacy.read_text(encoding="utf-8"), "legacy")
+            self.assertEqual(canonical.read_text(encoding="utf-8"), "canonical")
+
+    def test_state_path_rejects_traversal(self):
+        with tempfile.TemporaryDirectory() as directory:
+            with self.assertRaises(ValueError):
+                state_path("../secrets.txt", root=Path(directory))
+
+    def test_report_path_uses_reports_directory(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            result = report_path("backtest_results.json", root=root)
+            self.assertEqual(result, root / "reports" / "backtest_results.json")
+
+
+if __name__ == "__main__":
+    unittest.main()
