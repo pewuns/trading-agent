@@ -3110,7 +3110,7 @@ def _call_ai_with_fallback(messages, temperature, max_tokens, vision=False, oper
         return None
     logger.warning('Przełączam na Groq jako dostawcę rezerwowego (%s).', 'Vision' if vision else 'text')
     return _call_ai_provider('groq', fallback_model, messages, temperature, max_tokens,
-                              timeout=40 if vision else 25)
+                              timeout=40 if vision else 25, operation=operation)
 
 
 def call_groq(system_prompt, user_prompt, temperature=0.3, max_tokens=800, operation='text_analysis'):
