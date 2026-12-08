@@ -10,13 +10,14 @@ import logging
 
 import pytz
 from config import AGENT_MODE, RunMode, is_feature_enabled, get_mode_prefix
+from state_paths import report_path, state_path
 
 
 logger = logging.getLogger('trading_bot')
 
-SHADOW_TRADES_LOG = 'shadow_trades.jsonl'     # sygnały które by zostały otwarte w LIVE
-LIVE_TRADES_LOG = 'live_trades.jsonl'         # rzeczywiste transakcje
-BACKTEST_RESULTS_LOG = 'backtest_results.json'
+SHADOW_TRADES_LOG = state_path('shadow_trades.jsonl')  # hipotetyczne sygnały legacy Shadow
+LIVE_TRADES_LOG = state_path('live_trades.jsonl')        # dziennik trybu LIVE
+BACKTEST_RESULTS_LOG = report_path('backtest_results.json')
 
 
 def log_signal_per_mode(signal: dict, mode: RunMode = None):
@@ -75,6 +76,7 @@ def log_backtest_results(results: dict, market_name: str, period: str):
 
     history.append(record)
     try:
+        Path(BACKTEST_RESULTS_LOG).parent.mkdir(parents=True, exist_ok=True)
         with open(BACKTEST_RESULTS_LOG, 'w', encoding='utf-8') as f:
             json.dump(history[-100:], f, indent=2)  # trzymaj ostatnie 100 backtestów
     except Exception as e:
@@ -84,6 +86,7 @@ def log_backtest_results(results: dict, market_name: str, period: str):
 def _log_to_file(filepath: str, record: dict):
     """Zapisuje rekord do JSONL (jeden JSON per linia)."""
     try:
+        Path(filepath).parent.mkdir(parents=True, exist_ok=True)
         with open(filepath, 'a', encoding='utf-8') as f:
             f.write(json.dumps(record, ensure_ascii=False) + '\n')
     except Exception as e:

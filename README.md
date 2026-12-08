@@ -132,10 +132,10 @@ Workflow odtwarza i zapisuje stan agenta jako zaszyfrowany cache GitHub Actions 
 
 ## Backtesty i testowanie
 
-- `backtest_mtf.py` udostępnia `run_backtest_mtf_yahoo(market_name, range_period='2y')`, który pobiera dane z Yahoo Finance i wykonuje backtest MTF. Funkcja wymaga połączenia z Internetem; wyniki zapisuje do `backtest_results.json`.
+- `backtest_mtf.py` udostępnia `run_backtest_mtf_yahoo(market_name, range_period='2y')`, który pobiera dane z Yahoo Finance i wykonuje backtest MTF. Funkcja wymaga połączenia z Internetem; wyniki zapisuje do `reports/backtest_results.json`.
 - `signal_engine.py` zawiera niezależny model-cień oraz funkcje generowania sygnałów i symulacji.
 
-**Znane ograniczenie:** `backtest.py` importuje moduł `trading_bot`, którego nie ma w repozytorium (główna implementacja znajduje się w `agent.py`). Backtest MTF jest osobnym modułem i importuje `agent.py`.
+**Znane ograniczenie:** `backtest.py` korzysta z adaptera `agent.py` (`import agent as tb`); nie wymaga nieistniejącego modułu `trading_bot`. Backtest MTF jest osobnym modułem i importuje `agent.py`.
 
 Backtesty są symulacją historyczną, a nie dowodem przyszłej skuteczności. Zwróć uwagę na ograniczenia źródła danych, synchronizacji interwałów, kosztów transakcyjnych i założeń symulacji. Dane syntetyczne służą wyłącznie do sprawdzenia mechaniki kodu.
 
