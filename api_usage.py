@@ -105,6 +105,7 @@ class APIUsageMonitor:
             limits = {target: normalized[key] for key, target in HEADER_ALIASES.items() if key in normalized}
             if limits:
                 item['last_limits'] = limits
+                item['last_limits_at'] = now.isoformat()
         if error:
             item['last_error'] = str(error)[:200]
         if status == 429:
