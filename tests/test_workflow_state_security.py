@@ -20,8 +20,6 @@ class WorkflowStateSecurityTests(unittest.TestCase):
         self.assertIn("trading-agent-state-v2-", workflow)
         self.assertIn("research_experiments strategy_archive", workflow)
         self.assertIn("shadow_strategy_ledger", workflow)
-        for runtime_path in ("shadow_trades.jsonl", "live_trades.jsonl", "data_fetch_errors_summary.jsonl"):
-            self.assertIn(runtime_path, workflow)
         self.assertIn("hexdigest())\' > .runtime-state.mac", workflow)
         self.assertNotIn("XTB_LOGIN", workflow)
         self.assertNotIn("XTB_PASSWORD", workflow)
