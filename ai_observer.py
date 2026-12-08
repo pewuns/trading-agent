@@ -5,6 +5,10 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Callable, Mapping
 import requests
+import time
+from api_usage import APIUsageMonitor
+from provider_controls import RateLimitManager, TokenBudgetManager
+from provider_router import ProviderRouter
 
 PROMPT_VERSION = "ai-observer-v1"
 ALLOWED_DECISIONS = frozenset({"SELECT", "REJECT", "ABSTAIN"})
@@ -36,6 +40,96 @@ def sanitize_pre_outcome_signal(signal: Mapping, *, reject_outcome_fields=False)
     if missing: raise ValueError(f"signal missing required fields: {', '.join(missing)}")
     _canonical(clean)
     return clean
+
+class RoutedJSONEvaluator:
+    """JSON-mode evaluator using the same router, quota gates and usage ledger as the bot."""
+    OPERATION = "ai_observer"
+    MAX_TOKENS = 1200
+
+    def __init__(self, api_keys, models, router, usage_monitor, timeout=20):
+        self.api_keys = dict(api_keys)
+        self.models = dict(models)
+        self.router = router
+        self.usage_monitor = usage_monitor
+        self.timeout = timeout
+        self.model = self.models.get("mistral") or self.models.get("groq") or "unknown"
+
+    def __call__(self, payload):
+        messages = [
+            {"role": "system", "content": SYSTEM_PROMPT},
+            {"role": "user", "content": json.dumps(payload, sort_keys=True, ensure_ascii=False)},
+        ]
+        candidates = self.router.candidates(
+            self.OPERATION, vision=False, messages=messages, max_tokens=self.MAX_TOKENS
+        )
+        candidates = [item for item in candidates if self.api_keys.get(item["provider"])]
+        if not candidates:
+            raise RuntimeError("No AI Observer provider is currently eligible or configured")
+        for candidate in candidates:
+            provider = candidate["provider"]
+            model = self.models[provider]
+            url = ("https://api.mistral.ai/v1/chat/completions" if provider == "mistral"
+                   else "https://api.groq.com/openai/v1/chat/completions")
+            request = {
+                "model": model,
+                "temperature": 0,
+                "response_format": {"type": "json_object"},
+                "messages": messages,
+            }
+            if provider == "groq" and model == "openai/gpt-oss-120b":
+                request.update({
+                    "max_completion_tokens": self.MAX_TOKENS,
+                    "reasoning_effort": "low",
+                    "include_reasoning": False,
+                })
+            else:
+                request["max_tokens"] = self.MAX_TOKENS
+            started = time.monotonic()
+            try:
+                response = requests.post(
+                    url,
+                    headers={"Authorization": f"Bearer {self.api_keys[provider]}",
+                             "Content-Type": "application/json"},
+                    json=request,
+                    timeout=self.timeout,
+                )
+                latency_ms = (time.monotonic() - started) * 1000
+                metadata = {
+                    "prompt_chars": sum(len(str(message.get("content", ""))) for message in messages),
+                    "max_tokens": self.MAX_TOKENS,
+                    "image_count": 0,
+                    "image_bytes": 0,
+                }
+                self.usage_monitor.record(
+                    provider, response.status_code, response.headers,
+                    error=f"HTTP {response.status_code}" if response.status_code >= 400 else None,
+                    operation=self.OPERATION, model=model, latency_ms=latency_ms,
+                    request_metadata=metadata,
+                )
+                if response.status_code >= 400:
+                    continue
+                body = response.json()
+                usage = body.get("usage", {}) if isinstance(body, Mapping) else {}
+                self.usage_monitor.record_token_usage(
+                    provider, usage, model=model, operation=self.OPERATION
+                )
+                content = body["choices"][0]["message"]["content"]
+                result = json.loads(content)
+                if not isinstance(result, Mapping):
+                    continue
+                result = dict(result)
+                result["model"] = body.get("model", model)
+                result["provider"] = provider
+                return result
+            except (requests.RequestException, ValueError, KeyError, IndexError, TypeError):
+                if 'response' not in locals():
+                    self.usage_monitor.record(
+                        provider, None, error="network_or_response_error",
+                        operation=self.OPERATION, model=model,
+                    )
+                continue
+        raise RuntimeError("All eligible AI Observer providers failed")
+
 
 class MistralJSONEvaluator:
     def __init__(self, api_key, model="mistral-small-2506", timeout=20):
@@ -125,7 +219,7 @@ class AIObserver:
         if not isinstance(risk,list) or not all(isinstance(x,str) for x in risk): raise ValueError("risk_flags must be an array of strings")
         result={"recorded_at":datetime.now(timezone.utc).isoformat(),"signal_id":str(clean["signal_id"]),
             "instrument":str(clean["instrument"]),"signal_timestamp":str(clean["timestamp"]),
-            "model":str(raw.get("model") or self.model),"prompt_version":self.prompt_version,
+            "model":str(raw.get("model") or self.model),"provider":str(raw.get("provider") or "custom"),"prompt_version":self.prompt_version,
             "input_sha256":input_hash,"input_snapshot":clean,"ai_decision":decision,"ai_score":_unit(raw.get("score"),"score"),
             "ai_confidence":_unit(raw.get("confidence"),"confidence"),"reasoning":reasoning[:12],
             "risk_flags":risk[:12],"deterministic_decision":_deterministic(clean),
@@ -153,5 +247,19 @@ def compare_selections(records):
         "execution_enabled":False,"strategy_mutation_enabled":False}
 
 def mistral_evaluator_from_env():
-    return MistralJSONEvaluator(os.environ.get("MISTRAL_API_KEY",""),
-        model=os.environ.get("AI_OBSERVER_MODEL","mistral-small-2506"))
+    usage_path = os.environ.get("API_USAGE_FILE", "api_usage.json")
+    usage = APIUsageMonitor(usage_path)
+    rate_limits = RateLimitManager(usage)
+    token_budget = TokenBudgetManager(usage)
+    router = ProviderRouter(rate_limits, token_budget)
+    models = {
+        "mistral": os.environ.get("AI_OBSERVER_MODEL", "mistral-small-2506"),
+        "groq": os.environ.get("AI_OBSERVER_GROQ_MODEL", "openai/gpt-oss-120b"),
+    }
+    keys = {
+        "mistral": os.environ.get("MISTRAL_API_KEY", ""),
+        "groq": os.environ.get("GROQ_API_KEY", ""),
+    }
+    if not any(keys.values()):
+        raise ValueError("MISTRAL_API_KEY or GROQ_API_KEY is required")
+    return RoutedJSONEvaluator(keys, models, router, usage)
