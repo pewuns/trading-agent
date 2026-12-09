@@ -13,7 +13,7 @@ class ScoringTrendTests(unittest.TestCase):
         self.assertEqual(determine_trend({"price": 95, "sma20": 100, "sma50": 90}), "UP")
 
     def test_classifies_down_when_no_conditions_are_bullish(self):
-        self.assertEqual(determine_trend({"price": 80, "sma20": 100, "sma50": 90}), "DOWN")
+        self.assertEqual(determine_trend({"price": 80, "sma20": 100, "sma50": 110}), "DOWN")
 
     def test_classifies_sideways_when_exactly_one_condition_is_bullish(self):
         self.assertEqual(determine_trend({"price": 95, "sma20": 90, "sma50": 100}), "SIDEWAYS")
