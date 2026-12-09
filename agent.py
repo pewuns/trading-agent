@@ -44,6 +44,7 @@ from state_paths import state_path
 from provider_controls import RateLimitManager, TokenBudgetManager
 from provider_router import ProviderRouter
 from data_request_controls import interval_slot, interval_cache_is_fresh, request_slot_due
+from scoring import determine_trend
 from scoring.filters import check_extreme_volatility, check_liquidity
 from indicators.technical import (
     estimate_bar_range_volatility_proxy,
@@ -2515,21 +2516,6 @@ def calculate_closed_hourly_indicators(data, decision_at=None):
 # ============================================
 # ANALIZA WIELOINTERWAŁOWA
 # ============================================
-
-def determine_trend(ind):
-    trend_count = 0
-    if ind['price'] and ind['sma20'] and ind['price'] > ind['sma20']:
-        trend_count += 1
-    if ind['price'] and ind['sma50'] and ind['price'] > ind['sma50']:
-        trend_count += 1
-    if ind['sma20'] and ind['sma50'] and ind['sma20'] > ind['sma50']:
-        trend_count += 1
-    if trend_count >= 2:
-        return 'UP'
-    if trend_count == 0:
-        return 'DOWN'
-    return 'SIDEWAYS'
-
 
 def _ohlc_bars_with_availability(data, duration_seconds, use_next_timestamp=False):
     """Convert source OHLC arrays to bars with explicit UTC close availability."""
