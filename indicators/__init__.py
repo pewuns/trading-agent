@@ -1,5 +1,7 @@
 """Technical indicators extracted from the runtime agent."""
 
+from .regime import detect_market_regime
+
 from .technical import (
     estimate_bar_range_volatility_proxy,
     calculate_vwap,
@@ -18,6 +20,7 @@ __all__ = [
     "calculate_order_flow",
     "calculate_volume_profile",
     "calculate_adx",
+    "detect_market_regime",
     "calculate_support_resistance",
     "calculate_base_indicators",
     "calculate_full_indicators",
