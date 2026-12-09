@@ -52,6 +52,7 @@ from data.fetchers import fetch_price_with_fallback
 from data.providers.yahoo import fetch_yahoo_data as _fetch_yahoo_provider
 from data.providers.cryptocompare import fetch_cryptocompare_data as _fetch_cryptocompare_provider
 from data.providers.cryptocompare import _cryptocompare_params
+from data.providers.twelvedata import fetch_twelvedata_data as _fetch_twelvedata_provider
 from indicators.regime import detect_market_regime as _detect_market_regime
 from scoring.filters import check_extreme_volatility, check_liquidity
 from indicators.technical import (
@@ -2119,68 +2120,21 @@ def fetch_cryptocompare_data(name, interval='15m', range_period='1d'):
         api_usage=API_USAGE,
     )
 def fetch_twelvedata_data(name, interval='15m', range_period='1d'):
-    """Fetch only when the central per-instrument interval scheduler is due.
-
-    Provider-local stale cache is disabled. The outer get_price_data cache
-    retains successful snapshots with their original fetched_at and falls
-    back to Yahoo if Twelve Data is unavailable.
-    """
-    symbol = FOREX_SYMBOLS.get(name)
-    if not symbol:
-        return None
-    if not TWELVEDATA_API_KEY:
-        _log_missing_api_key_once('twelvedata', name, symbol, 'TWELVEDATA_API_KEY')
-        return None
-    td_interval = TWELVEDATA_INTERVAL_MAP.get(interval)
-    if not td_interval:
-        return None
-    outputsize = TWELVEDATA_OUTPUTSIZE.get(interval, 100)
-    params = {
-        'symbol': symbol, 'interval': td_interval, 'outputsize': outputsize,
-        'apikey': TWELVEDATA_API_KEY, 'timezone': 'UTC',
-    }
-    # Twelve Data Basic: 8 credits/min. Keep requests 8 seconds apart so
-    # the 6-market 15m + hourly + daily boundary cannot burst above that cap.
-    pacing_delay = API_USAGE.seconds_until_slot('twelvedata', 8.0)
-    if pacing_delay > 0:
-        time.sleep(pacing_delay)
-    resp, err = http_get_with_retry(
-        TWELVEDATA_BASE_URL, params=params, timeout=10, retries=2
+    """Compatibility wrapper around the isolated Twelve Data provider."""
+    return _fetch_twelvedata_provider(
+        name, interval, range_period,
+        api_key=TWELVEDATA_API_KEY,
+        symbols=FOREX_SYMBOLS,
+        interval_map=TWELVEDATA_INTERVAL_MAP,
+        outputsize_map=TWELVEDATA_OUTPUTSIZE,
+        base_url=TWELVEDATA_BASE_URL,
+        http_get_with_retry=http_get_with_retry,
+        log_data_error=log_data_error,
+        log_missing_api_key_once=_log_missing_api_key_once,
+        api_usage=API_USAGE,
+        as_utc_datetime=_as_utc_datetime,
+        sleep=time.sleep,
     )
-    if resp is None:
-        log_data_error('twelvedata', name, symbol, err)
-        return None
-    try:
-        payload = resp.json()
-        if payload.get('status') == 'error':
-            api_error = str(payload.get('message', payload))
-            if any(token in api_error.lower() for token in ('rate limit', 'quota', 'credits', 'limit exceeded')):
-                API_USAGE.record('twelvedata', 200, resp.headers, error=api_error, count_request=False)
-            log_data_error('twelvedata', name, symbol, f"API zwróciło błąd: {api_error}")
-            return None
-        values = list(reversed(payload.get('values', [])))
-        opens, highs, lows, closes, volumes, timestamps = [], [], [], [], [], []
-        for value in values:
-            try:
-                row = (
-                    float(value['open']), float(value['high']), float(value['low']),
-                    float(value['close']), float(value.get('volume', 0) or 0),
-                    _as_utc_datetime(value['datetime']).timestamp(),
-                )
-            except (KeyError, ValueError, TypeError, OverflowError):
-                continue
-            opens.append(row[0]); highs.append(row[1]); lows.append(row[2])
-            closes.append(row[3]); volumes.append(row[4]); timestamps.append(row[5])
-        if len(closes) < 10:
-            log_data_error('twelvedata', name, symbol, f'za mało świec w odpowiedzi ({len(closes)})')
-            return None
-        return {
-            'prices': closes, 'highs': highs, 'lows': lows,
-            'volumes': volumes, 'opens': opens, 'timestamps': timestamps,
-        }
-    except (ValueError, KeyError, json.JSONDecodeError) as exc:
-        log_data_error('twelvedata', name, symbol, f'błąd parsowania: {exc}')
-        return None
 
 
 def _fetch_price_data_now(name, symbol, interval='15m', range_period='5d'):
