@@ -45,6 +45,7 @@ from provider_controls import RateLimitManager, TokenBudgetManager
 from provider_router import ProviderRouter
 from data_request_controls import interval_slot, interval_cache_is_fresh, request_slot_due
 from scoring import determine_trend
+from scoring.features import build_feature_vector
 from indicators.regime import detect_market_regime as _detect_market_regime
 from scoring.filters import check_extreme_volatility, check_liquidity
 from indicators.technical import (
@@ -754,55 +755,6 @@ class FeatureWeights:
             self.processed_update_ids.add(str(update_id))
         self.save()
         return True
-
-
-def build_feature_vector(ind, combined, news_analysis, divergences, macro_analysis=None, chart_ai_analysis=None):
-    """Cechy w konwencji ZNAKOWANEJ: dodatnie = przechylenie w górę (byczo),
-    ujemne = w dół (niedźwiedzio), 0 = brak/neutralne. Dzięki temu ta sama
-    regresja logistyczna przewiduje P(ruch w górę) niezależnie od tego, czy
-    ostatecznie interesuje nas sygnał LONG czy SHORT."""
-    bias_pattern = patterns_directional_bias(ind.get('candlestick_patterns', []))
-    pattern_val = 1.0 if bias_pattern == 'bull' else (-1.0 if bias_pattern == 'bear' else 0.0)
-
-    sr_val = 0.5 if ind.get('active_sr_direction') == 'LONG' else (
-        -0.5 if ind.get('active_sr_direction') == 'SHORT' else 0.0)
-
-    order_flow_val = 0.0
-    if ind.get('order_flow'):
-        order_flow_val = max(-1.0, min(1.0, ind['order_flow'].get('delta_percent', 0) / 100))
-
-    news_val = 0.0
-    if news_analysis and news_analysis.get('impact') == 'high':
-        news_val = max(-1.0, min(1.0, news_analysis.get('sentiment', 0)))
-
-    macro_val = 0.0
-    if macro_analysis and macro_analysis.get('impact') in ('high', 'medium'):
-        macro_val = max(-1.0, min(1.0, macro_analysis.get('sentiment', 0)))
-
-    chart_ai_val = 0.0
-    if chart_ai_analysis and chart_ai_analysis.get('confidence', 0) >= CHART_AI_MIN_SCORING_CONFIDENCE:
-        pred = chart_ai_analysis.get('prediction_30min')
-        conf = chart_ai_analysis.get('confidence', 0)
-        chart_ai_val = conf if pred == 'up' else (-conf if pred == 'down' else 0.0)
-
-    return {
-        'sma20': 1.0 if (ind.get('sma20') and ind['price'] > ind['sma20']) else (
-            -1.0 if ind.get('sma20') else 0.0),
-        'sma50': 1.0 if (ind.get('sma50') and ind['price'] > ind['sma50']) else (
-            -1.0 if ind.get('sma50') else 0.0),
-        'rsi': (ind.get('rsi', 50) - 50) / 50.0,
-        'vwap': 1.0 if (ind.get('vwap') and ind['price'] > ind['vwap']) else (
-            -1.0 if ind.get('vwap') else 0.0),
-        'support_resistance_reaction': sr_val,
-        'pattern': pattern_val,
-        'order_flow': order_flow_val,
-        'poc': 1.0 if (ind.get('volume_profile') and ind['price'] > ind['volume_profile']['poc']) else (
-            -1.0 if ind.get('volume_profile') else 0.0),
-        'mtf_trend': (combined.get('trend_score', 0.5) - 0.5) * 2 if combined else 0.0,
-        'news_sentiment': news_val,
-        'macro_sentiment': macro_val,
-        'chart_ai_sentiment': chart_ai_val,
-    }
 
 
 def passes_spread_cost_filters(stop_distance, target_distance, spread_abs):
