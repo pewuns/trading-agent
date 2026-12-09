@@ -45,6 +45,7 @@ from provider_controls import RateLimitManager, TokenBudgetManager
 from provider_router import ProviderRouter
 from data_request_controls import interval_slot, interval_cache_is_fresh, request_slot_due
 from scoring import determine_trend
+from indicators.regime import detect_market_regime as _detect_market_regime
 from scoring.filters import check_extreme_volatility, check_liquidity
 from indicators.technical import (
     estimate_bar_range_volatility_proxy,
@@ -489,11 +490,8 @@ def _log_missing_api_key_once(source, name, symbol, key_name):
 # ============================================
 
 def detect_market_regime(highs, lows, closes, trend_threshold=REGIME_ADX_TREND_THRESHOLD):
-    """Zwraca 'TREND', 'RANGE' albo 'UNKNOWN' (za mało danych)."""
-    adx = calculate_adx(highs, lows, closes)
-    if adx is None:
-        return 'UNKNOWN', None
-    return ('TREND' if adx >= trend_threshold else 'RANGE'), adx
+    """Kompatybilny punkt wejścia; implementacja znajduje się w indicators.regime."""
+    return _detect_market_regime(highs, lows, closes, trend_threshold=trend_threshold)
 
 # ============================================
 # KLASY
