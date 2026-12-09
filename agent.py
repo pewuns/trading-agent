@@ -51,6 +51,7 @@ from data.price_cache import load_price_request_cache, save_price_request_cache,
 from data.fetchers import fetch_price_with_fallback
 from data.providers.yahoo import fetch_yahoo_data as _fetch_yahoo_provider
 from data.providers.cryptocompare import fetch_cryptocompare_data as _fetch_cryptocompare_provider
+from data.providers.cryptocompare import _cryptocompare_params
 from indicators.regime import detect_market_regime as _detect_market_regime
 from scoring.filters import check_extreme_volatility, check_liquidity
 from indicators.technical import (
@@ -2190,6 +2191,17 @@ def _fetch_price_data_now(name, symbol, interval='15m', range_period='5d'):
         fetch_cryptocompare_data, fetch_twelvedata_data,
         fetch_yahoo_data, log_data_error,
     )
+
+
+# Twelve Data provider configuration remains in the orchestration layer
+# until its implementation is extracted in a separate, tested change.
+FOREX_SYMBOLS = {
+    'EUR/USD': 'EUR/USD', 'USD/JPY': 'USD/JPY', 'GBP/USD': 'GBP/USD',
+    'USD/CHF': 'USD/CHF', 'AUD/USD': 'AUD/USD', 'USD/CAD': 'USD/CAD',
+}
+TWELVEDATA_INTERVAL_MAP = {'5m': '5min', '15m': '15min', '60m': '1h', '1d': '1day'}
+TWELVEDATA_OUTPUTSIZE = {'5m': 100, '15m': 100, '60m': 300, '1d': 120}
+TWELVEDATA_BASE_URL = "https://api.twelvedata.com/time_series"
 
 def _load_price_request_cache():
     return load_price_request_cache(PRICE_REQUEST_CACHE_FILE)
