@@ -43,7 +43,7 @@ from api_usage import APIUsageMonitor
 from state_paths import state_path
 from provider_controls import RateLimitManager, TokenBudgetManager
 from provider_router import ProviderRouter
-from data_request_controls import interval_slot, interval_cache_is_fresh, request_slot_due
+from data.request_controls import interval_slot, interval_cache_is_fresh, request_slot_due
 from scoring import determine_trend
 from scoring.features import build_feature_vector
 from data.ohlcv import align_yahoo_ohlcv, resample_ohlcv
