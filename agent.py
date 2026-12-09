@@ -41,7 +41,7 @@ from data_sources import (
 from backtest_engine import filter_closed_ohlcv
 from api_usage import APIUsageMonitor
 from state_paths import state_path
-from provider_controls import RateLimitManager, TokenBudgetManager
+from data.rate_limits import RateLimitManager, TokenBudgetManager
 from provider_router import ProviderRouter
 from data.request_controls import interval_slot, interval_cache_is_fresh, request_slot_due
 from scoring import determine_trend
