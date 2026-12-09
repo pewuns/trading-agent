@@ -12,8 +12,7 @@ class AlignYahooOhlcvTests(unittest.TestCase):
             "close": [1.5, 2.5, 3.5, 4.5, 5.5, 6.5, 7.5, 8.5, 9.5, 10.5, 11.5],
             "volume": [10] * 11,
         }
-        timestamps = list(range(100, 111))
-        result = align_yahoo_ohlcv(quotes, timestamps)
+        result = align_yahoo_ohlcv(quotes, list(range(100, 111)))
         self.assertEqual(len(result["prices"]), 10)
         self.assertEqual(result["opens"][1], 3)
         self.assertEqual(result["prices"][1], 3.5)
@@ -25,31 +24,32 @@ class AlignYahooOhlcvTests(unittest.TestCase):
 
 
 class ResampleOhlcvTests(unittest.TestCase):
-    def test_aggregates_complete_groups(self):
-        data = {
-            "opens": [1, 2, 3, 4, 5, 6, 7, 8],
-            "highs": [2, 3, 4, 5, 6, 7, 8, 9],
-            "lows": [0, 1, 2, 3, 4, 5, 6, 7],
-            "prices": [1.5, 2.5, 3.5, 4.5, 5.5, 6.5, 7.5, 8.5],
-            "volumes": [10] * 8,
-            "timestamps": [0, 900, 1800, 2700, 3600, 4500, 5400, 6300],
+    def _data(self, timestamps):
+        count = len(timestamps)
+        return {
+            "opens": list(range(1, count + 1)),
+            "highs": list(range(2, count + 2)),
+            "lows": list(range(count)),
+            "prices": [value + 0.5 for value in range(1, count + 1)],
+            "volumes": [10] * count,
+            "timestamps": timestamps,
         }
-        result = resample_ohlcv(data, 4)
-        self.assertEqual(result["opens"], [1, 5])
-        self.assertEqual(result["highs"], [5, 9])
-        self.assertEqual(result["lows"], [0, 4])
-        self.assertEqual(result["prices"], [4.5, 8.5])
-        self.assertEqual(result["volumes"], [40, 40])
-        self.assertEqual(result["timestamps"], [2700, 6300])
+
+    def test_aggregates_complete_groups(self):
+        timestamps = [index * 900 for index in range(20)]
+        result = resample_ohlcv(self._data(timestamps), 4)
+        self.assertEqual(result["opens"], [1, 5, 9, 13, 17])
+        self.assertEqual(result["highs"], [5, 9, 13, 17, 21])
+        self.assertEqual(result["lows"], [0, 4, 8, 12, 16])
+        self.assertEqual(result["prices"], [4.5, 8.5, 12.5, 16.5, 20.5])
+        self.assertEqual(result["volumes"], [40] * 5)
+        self.assertEqual(result["timestamps"], [2700, 6300, 9900, 13500, 17100])
 
     def test_does_not_combine_candles_across_large_gaps(self):
-        data = {
-            "opens": list(range(1, 9)), "highs": list(range(2, 10)),
-            "lows": list(range(8)), "prices": list(range(1, 9)),
-            "volumes": [1] * 8,
-            "timestamps": [0, 900, 1800, 2700, 10000, 10900, 11800, 12700],
-        }
-        self.assertIsNone(resample_ohlcv(data, 4))
+        timestamps = [index * 900 for index in range(4)] + [
+            10000 + index * 900 for index in range(4)
+        ]
+        self.assertIsNone(resample_ohlcv(self._data(timestamps), 4))
 
 
 if __name__ == "__main__":
