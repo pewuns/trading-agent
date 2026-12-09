@@ -48,6 +48,7 @@ from scoring import determine_trend
 from scoring.features import build_feature_vector
 from data.ohlcv import align_yahoo_ohlcv, resample_ohlcv
 from data.price_cache import load_price_request_cache, save_price_request_cache, cached_price_result
+from data.fetchers import fetch_price_with_fallback
 from indicators.regime import detect_market_regime as _detect_market_regime
 from scoring.filters import check_extreme_volatility, check_liquidity
 from indicators.technical import (
@@ -2245,41 +2246,13 @@ def fetch_twelvedata_data(name, interval='15m', range_period='1d'):
 
 
 def _fetch_price_data_now(name, symbol, interval='15m', range_period='5d'):
-    """Punkt wejścia do pobierania świec, routing wg kategorii rynku:
-    - krypto (BITCOIN/ETHEREUM/SOLANA): CryptoCompare (główne) -> Yahoo
-      (fallback, ostatnia deska ratunku).
-    - forex (6 par - patrz FOREX_SYMBOLS): Twelve Data (główne, z harmonogramem i cache zarządzanym przez get_price_data) -> Yahoo (fallback).
-    - pozostałe (indeksy/surowce/akcje): Yahoo bezpośrednio.
-
-    Investing.com i Binance nie są źródłami cen (Investing RSS nadal dostarcza
-    newsy). Binance zwracało trwałą blokadę geograficzną HTTP 451 z GitHub
-    Actions. Zwraca (data, source)."""
-    if name in CRYPTO_SYMBOLS:
-        data = fetch_cryptocompare_data(name, interval, range_period)
-        if data:
-            return data, 'cryptocompare'
-        data = fetch_yahoo_data(symbol, interval, range_period)
-        if data:
-            return data, 'yahoo'
-        log_data_error('all_sources', name, symbol, 'CryptoCompare i Yahoo zawiodły w tym cyklu')
-        return None, None
-
-    if name in FOREX_SYMBOLS:
-        data = fetch_twelvedata_data(name, interval, range_period)
-        if data:
-            return data, 'twelvedata'
-        data = fetch_yahoo_data(symbol, interval, range_period)
-        if data:
-            return data, 'yahoo'
-        log_data_error('all_sources', name, symbol, 'Twelve Data i Yahoo zawiodły w tym cyklu')
-        return None, None
-
-    data = fetch_yahoo_data(symbol, interval, range_period)
-    if data:
-        return data, 'yahoo'
-    log_data_error('yahoo', name, symbol, 'Yahoo nie zwróciło danych w tym cyklu')
-    return None, None
-
+    """Compatibility wrapper around the independent market-data router."""
+    return fetch_price_with_fallback(
+        name, symbol, interval, range_period,
+        CRYPTO_SYMBOLS, FOREX_SYMBOLS,
+        fetch_cryptocompare_data, fetch_twelvedata_data,
+        fetch_yahoo_data, log_data_error,
+    )
 
 def _load_price_request_cache():
     return load_price_request_cache(PRICE_REQUEST_CACHE_FILE)
