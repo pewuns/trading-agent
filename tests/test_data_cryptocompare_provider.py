@@ -16,16 +16,15 @@ class CryptoCompareProviderTests(unittest.TestCase):
     def missing_key(self, *args):
         self.missing.append(args)
 
-    def fetch(self, response=None, error=None, **kwargs):
+    def fetch(self, response=None, error=None, interval="15m"):
         return fetch_cryptocompare_data(
-            "BITCOIN", interval="15m", api_key="test-key",
+            "BITCOIN", interval=interval, api_key="test-key",
             symbols={"BITCOIN": "BTC"},
             base_url="https://example.test/data/v2",
             http_get_with_retry=lambda *a, **k: (response, error),
             log_data_error=self.log_error,
             log_missing_api_key_once=self.missing_key,
             api_usage=self.api_usage,
-            **kwargs,
         )
 
     def test_success_parses_ohlcv_and_skips_zero_fillers(self):
