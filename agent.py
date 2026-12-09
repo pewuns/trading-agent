@@ -50,6 +50,8 @@ from data.ohlcv import align_yahoo_ohlcv, resample_ohlcv
 from data.price_cache import load_price_request_cache, save_price_request_cache, cached_price_result
 from data.fetchers import fetch_price_with_fallback
 from data.providers.yahoo import fetch_yahoo_data as _fetch_yahoo_provider
+from data.providers.cryptocompare import fetch_cryptocompare_data as _fetch_cryptocompare_provider
+from data.providers.cryptocompare import _cryptocompare_params
 from indicators.regime import detect_market_regime as _detect_market_regime
 from scoring.filters import check_extreme_volatility, check_liquidity
 from indicators.technical import (
@@ -2105,82 +2107,17 @@ def _cryptocompare_params(interval):
 
 
 def fetch_cryptocompare_data(name, interval='15m', range_period='1d'):
-    """GŁÓWNE (jedyne) źródło cen dla krypto (BITCOIN/ETHEREUM/SOLANA).
-    NAPRAWIONE: CryptoCompare zwracało HTTP 401 "API key required" -
-    darmowy klucz jest teraz wymagany nawet do danych historycznych
-    (wcześniejsze założenie, że nie jest potrzebny, okazało się błędne -
-    potwierdzone realnymi błędami w data_fetch_errors.jsonl). Bez ustawionego
-    CRYPTOCOMPARE_API_KEY funkcja od razu loguje to i spada na Yahoo,
-    zamiast wysyłać skazane na porażkę zapytania."""
-    fsym = CRYPTO_SYMBOLS.get(name)
-    if not fsym:
-        return None
-    if not CRYPTOCOMPARE_API_KEY:
-        _log_missing_api_key_once(
-            'cryptocompare', name, fsym, 'CRYPTOCOMPARE_API_KEY'
-        )
-        return None
-    endpoint, aggregate, limit = _cryptocompare_params(interval)
-    if endpoint is None:
-        log_data_error('cryptocompare', name, fsym, f'nieznany interwał {interval}')
-        return None
-
-    url = f"{CRYPTOCOMPARE_BASE_URL}/{endpoint}"
-    params = {'fsym': fsym, 'tsym': 'USD', 'aggregate': aggregate, 'limit': limit}
-    headers = {'authorization': f'Apikey {CRYPTOCOMPARE_API_KEY}'}
-    resp, err = http_get_with_retry(url, params=params, headers=headers, timeout=10, retries=2)
-    if resp is None:
-        log_data_error('cryptocompare', name, fsym, err)
-        return None
-    try:
-        payload = resp.json()
-        if payload.get('Response') != 'Success':
-            api_error = str(payload.get('Message', payload))
-            if any(token in api_error.lower() for token in ('rate limit', 'quota', 'limit exceeded')):
-                API_USAGE.record('cryptocompare', 200, resp.headers, error=api_error, count_request=False)
-                rate_limit = payload.get('RateLimit') or {}
-                API_USAGE.record_quota_details('cryptocompare', rate_limit)
-                cooldown = API_USAGE.cryptocompare_cooldown_seconds(rate_limit)
-                API_USAGE.block_provider('cryptocompare', cooldown, reason='CryptoCompare quota exhausted')
-            log_data_error('cryptocompare', name, fsym,
-                            f"API zwróciło błąd: {api_error}")
-            return None
-        rows = payload.get('Data', {}).get('Data', [])
-        opens, highs, lows, closes, volumes, timestamps = [], [], [], [], [], []
-        for r in rows:
-            o, h, l, c = r.get('open'), r.get('high'), r.get('low'), r.get('close')
-            if None in (o, h, l, c) or (o == 0 and h == 0 and l == 0 and c == 0):
-                continue  # CryptoCompare czasem zwraca zerowe wypełniacze na początku okna
-            opens.append(o); highs.append(h); lows.append(l); closes.append(c)
-            volumes.append(r.get('volumeto', 0) or 0)
-            timestamps.append(r.get('time'))
-        if len(closes) < 10:
-            log_data_error('cryptocompare', name, fsym, f'za mało świec w odpowiedzi ({len(closes)})')
-            return None
-        result = {
-            'prices': closes, 'highs': highs, 'lows': lows, 'volumes': volumes,
-            'opens': opens, 'timestamps': timestamps,
-        }
-        return result
-    except (ValueError, KeyError, TypeError, json.JSONDecodeError) as e:
-        log_data_error('cryptocompare', name, fsym, f'błąd parsowania: {e}')
-        return None
-
-
-# ============================================
-# Twelve Data - GŁÓWNE źródło cen dla forexu (6 par), Yahoo jako fallback.
-# ============================================
-# Harmonogram requestów jest wspólny dla wszystkich dostawców i egzekwowany
-# przez get_price_data: 15m co kwadrans, 60m co godzinę, 1d raz na dobę.
-FOREX_SYMBOLS = {  # nazwa w MARKETS -> symbol Twelve Data (ten sam format co nazwa)
-    'EUR/USD': 'EUR/USD', 'USD/JPY': 'USD/JPY', 'GBP/USD': 'GBP/USD',
-    'USD/CHF': 'USD/CHF', 'AUD/USD': 'AUD/USD', 'USD/CAD': 'USD/CAD',
-}
-TWELVEDATA_INTERVAL_MAP = {'5m': '5min', '15m': '15min', '60m': '1h', '1d': '1day'}
-TWELVEDATA_OUTPUTSIZE = {'5m': 100, '15m': 100, '60m': 300, '1d': 120}
-TWELVEDATA_BASE_URL = "https://api.twelvedata.com/time_series"
-
-
+    """Compatibility wrapper for the isolated CryptoCompare provider."""
+    return _fetch_cryptocompare_provider(
+        name, interval, range_period,
+        api_key=CRYPTOCOMPARE_API_KEY,
+        symbols=CRYPTO_SYMBOLS,
+        base_url=CRYPTOCOMPARE_BASE_URL,
+        http_get_with_retry=http_get_with_retry,
+        log_data_error=log_data_error,
+        log_missing_api_key_once=_log_missing_api_key_once,
+        api_usage=API_USAGE,
+    )
 def fetch_twelvedata_data(name, interval='15m', range_period='1d'):
     """Fetch only when the central per-instrument interval scheduler is due.
 
@@ -2254,6 +2191,17 @@ def _fetch_price_data_now(name, symbol, interval='15m', range_period='5d'):
         fetch_cryptocompare_data, fetch_twelvedata_data,
         fetch_yahoo_data, log_data_error,
     )
+
+
+# Twelve Data provider configuration remains in the orchestration layer
+# until its implementation is extracted in a separate, tested change.
+FOREX_SYMBOLS = {
+    'EUR/USD': 'EUR/USD', 'USD/JPY': 'USD/JPY', 'GBP/USD': 'GBP/USD',
+    'USD/CHF': 'USD/CHF', 'AUD/USD': 'AUD/USD', 'USD/CAD': 'USD/CAD',
+}
+TWELVEDATA_INTERVAL_MAP = {'5m': '5min', '15m': '15min', '60m': '1h', '1d': '1day'}
+TWELVEDATA_OUTPUTSIZE = {'5m': 100, '15m': 100, '60m': 300, '1d': 120}
+TWELVEDATA_BASE_URL = "https://api.twelvedata.com/time_series"
 
 def _load_price_request_cache():
     return load_price_request_cache(PRICE_REQUEST_CACHE_FILE)
