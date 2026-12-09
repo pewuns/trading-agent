@@ -49,6 +49,7 @@ from scoring.features import build_feature_vector
 from data.ohlcv import align_yahoo_ohlcv, resample_ohlcv
 from data.price_cache import load_price_request_cache, save_price_request_cache, cached_price_result
 from data.fetchers import fetch_price_with_fallback
+from data.providers.yahoo import fetch_yahoo_data as _fetch_yahoo_provider
 from indicators.regime import detect_market_regime as _detect_market_regime
 from scoring.filters import check_extreme_volatility, check_liquidity
 from indicators.technical import (
@@ -2309,33 +2310,13 @@ def get_price_data(name, symbol, interval='15m', range_period='5d'):
 
 
 def fetch_yahoo_data(symbol, interval='15m', range_period='5d'):
-    """
-    Yahoo Finance: główne źródło dla części rynków i fallback dla pozostałych.
-    NAPRAWIONE: wcześniej close/high/low/volume/open
-    filtrowane były osobno, więc przy różnych pozycjach None w poszczególnych
-    polach indeksy przestawały się zgadzać między tablicami (świeca closes[i]
-    mogła nie odpowiadać highs[i]). Teraz wiersze są wyrównywane RAZEM i
-    odrzucane tylko wtedy, gdy którekolwiek pole w danym wierszu jest None.
-    """
-    url = f"https://query1.finance.yahoo.com/v8/finance/chart/{symbol}"
-    params = {'interval': interval, 'range': range_period}
-    headers = {'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36'}
-    resp, err = http_get_with_retry(url, params=params, headers=headers, timeout=10)
-    if resp is None:
-        log_data_error('yahoo', symbol, symbol, err)
-        return None
-    try:
-        data = resp.json()
-        result = data['chart']['result'][0]
-        quotes = result['indicators']['quote'][0]
-        aligned = align_yahoo_ohlcv(quotes, result.get('timestamp', []) or [])
-        if aligned is None:
-            log_data_error('yahoo', symbol, symbol, 'za mało wyrównanych świec')
-            return None
-        return aligned
-    except (KeyError, IndexError, TypeError) as e:
-        log_data_error('yahoo', symbol, symbol, f'błąd parsowania: {e}')
-        return None
+    """Compatibility wrapper for the isolated Yahoo Finance provider."""
+    return _fetch_yahoo_provider(
+        symbol, interval, range_period,
+        http_get_with_retry=http_get_with_retry,
+        log_data_error=log_data_error,
+        align_ohlcv=align_yahoo_ohlcv,
+    )
 
 
 def closed_hourly_ohlcv(data, decision_at=None):
