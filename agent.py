@@ -47,6 +47,7 @@ from data_request_controls import interval_slot, interval_cache_is_fresh, reques
 from scoring import determine_trend
 from scoring.features import build_feature_vector
 from data.ohlcv import align_yahoo_ohlcv, resample_ohlcv
+from data.price_cache import load_price_request_cache, save_price_request_cache, cached_price_result
 from indicators.regime import detect_market_regime as _detect_market_regime
 from scoring.filters import check_extreme_volatility, check_liquidity
 from indicators.technical import (
@@ -2281,26 +2282,14 @@ def _fetch_price_data_now(name, symbol, interval='15m', range_period='5d'):
 
 
 def _load_price_request_cache():
-    try:
-        with open(PRICE_REQUEST_CACHE_FILE, encoding='utf-8') as stream:
-            value = json.load(stream)
-            return value if isinstance(value, dict) else {}
-    except (OSError, ValueError):
-        return {}
+    return load_price_request_cache(PRICE_REQUEST_CACHE_FILE)
 
 
 def _save_price_request_cache(cache):
-    temp = PRICE_REQUEST_CACHE_FILE + '.tmp'
-    try:
-        with open(temp, 'w', encoding='utf-8') as stream:
-            json.dump(cache, stream, ensure_ascii=False)
-        os.replace(temp, PRICE_REQUEST_CACHE_FILE)
-    except OSError as exc:
-        logger.warning(f'Nie udało się zapisać cache harmonogramu świec: {exc}')
-        try:
-            os.unlink(temp)
-        except OSError:
-            pass
+    save_price_request_cache(
+        cache, PRICE_REQUEST_CACHE_FILE, logger=logger,
+        warning_message='Nie udało się zapisać cache harmonogramu świec',
+    )
 
 
 def get_price_data(name, symbol, interval='15m', range_period='5d'):
@@ -2315,18 +2304,10 @@ def get_price_data(name, symbol, interval='15m', range_period='5d'):
     same_slot = not request_slot_due(interval, slot, previous_slot)
 
     def cached_result(stale=False):
-        data = entry.get('data')
-        fetched_at = entry.get('fetched_at')
-        if not data or not fetched_at:
-            return None, None
-        try:
-            age = (now - _as_utc_datetime(fetched_at)).total_seconds()
-        except (TypeError, ValueError, OverflowError):
-            return None, None
-        if interval_cache_is_fresh(interval, age):
-            source = entry.get('source', 'unknown')
-            return data, f"stale-cache:{source}" if stale else source
-        return None, None
+        return cached_price_result(
+            entry, interval, now, stale=stale,
+            datetime_parser=_as_utc_datetime,
+        )
 
     if same_slot:
         return cached_result(stale=(entry.get('slot') != slot))
