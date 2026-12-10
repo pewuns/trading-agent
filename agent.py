@@ -54,6 +54,7 @@ from data.providers.cryptocompare import fetch_cryptocompare_data as _fetch_cryp
 from data.providers.cryptocompare import _cryptocompare_params
 from data.providers.twelvedata import fetch_twelvedata_data as _fetch_twelvedata_provider
 from indicators.regime import detect_market_regime as _detect_market_regime
+from ai.memory import AIMemory as _AIMemory
 from scoring.filters import check_extreme_volatility, check_liquidity
 from signals.portfolio import (
     apply_cluster_limits as _apply_signal_cluster_limits,
@@ -509,40 +510,15 @@ def detect_market_regime(highs, lows, closes, trend_threshold=REGIME_ADX_TREND_T
 # KLASY
 # ============================================
 
-class AIMemory:
+class AIMemory(_AIMemory):
+    """Compatibility wrapper retaining the agent-level defaults."""
+
     def __init__(self, file_path=AI_MEMORY_FILE):
-        self.file_path = file_path
-        self.memory = self.load()
-
-    def load(self):
-        try:
-            if os.path.exists(self.file_path):
-                with open(self.file_path, 'r', encoding='utf-8') as f:
-                    return json.load(f)
-        except Exception as e:
-            logger.warning(f"Nie udało się wczytać {self.file_path}: {e}")
-        return {'lessons': []}
-
-    def save(self):
-        try:
-            with open(self.file_path, 'w', encoding='utf-8') as f:
-                json.dump(self.memory, f, indent=2, ensure_ascii=False)
-        except Exception as e:
-            logger.error(f"Nie udało się zapisać {self.file_path}: {e}")
-
-    def add_lesson(self, lesson):
-        self.memory['lessons'].append({
-            'timestamp': datetime.now(pytz.utc).isoformat(),
-            'lesson': lesson
-        })
-        self.memory['lessons'] = self.memory['lessons'][-500:]
-        self.save()
-
-    def get_context(self):
-        if not self.memory['lessons']:
-            return "Brak wcześniejszych lekcji."
-        lessons_text = "\n".join([f"- {l['lesson'][:200]}" for l in self.memory['lessons'][-15:]])
-        return f"Dotychczasowe lekcje:\n{lessons_text}"
+        super().__init__(
+            file_path=file_path,
+            logger=logger,
+            timestamp_fn=lambda: datetime.now(pytz.utc),
+        )
 
 
 class TimeframeWeights:
