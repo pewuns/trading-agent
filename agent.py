@@ -58,6 +58,7 @@ from ai.memory import AIMemory as _AIMemory
 from learning.timeframe_weights import TimeframeWeights as _TimeframeWeights
 from learning.feature_weights import FeatureWeights as _FeatureWeights
 from learning.adaptive_threshold import AdaptiveThreshold as _AdaptiveThreshold
+from learning.performance_stats import PerformanceStats as _PerformanceStats
 from scoring.filters import check_extreme_volatility, check_liquidity
 from signals.portfolio import (
     apply_cluster_limits as _apply_signal_cluster_limits,
@@ -577,59 +578,18 @@ class AdaptiveThreshold(_AdaptiveThreshold):
         )
 
 
-class PerformanceStats:
-    """Śledzi win-rate i średnie R (zysk/strata w jednostkach ryzyka) - dane
-    wejściowe do position sizingu metodą fractional Kelly."""
+class PerformanceStats(_PerformanceStats):
+    """Compatibility wrapper retaining the agent-level defaults."""
 
     def __init__(self, file_path=PERFORMANCE_STATS_FILE):
-        self.file_path = file_path
-        self.records = self.load()
-
-    def load(self):
-        try:
-            if os.path.exists(self.file_path):
-                with open(self.file_path, 'r', encoding='utf-8') as f:
-                    return json.load(f)
-        except Exception as e:
-            logger.warning(f"Nie udało się wczytać {self.file_path}: {e}")
-        return []
-
-    def save(self):
-        try:
-            with open(self.file_path, 'w', encoding='utf-8') as f:
-                json.dump(self.records[-1000:], f, indent=2)
-        except Exception as e:
-            logger.error(f"Nie udało się zapisać {self.file_path}: {e}")
-
-    def record(self, outcome, r_multiple, signal_id=None, market=None, costs_verified=False):
-        if outcome not in ('win', 'loss', 'timeout'):
-            return
-        if signal_id and any(record.get('signal_id') == signal_id for record in self.records):
-            return False
-        record = {'outcome': outcome, 'r_multiple': r_multiple, 'signal_id': signal_id,
-                  'costs_verified': bool(costs_verified)}
-        if market:
-            record['market'] = str(market).upper()
-        self.records.append(record)
-        self.save()
-        return True
+        super().__init__(
+            file_path=file_path,
+            logger=logger,
+            default_min_samples=MIN_SAMPLES_FOR_KELLY,
+        )
 
     def get_stats(self, min_samples=MIN_SAMPLES_FOR_KELLY, market=None):
-        records = [r for r in self.records if r.get('costs_verified') is True]
-        if market is not None:
-            market_key = str(market).upper()
-            records = [r for r in records if str(r.get('market', '')).upper() == market_key]
-        settled = [r for r in records if r.get('outcome') in ('win', 'loss')]
-        if len(settled) < min_samples:
-            return None
-        wins = [r['r_multiple'] for r in settled if r['outcome'] == 'win']
-        losses = [abs(r['r_multiple']) for r in settled if r['outcome'] == 'loss']
-        if not wins or not losses:
-            return None
-        win_rate = len(wins) / (len(wins) + len(losses))
-        avg_win_r = sum(wins) / len(wins)
-        avg_loss_r = sum(losses) / len(losses)
-        return win_rate, avg_win_r, avg_loss_r
+        return super().get_stats(min_samples=min_samples, market=market)
 
 
 # Backward-compatible names retained for existing callers and tests.
