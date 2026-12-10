@@ -25,6 +25,7 @@ class MacroAnalysisTests(unittest.TestCase):
         self.assertIn("d" * 160, prompt)
         self.assertNotIn("d" * 161, prompt)
         self.assertIn("Nie wymyślaj dodatkowych danych", prompt)
+        self.assertIn('"?" jeśli nieznany', prompt)
 
     def test_empty_events_or_events_without_titles_skip_ai_call(self):
         logger = _Logger()
