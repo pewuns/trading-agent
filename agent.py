@@ -1022,12 +1022,10 @@ class SignalManager:
             return False
 
     def _append_archive(self, event, signal):
-        record = {
-            'event': event,
-            'timestamp': datetime.now(pytz.utc).isoformat(),
-            'signal_id': signal['signal_id'],
-            'signal': signal,
-        }
+        from signals.persistence import build_archive_record
+        record = build_archive_record(
+            event, signal, datetime.now(pytz.utc).isoformat()
+        )
         try:
             with open(self.archive_path, 'a', encoding='utf-8') as f:
                 f.write(json.dumps(record, ensure_ascii=False) + '\n')
