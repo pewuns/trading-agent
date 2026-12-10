@@ -55,6 +55,10 @@ from data.providers.cryptocompare import _cryptocompare_params
 from data.providers.twelvedata import fetch_twelvedata_data as _fetch_twelvedata_provider
 from indicators.regime import detect_market_regime as _detect_market_regime
 from scoring.filters import check_extreme_volatility, check_liquidity
+from signals.portfolio import (
+    apply_cluster_limits as _apply_signal_cluster_limits,
+    open_signal_cluster_counts as _count_open_signal_clusters,
+)
 from indicators.technical import (
     estimate_bar_range_volatility_proxy,
     calculate_vwap,
@@ -3509,29 +3513,17 @@ def generate_monthly_report():
 # ============================================
 
 def apply_cluster_limits(signals, max_per_cluster=MAX_PER_CLUSTER, existing_counts=None):
-    """Limituje liczbę jednoczesnych sygnałów w tym samym klastrze
-    korelacji (np. max 2 z 'tech_stocks' naraz), żeby nie otwierać
-    de facto tej samej skorelowanej ekspozycji wielokrotnie."""
-    cluster_counts = dict(existing_counts or {})
-    result = []
-    for s in signals:
-        cluster = CORRELATION_CLUSTERS.get(s['name'], 'other')
-        if cluster_counts.get(cluster, 0) >= max_per_cluster:
-            logger.info(f"Pominięto {s['name']} - limit ekspozycji na klaster '{cluster}' osiągnięty")
-            continue
-        cluster_counts[cluster] = cluster_counts.get(cluster, 0) + 1
-        result.append(s)
-    return result
+    """Backward-compatible entry point for signal portfolio cluster limits."""
+    return _apply_signal_cluster_limits(
+        signals, CORRELATION_CLUSTERS,
+        max_per_cluster=max_per_cluster,
+        existing_counts=existing_counts,
+    )
 
 
 def _open_signal_cluster_counts(signals):
-    counts = {}
-    for signal in signals.values():
-        if signal.get('status') != 'open':
-            continue
-        cluster = CORRELATION_CLUSTERS.get(signal.get('name'), 'other')
-        counts[cluster] = counts.get(cluster, 0) + 1
-    return counts
+    """Backward-compatible entry point for open signal exposure counts."""
+    return _count_open_signal_clusters(signals, CORRELATION_CLUSTERS)
 
 
 def initialize_shadow_learning_state():
