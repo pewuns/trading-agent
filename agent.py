@@ -1062,13 +1062,10 @@ class SignalManager:
             last_evaluated = _as_utc_datetime(
                 sig.get('last_evaluated_at') or sig['timestamp']
             )
-            bars_since_signal = [
-                (bar, bar['timestamp'] + timedelta(minutes=15))
-                for bar in _ohlcv_bars(data)
-                if bar['timestamp'] >= signal_time
-                and bar['timestamp'] + timedelta(minutes=15) <= now
-            ]
-            current_price = bars_since_signal[-1][0]['close'] if bars_since_signal else None
+            from signals.evaluation import completed_bars_since_signal
+            bars_since_signal, current_price = completed_bars_since_signal(
+                _ohlcv_bars(data), signal_time, now
+            )
             outcome = None
             exit_price = None
             exit_bar_timestamp = None
