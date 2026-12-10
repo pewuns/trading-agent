@@ -66,6 +66,7 @@ from learning.near_miss_store import (
 )
 from learning.near_miss_evaluation import resolve_near_miss_outcome
 from notifications.telegram import send_telegram as _send_telegram
+from notifications.heartbeat import send_daily_heartbeat as _send_daily_heartbeat
 from reporting.log_rotation import (
     rotation_breakdown_key,
     write_rotation_summaries,
@@ -1356,45 +1357,18 @@ def send_telegram(message, add_disclaimer=True):
 
 
 def send_daily_heartbeat(state_file=None, now=None):
-    """Wysyła maksymalnie jedno potwierdzenie działania dziennie (Europe/Warsaw).
-
-    Datę zapisujemy dopiero po potwierdzeniu Telegram API, dzięki czemu błąd
-    wysyłki nie blokuje kolejnej próby w następnym cyklu.
-    """
-    state_file = state_file or HEARTBEAT_STATE_FILE
-    now = now or datetime.now(TIMEZONE)
-    if now.tzinfo is None:
-        now = TIMEZONE.localize(now)
-    local_now = now.astimezone(TIMEZONE)
-    today = local_now.date().isoformat()
-    try:
-        with open(state_file, 'r', encoding='utf-8') as f:
-            state = json.load(f)
-        if state.get('sent_date') == today:
-            return False
-    except FileNotFoundError:
-        pass
-    except (OSError, ValueError, AttributeError) as e:
-        logger.warning(f"Nie można odczytać stanu heartbeat ({type(e).__name__}); ponawiam wysyłkę.")
-
-    message = (
-        "💓 *Trading Agent — heartbeat*\\n\\n"
-        f"Status: aktywny\\nTryb: {AGENT_MODE.value}\\n"
-        f"Instrumenty skonfigurowane: {len(MARKETS)}\\n"
-        f"Czas: {local_now.strftime('%Y-%m-%d %H:%M %Z')}"
+    return _send_daily_heartbeat(
+        state_file=state_file or HEARTBEAT_STATE_FILE,
+        now=now,
+        timezone=TIMEZONE,
+        now_fn=datetime.now,
+        mode=AGENT_MODE,
+        markets=MARKETS,
+        should_send_notifications=should_send_notifications,
+        format_message=get_notification_message,
+        send_telegram=send_telegram,
+        logger=logger,
     )
-    if not should_send_notifications() or not send_telegram(get_notification_message(message), add_disclaimer=False):
-        logger.warning("Heartbeat nie został potwierdzony przez Telegram; kolejna próba nastąpi w następnym cyklu.")
-        return False
-    try:
-        temp_file = state_file + '.tmp'
-        with open(temp_file, 'w', encoding='utf-8') as f:
-            json.dump({'sent_date': today}, f)
-        os.replace(temp_file, state_file)
-    except OSError as e:
-        logger.error(f"Nie udało się zapisać stanu heartbeat: {e}")
-        return False
-    return True
 
 
 # ============================================
