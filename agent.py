@@ -1158,10 +1158,15 @@ class SignalManager:
                 should_record_stats=should_record_stats,
             )
 
-            if (outcome in ('win', 'loss') or sig.get('exit_reason') == 'session_end') \
-                    and circuit_breaker is not None and should_record_stats():
-                # Daily circuit breaker uses gross paper R until execution costs are verified.
-                circuit_breaker.record_trade(sig['gross_r_multiple'], timestamp=sig['closed_at'])
+            from signals.circuit_breaker import record_closed_trade
+            record_closed_trade(
+                circuit_breaker=circuit_breaker,
+                outcome=outcome,
+                exit_reason=sig.get('exit_reason'),
+                gross_r=sig['gross_r_multiple'],
+                closed_at=sig['closed_at'],
+                should_record_stats=should_record_stats,
+            )
 
             self._append_archive('closed', sig)
             log_trade_outcome(signal_id, outcome, sig.get('r_multiple', 0.0))
