@@ -95,5 +95,39 @@ class AtomicWriteSignalsTests(unittest.TestCase):
             self.assertEqual(os.listdir(directory), [])
 
 
+class AppendArchiveRecordTests(unittest.TestCase):
+    def test_appends_jsonl_record_with_unicode_and_newline(self):
+        import json
+        import logging
+        import os
+        import tempfile
+        from signals.archive import append_archive_record
+
+        with tempfile.TemporaryDirectory() as directory:
+            path = os.path.join(directory, "archive.jsonl")
+            with open(path, "w", encoding="utf-8") as handle:
+                handle.write('{"event":"prior"}\n')
+
+            record = {"event": "closed", "signal": {"name": "ZŁOTO"}}
+            self.assertTrue(append_archive_record(path, record, logging.getLogger("test")))
+
+            with open(path, encoding="utf-8") as handle:
+                lines = handle.readlines()
+            self.assertEqual(len(lines), 2)
+            self.assertEqual(json.loads(lines[0]), {"event": "prior"})
+            self.assertEqual(json.loads(lines[1]), record)
+
+    def test_returns_false_and_logs_when_archive_cannot_be_written(self):
+        import logging
+        from unittest.mock import patch
+        from signals.archive import append_archive_record
+
+        logger = logging.getLogger("archive-test")
+        with patch("builtins.open", side_effect=OSError("disk unavailable")):
+            self.assertFalse(append_archive_record(
+                "/unavailable/archive.jsonl", {"event": "closed"}, logger
+            ))
+
+
 if __name__ == "__main__":
     unittest.main()

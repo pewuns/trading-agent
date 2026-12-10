@@ -984,18 +984,11 @@ class SignalManager:
 
     def _append_archive(self, event, signal):
         from signals.persistence import build_archive_record
+        from signals.archive import append_archive_record
         record = build_archive_record(
             event, signal, datetime.now(pytz.utc).isoformat()
         )
-        try:
-            with open(self.archive_path, 'a', encoding='utf-8') as f:
-                f.write(json.dumps(record, ensure_ascii=False) + '\n')
-                f.flush()
-                os.fsync(f.fileno())
-            return True
-        except Exception as e:
-            logger.error(f"Nie udało się zapisać do {self.archive_path}: {e}")
-            return False
+        return append_archive_record(self.archive_path, record, logger)
 
     def should_send_signal(self, signal, now=None):
         """Only allow new signals when the market has no active or recent position."""
