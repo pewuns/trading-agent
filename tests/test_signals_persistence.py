@@ -106,7 +106,7 @@ class AppendArchiveRecordTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as directory:
             path = os.path.join(directory, "archive.jsonl")
             with open(path, "w", encoding="utf-8") as handle:
-                handle.write('{"event":"prior"}\\n')
+                handle.write('{"event":"prior"}\n')
 
             record = {"event": "closed", "signal": {"name": "ZŁOTO"}}
             self.assertTrue(append_archive_record(path, record, logging.getLogger("test")))
