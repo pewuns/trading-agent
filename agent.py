@@ -1002,24 +1002,8 @@ class SignalManager:
         return {}
 
     def save_signals(self):
-        temp_path = None
-        try:
-            directory = os.path.dirname(os.path.abspath(self.file_path))
-            with tempfile.NamedTemporaryFile(
-                mode='w', encoding='utf-8', dir=directory,
-                prefix='.signals-', suffix='.tmp', delete=False,
-            ) as f:
-                temp_path = f.name
-                json.dump(self.signals, f, indent=2, ensure_ascii=False)
-                f.flush()
-                os.fsync(f.fileno())
-            os.replace(temp_path, self.file_path)
-            return True
-        except Exception as e:
-            logger.error(f"Nie udało się zapisać {self.file_path}: {e}")
-            if temp_path and os.path.exists(temp_path):
-                os.unlink(temp_path)
-            return False
+        from signals.persistence import atomic_write_signals
+        return atomic_write_signals(self.file_path, self.signals, logger)
 
     def _append_archive(self, event, signal):
         from signals.persistence import build_archive_record
