@@ -1,9 +1,7 @@
 import json
-import tempfile
 import unittest
 from datetime import datetime
 from pathlib import Path
-from types import SimpleNamespace
 
 import pytz
 
