@@ -38,7 +38,7 @@ class HeartbeatNotificationTests(unittest.TestCase):
 
         return send_daily_heartbeat(
             state_file=str(state_file),
-            now=now,
+            now=self.now if now is None else now,
             timezone=self.timezone,
             now_fn=datetime.now,
             mode=self.mode,
