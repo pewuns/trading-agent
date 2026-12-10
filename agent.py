@@ -56,6 +56,13 @@ from data.providers.twelvedata import fetch_twelvedata_data as _fetch_twelvedata
 from indicators.regime import detect_market_regime as _detect_market_regime
 from ai.memory import AIMemory as _AIMemory
 from ai.news_analysis import analyze_news_with_ai as _analyze_news_with_ai
+from data.macro_state import (
+    load_macro_state as _load_macro_state,
+    save_macro_state as _save_macro_state,
+    store_macro_events as _store_macro_events,
+    get_cached_macro_analysis as _get_cached_macro_analysis,
+    is_macro_fetch_time as _is_macro_fetch_time,
+)
 from ai.chart_state import (
     load_chart_ai_state as _load_chart_ai_state,
     save_chart_ai_state as _save_chart_ai_state,
@@ -1172,23 +1179,8 @@ def is_evening_summary_time():
 
 
 def is_macro_fetch_time(state):
-    """Sprawdza, czy jesteśmy w oknie jednego z config.MACRO_HOURS (rano /
-    przed otwarciem US / po zamknięciu głównych sesji) i czy dla TEGO okna
-    dziś jeszcze nie pobieraliśmy danych makro (żeby przy cyklu co 10 minut
-    nie odpalać pobrania makro kilkukrotnie w tym samym oknie).
-
-    Okno POSZERZONE do 20 min (z 10) - GitHub Actions cron nie gwarantuje
-    dokładnego wykonania co 10 minut, więc jeden spóźniony/pominięty cykl
-    (typowo kilkanaście minut poślizgu) mógł wcześniej całkowicie skasować
-    wąskie 10-minutowe okno. MACRO_HOURS (7:00, 14:30, 22:00) mają odstępy
-    co najmniej 90 minut, więc 20-minutowe okna się nie nakładają."""
-    now = datetime.now(TIMEZONE)
-    today_key = now.strftime('%Y-%m-%d')
-    for window_name, (h, m) in MACRO_HOURS.items():
-        if is_time_for(h, m, window_m=20):
-            last_run = state.get('last_run', {}).get(window_name)
-            return last_run != today_key
-    return False
+    """Sprawdza skonfigurowane okna pobierania makro, maksymalnie raz dziennie."""
+    return _is_macro_fetch_time(state, MACRO_HOURS, datetime.now(TIMEZONE), 20)
 
 
 def is_session_active(session, market_info=None):
@@ -2014,17 +2006,8 @@ def fetch_macro_data():
 
 
 def store_macro_events(events):
-    """Zapisuje WSZYSTKIE pobrane wydarzenia/newsy makro (nie tylko top 5
-    wysyłane na Telegram) do MACRO_DATA_FILE - to jest materiał do nauki/
-    analizy, zgodnie z założeniem 'do nauki użyj wszystkich ważnych danych
-    makro'."""
-    try:
-        ts = datetime.now(pytz.utc).isoformat()
-        with open(MACRO_DATA_FILE, 'a', encoding='utf-8') as f:
-            for ev in events:
-                f.write(json.dumps({'fetched_at': ts, 'event': ev}, ensure_ascii=False) + "\n")
-    except Exception as e:
-        logger.error(f"Nie udało się zapisać {MACRO_DATA_FILE}: {e}")
+    """Zapisuje wszystkie surowe wydarzenia makro do append-only historii."""
+    return _store_macro_events(events, MACRO_DATA_FILE, logger, datetime.now(pytz.utc))
 
 
 def analyze_macro_with_ai(events):
@@ -2076,40 +2059,18 @@ Odpowiedz WYŁĄCZNIE w JSON, bez żadnego dodatkowego tekstu:
 
 
 def load_macro_state():
-    try:
-        if os.path.exists(MACRO_STATE_FILE):
-            with open(MACRO_STATE_FILE, 'r', encoding='utf-8') as f:
-                return json.load(f)
-    except Exception as e:
-        logger.warning(f"Nie udało się wczytać {MACRO_STATE_FILE}: {e}")
-    return {'last_run': {}, 'market_impact': {}, 'analyzed_at': None}
+    return _load_macro_state(MACRO_STATE_FILE, logger)
 
 
 def save_macro_state(state):
-    try:
-        with open(MACRO_STATE_FILE, 'w', encoding='utf-8') as f:
-            json.dump(state, f, indent=2, ensure_ascii=False)
-    except Exception as e:
-        logger.error(f"Nie udało się zapisać {MACRO_STATE_FILE}: {e}")
+    return _save_macro_state(state, MACRO_STATE_FILE, logger)
 
 
 def get_cached_macro_analysis(name, max_age_hours=12):
-    """Zwraca ostatnią zapisaną (nie odpytywaną per-rynek per-cykl) analizę
-    makro dla danego rynku, o ile nie jest starsza niż max_age_hours -
-    starsza analiza jest traktowana jak brak (impact='low' domyślnie w
-    analyze_market), żeby nieaktualny sentyment makro nie wpływał cicho na
-    scoring przez cały dzień."""
-    state = load_macro_state()
-    analyzed_at = state.get('analyzed_at')
-    if not analyzed_at:
-        return None
-    try:
-        age_hours = (datetime.now(pytz.utc) - datetime.fromisoformat(analyzed_at)).total_seconds() / 3600
-    except Exception:
-        return None
-    if age_hours > max_age_hours:
-        return None
-    return state.get('market_impact', {}).get(name)
+    """Zachowuje dotychczasowy kontrakt cache i limit świeżości."""
+    return _get_cached_macro_analysis(
+        name, load_macro_state(), max_age_hours, datetime.now(pytz.utc)
+    )
 
 
 def fetch_and_analyze_macro():
