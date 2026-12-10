@@ -1180,22 +1180,12 @@ class SignalManager:
 
 def append_feature_store(signal_key, features, name, direction, confidence, timestamp,
                          file_path=FEATURE_STORE_FILE):
-    """Zapisuje pełny wektor cech każdego wysłanego sygnału do osobnego pliku
-    JSONL (punkt C - feature store). Nie jest to potrzebne do bieżącego
-    działania bota - służy do OFFLINE retreningu/analizy (np. wytrenowania
-    pełnoprawnego modelu ML na historii, zamiast prostej regresji online)."""
-    try:
-        with open(file_path, 'a', encoding='utf-8') as f:
-            f.write(json.dumps({
-                'key': signal_key,
-                'name': name,
-                'direction': direction,
-                'confidence': confidence,
-                'features': features,
-                'timestamp': timestamp,
-            }, ensure_ascii=False) + "\n")
-    except Exception as e:
-        logger.error(f"Nie udało się zapisać do {file_path}: {e}")
+    """Zachowuje kompatybilny punkt wejścia do zapisu wektora cech sygnału."""
+    from signals.feature_store import append_feature_record
+    append_feature_record(
+        signal_key, features, name, direction, confidence, timestamp,
+        file_path, logger,
+    )
 
 
 def compute_shadow_score(ind, combined):
