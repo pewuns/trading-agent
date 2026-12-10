@@ -897,67 +897,28 @@ class PerformanceStats:
         return win_rate, avg_win_r, avg_loss_r
 
 
-class CircuitBreaker:
-    """Wstrzymuje generowanie NOWYCH sygnałów, gdy skumulowana strata
-    (w jednostkach R) w ciągu dnia lub tygodnia przekroczy zdefiniowany limit.
-    Otwarte pozycje nadal są monitorowane (evaluate_open_signals) - blokowane
-    jest tylko otwieranie nowych."""
-
-    def __init__(self, file_path=CIRCUIT_BREAKER_FILE):
-        self.file_path = file_path
-        self.state = self.load()
-
-    def load(self):
-        try:
-            if os.path.exists(self.file_path):
-                with open(self.file_path, 'r', encoding='utf-8') as f:
-                    return json.load(f)
-        except Exception as e:
-            logger.warning(f"Nie udało się wczytać {self.file_path}: {e}")
-        return {'trades': []}
-
-    def save(self):
-        try:
-            cutoff = (datetime.now(pytz.utc) - timedelta(days=90)).isoformat()
-            self.state['trades'] = [t for t in self.state['trades'] if t['timestamp'] >= cutoff]
-            with open(self.file_path, 'w', encoding='utf-8') as f:
-                json.dump(self.state, f, indent=2)
-        except Exception as e:
-            logger.error(f"Nie udało się zapisać {self.file_path}: {e}")
-
-    def record_trade(self, r_multiple, timestamp=None):
-        ts = timestamp or datetime.now(pytz.utc).isoformat()
-        self.state['trades'].append({'timestamp': ts, 'r_multiple': r_multiple})
-        self.save()
-
-    def _sum_r_since(self, since_dt):
-        total = 0.0
-        for t in self.state['trades']:
-            try:
-                if datetime.fromisoformat(t['timestamp']) >= since_dt:
-                    total += t['r_multiple']
-            except Exception:
-                continue
-        return total
-
-    def is_tripped(self, now=None):
-        now = _as_utc_datetime(now or datetime.now(pytz.utc))
-        day_start, week_start = warsaw_day_bounds(now)
-        daily_r = self._sum_r_since(day_start)
-        weekly_r = self._sum_r_since(week_start)
-        if daily_r <= DAILY_LOSS_LIMIT_R:
-            return True, f"Dzienny limit strat osiągnięty ({daily_r:.2f}R <= {DAILY_LOSS_LIMIT_R}R)"
-        if weekly_r <= WEEKLY_LOSS_LIMIT_R:
-            return True, f"Tygodniowy limit strat osiągnięty ({weekly_r:.2f}R <= {WEEKLY_LOSS_LIMIT_R}R)"
-        return False, None
-
-
 # Backward-compatible names retained for existing callers and tests.
 from signals.market_data import (
     as_utc_datetime as _as_utc_datetime,
     ohlcv_bars as _ohlcv_bars,
     interval_duration_seconds as _interval_duration_seconds,
 )
+
+from signals.circuit_breaker import CircuitBreaker as _CircuitBreaker
+
+
+class CircuitBreaker(_CircuitBreaker):
+    """Compatibility wrapper retaining agent-level configuration defaults."""
+
+    def __init__(self, file_path=CIRCUIT_BREAKER_FILE):
+        super().__init__(
+            file_path=file_path,
+            daily_loss_limit_r=DAILY_LOSS_LIMIT_R,
+            weekly_loss_limit_r=WEEKLY_LOSS_LIMIT_R,
+            as_utc_datetime=_as_utc_datetime,
+            warsaw_day_bounds=warsaw_day_bounds,
+            logger=logger,
+        )
 
 class SignalManager:
     def __init__(self, file_path=SIGNALS_FILE, archive_path=SIGNAL_ARCHIVE_FILE):
