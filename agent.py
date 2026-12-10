@@ -65,6 +65,7 @@ from learning.near_miss_store import (
     cleanup_near_miss_data,
 )
 from learning.near_miss_evaluation import resolve_near_miss_outcome
+from learning.near_miss_tracker import NearMissTracker as _NearMissTracker
 from notifications.telegram import send_telegram as _send_telegram
 from notifications.heartbeat import send_daily_heartbeat as _send_daily_heartbeat
 from reporting.log_rotation import (
@@ -1000,164 +1001,39 @@ def update_daily_scores_cache(market_name, conf, direction, threshold=None):
         logger.error(f"Nie udało się zapisać {cache_file}: {e}")
 
 
-class NearMissTracker:
-    """Przechowuje sygnały odrzucone przez próg pewności ('near-miss'), żeby
-    po NEAR_MISS_MIN_AGE_HOURS sprawdzić, co faktycznie zrobiła cena - i
-    dokarmić FeatureWeights tym wynikiem z obniżoną wagą
-    (NEAR_MISS_SAMPLE_WEIGHT). Osobny, mutowalny plik (JSON), czyszczony po
-    48 godzinach i ograniczony do
-    MAX_NEAR_MISS_PENDING rekordów. Zmiany są zapisywane wsadowo po cyklu.
-    NEAR_MISS_LOG_FILE pozostaje append-only audytem.
-
-    Ewaluacja odtwarza kolejność świec OHLC po utworzeniu próbki. Gdy TP i SL
-    zostaną dotknięte w tej samej świecy, przyjmujemy konserwatywnie SL-first.
-    Brak timestampów oznacza brak etykiety, a nie zgadywanie wyniku z bieżącej ceny."""
+class NearMissTracker(_NearMissTracker):
+    """Compatibility adapter supplying the agent's existing runtime dependencies."""
 
     def __init__(self, file_path=None):
-        if file_path is None:
-            _, file_path, _ = _near_miss_files_for_mode()
-        self.file_path = file_path
-        self.data = self.load()
-        self.dirty = False
-        self.cleanup()
-
-    def load(self):
-        return load_near_miss_data(self.file_path, logger)
-
-    def save(self):
-        success = save_near_miss_data(
-            self.file_path, self.data, self.dirty, logger
+        near_miss_log_file, pending_file, _ = _near_miss_files_for_mode()
+        ledger_path = (
+            SHADOW_LEARNING_EVENTS_FILE
+            if AGENT_MODE == RunMode.SHADOW
+            else LEARNING_EVENTS_FILE
         )
-        if success:
-            self.dirty = False
-        return success
-
-    def cleanup(self, now=None):
-        now = now or datetime.now(pytz.utc)
-        kept = cleanup_near_miss_data(
-            self.data,
-            now,
+        super().__init__(
+            file_path=file_path or pending_file,
+            logger=logger,
+            now_fn=lambda: datetime.now(pytz.utc),
+            as_utc_datetime=_as_utc_datetime,
+            load_data=load_near_miss_data,
+            save_data=save_near_miss_data,
+            cleanup_data=cleanup_near_miss_data,
             ttl_hours=NEAR_MISS_TTL_HOURS,
             max_pending=MAX_NEAR_MISS_PENDING,
-            as_utc_datetime=_as_utc_datetime,
+            learning_ledger_factory=LearningLedger,
+            learning_ledger_path=ledger_path,
+            markets=MARKETS,
+            get_price_data=get_price_data,
+            ohlcv_bars=_ohlcv_bars,
+            resolve_outcome=resolve_near_miss_outcome,
+            min_age_hours=NEAR_MISS_MIN_AGE_HOURS,
+            max_age_hours=NEAR_MISS_MAX_AGE_HOURS,
+            atr_sl_mult=NEAR_MISS_ATR_SL_MULT,
+            atr_tp_mult=NEAR_MISS_ATR_TP_MULT,
+            sample_weight=NEAR_MISS_SAMPLE_WEIGHT,
+            near_miss_log_file=near_miss_log_file,
         )
-        if kept != self.data:
-            self.data = kept
-            self.dirty = True
-
-    def add(self, name, direction, confidence, entry, atr, features):
-        key = f"{name}_{datetime.now(pytz.utc).isoformat()}"
-        self.data[key] = {
-            'signal_id': key,
-            'name': name,
-            'direction': direction,
-            'confidence': confidence,
-            'entry': entry,
-            'atr': atr,
-            'features': features,
-            'costs_verified': False,
-            'created_at': datetime.now(pytz.utc).isoformat(),
-        }
-        self.dirty = True
-        self.cleanup()
-        ledger_path = SHADOW_LEARNING_EVENTS_FILE if AGENT_MODE == RunMode.SHADOW else LEARNING_EVENTS_FILE
-        LearningLedger(ledger_path).record('signal_created', f'near-miss:{key}', {
-            'signal_id': key, 'source': 'near_miss', 'market': name,
-            'direction': direction, 'confidence': confidence, 'features': features,
-        })
-
-    def evaluate(self, feature_weights, now=None):
-        """Sprawdza dojrzałe próbki (wiek >= NEAR_MISS_MIN_AGE_HOURS), ustala
-        hipotetyczny wynik (TP/SL na bazie NEAR_MISS_ATR_*_MULT) i dokarmia
-        FeatureWeights z wagą NEAR_MISS_SAMPLE_WEIGHT. Próbki starsze niż
-        NEAR_MISS_MAX_AGE_HOURS bez rozstrzygnięcia są porzucane (timeout,
-        bez wpływu na naukę - zbyt niejednoznaczne)."""
-        now = now or datetime.now(pytz.utc)
-        resolved_keys = []
-        n_evaluated = 0
-        n_trained = 0
-        data_by_name = {}
-        for key, item in list(self.data.items()):
-            try:
-                created_at = _as_utc_datetime(item['created_at'])
-            except (KeyError, TypeError, ValueError, OverflowError):
-                resolved_keys.append(key)
-                continue
-            age_hours = (now - created_at).total_seconds() / 3600
-            if age_hours < NEAR_MISS_MIN_AGE_HOURS:
-                continue
-
-            market_info = MARKETS.get(item['name'])
-            if not market_info:
-                resolved_keys.append(key)
-                continue
-            name = item['name']
-            if name not in data_by_name:
-                data_by_name[name] = get_price_data(
-                    name, market_info['symbol'], '15m', '5d'
-                )[0]
-            data = data_by_name[name]
-            if not data or not data['prices']:
-                if age_hours >= NEAR_MISS_MAX_AGE_HOURS:
-                    resolved_keys.append(key)
-                continue
-            direction = item['direction']
-            outcome, exit_price = resolve_near_miss_outcome(
-                item,
-                _ohlcv_bars(data),
-                created_at=created_at,
-                now=now,
-                age_hours=age_hours,
-                max_age_hours=NEAR_MISS_MAX_AGE_HOURS,
-                atr_sl_mult=NEAR_MISS_ATR_SL_MULT,
-                atr_tp_mult=NEAR_MISS_ATR_TP_MULT,
-                last_price=data['prices'][-1],
-            )
-
-            if outcome in ('win', 'loss'):
-                went_up = (direction == 'LONG' and outcome == 'win') or \
-                          (direction == 'SHORT' and outcome == 'loss')
-                near_miss_id = item.get('signal_id', key)
-                ledger_path = SHADOW_LEARNING_EVENTS_FILE if AGENT_MODE == RunMode.SHADOW else LEARNING_EVENTS_FILE
-                ledger = LearningLedger(ledger_path)
-                ledger.record('outcome_resolved', f'near-miss:{near_miss_id}', {
-                    'signal_id': near_miss_id, 'source': 'near_miss', 'market': item['name'],
-                    'direction': direction, 'outcome': outcome, 'exit_price': exit_price,
-                    'costs_verified': bool(item.get('costs_verified', False)),
-                })
-                updated = False
-                if item.get('costs_verified') is True:
-                    updated = feature_weights.update(
-                        item['features'], went_up, weight=NEAR_MISS_SAMPLE_WEIGHT,
-                        update_id=f'near-miss:{near_miss_id}:feature',
-                    )
-                if updated:
-                    n_trained += 1
-                    ledger.record('model_update', f'near-miss:{near_miss_id}:feature', {
-                        'signal_id': near_miss_id, 'model': 'FeatureWeights',
-                        'source': 'near_miss', 'model_samples': feature_weights.n_samples,
-                    })
-                n_evaluated += 1
-                near_miss_log_file, _, _ = _near_miss_files_for_mode()
-                try:
-                    with open(near_miss_log_file, 'a', encoding='utf-8') as f:
-                        f.write(json.dumps({
-                            'timestamp': now.isoformat(), 'name': item['name'], 'stage': 'evaluated',
-                            'reason': outcome, 'direction': direction, 'confidence': item['confidence'],
-                        }, ensure_ascii=False) + "\n")
-                except Exception as e:
-                    logger.error(f"Nie udało się zapisać ewaluacji near-miss: {e}")
-
-            if outcome is not None:
-                resolved_keys.append(key)
-
-        for key in resolved_keys:
-            self.data.pop(key, None)
-        if resolved_keys:
-            self.dirty = True
-        self.cleanup(now)
-        if n_evaluated:
-            logger.info(f"Near-miss: rozstrzygnięto {n_evaluated} próbek; do FeatureWeights przekazano {n_trained} z pełną weryfikacją kosztów.")
 
 
 def evaluate_near_misses(feature_weights, tracker=None):
