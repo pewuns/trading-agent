@@ -44,7 +44,7 @@ class NewsAnalysisTests(unittest.TestCase):
         )
         args, kwargs = self.calls[0]
         self.assertEqual(args[0], "Analityk rynkowy. Odpowiadaj tylko JSON.")
-        self.assertIn("wpływu newsów na DAX", args[1])
+        self.assertIn("wpływ newsów na DAX", args[1])
         self.assertIn("Remember prior event", args[1])
         self.assertIn("Headline 14", args[1])
         self.assertNotIn("Headline 15", args[1])
