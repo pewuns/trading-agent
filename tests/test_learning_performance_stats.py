@@ -69,7 +69,7 @@ class PerformanceStatsTests(unittest.TestCase):
             )
         self.stats.record("win", 99.0, market="GOLD", costs_verified=False)
         self.assertEqual(
-            self.stats.get_stats(market="gold"),
+            self.stats.get_stats(min_samples=2, market="gold"),
             (0.5, 1.5, 1.0),
         )
 
@@ -100,7 +100,7 @@ class PerformanceStatsTests(unittest.TestCase):
             (0.5, 2.0, 1.0),
         )
         self.assertEqual(
-            self.stats.get_stats(market="btc"),
+            self.stats.get_stats(min_samples=2, market="btc"),
             (0.5, 4.0, 2.0),
         )
 
