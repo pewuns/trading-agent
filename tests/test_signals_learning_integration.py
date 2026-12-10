@@ -1,7 +1,7 @@
 import unittest
 from types import SimpleNamespace
 
-from signals.learning import apply_learning_updates
+from signals.learning_updates import apply_learning_updates
 
 
 class LearningUpdateIntegrationTests(unittest.TestCase):
@@ -65,7 +65,7 @@ class LearningUpdateIntegrationTests(unittest.TestCase):
             "outcome_resolved", "signal-1", {
                 "signal_id": "signal-1", "market": "BITCOIN", "direction": "LONG",
                 "outcome": "win", "gross_r": 0.7, "net_r": None,
-                "exit_price": 101.0, "exit_at": None, "features": {"rsi": 0.7},
+                "exit_price": 101.0, "exit_at": "2026-12-10T00:00:00+00:00", "features": {"rsi": 0.7},
                 "timeframe_trends": {},
             }
         ))
