@@ -68,7 +68,7 @@ class NearMissStoreTests(unittest.TestCase):
         self.assertFalse(any(name.endswith(".tmp") for name in os.listdir(self.temp_dir.name)))
 
     def test_failed_atomic_replace_returns_false_and_cleans_temporary_file(self):
-        with patch("learning.near_miss_store.os.replace", side_effect=OSError("replace failed")):
+        with patch("os.replace", side_effect=OSError("replace failed")):
             self.assertFalse(
                 save_near_miss_data(self.path, {"s-1": {}}, True, self.logger)
             )
