@@ -1022,23 +1022,11 @@ class SignalManager:
 
     def should_send_signal(self, signal, now=None):
         """Only allow new signals when the market has no active or recent position."""
+        from signals.eligibility import can_send_signal
         now = now or datetime.now(pytz.utc)
-        name = signal['name']
-        for previous in self.signals.values():
-            if previous.get('name') != name:
-                continue
-            if previous.get('status') == 'open':
-                return False
-            closed_at = previous.get('closed_at') or previous.get('timestamp')
-            if not closed_at:
-                continue
-            try:
-                age = (now - _as_utc_datetime(closed_at)).total_seconds() / 3600
-            except (TypeError, ValueError, OverflowError):
-                continue
-            if age < SIGNAL_COOLDOWN_HOURS:
-                return False
-        return True
+        return can_send_signal(
+            self.signals, signal, SIGNAL_COOLDOWN_HOURS, now, _as_utc_datetime
+        )
 
     def store_signal(self, signal):
         signal = dict(signal)
