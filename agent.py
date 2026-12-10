@@ -1168,12 +1168,14 @@ class SignalManager:
                 should_record_stats=should_record_stats,
             )
 
-            self._append_archive('closed', sig)
-            log_trade_outcome(signal_id, outcome, sig.get('r_multiple', 0.0))
-            logger.info(
-                f"Zamknięto sygnał {name} {direction} - {outcome} "
-                f"(R={sig.get('r_multiple', 0):.2f}, MAE={sig['mae_percent']:.2f}%, "
-                f"MFE={sig['mfe_percent']:.2f}%)"
+            from signals.reporting import report_closed_signal
+            report_closed_signal(
+                signal_id=signal_id,
+                outcome=outcome,
+                signal=sig,
+                append_archive=self._append_archive,
+                log_trade_outcome=log_trade_outcome,
+                logger=logger,
             )
 
         if any_update:
