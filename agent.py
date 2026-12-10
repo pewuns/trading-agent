@@ -56,6 +56,7 @@ from data.providers.twelvedata import fetch_twelvedata_data as _fetch_twelvedata
 from indicators.regime import detect_market_regime as _detect_market_regime
 from ai.memory import AIMemory as _AIMemory
 from learning.timeframe_weights import TimeframeWeights as _TimeframeWeights
+from learning.feature_weights import FeatureWeights as _FeatureWeights
 from scoring.filters import check_extreme_volatility, check_liquidity
 from signals.portfolio import (
     apply_cluster_limits as _apply_signal_cluster_limits,
@@ -538,107 +539,17 @@ from signals.learning import MIN_ABS_R_FOR_LEARNING, derive_learning_target
 
 
 
-class FeatureWeights:
-    """
-    Regresja logistyczna online (SGD) ucząca się wag POSZCZEGÓLNYCH CECH
-    technicznych (nie tylko interwałów) na podstawie wyników zamkniętych
-    sygnałów. Przewiduje P(ruch w górę) na podstawie wektora cech; dla
-    sygnału LONG to jest wprost P(sukces), dla SHORT: 1 - P(ruch w górę).
-
-    Dopóki liczba próbek < MIN_SAMPLES_FOR_LEARNED_MODEL, model NIE jest
-    używany do podejmowania decyzji (patrz is_ready()) - do tego czasu
-    scoring bazowy ze stałymi wagami pozostaje jedynym źródłem confidence,
-    żeby nie uczyć się (i nie ufać) garści przypadkowych wyników.
-    """
-    SCHEMA_VERSION = 2
-    FEATURE_NAMES = [
-        'sma20', 'sma50', 'rsi', 'vwap', 'support_resistance_reaction',
-        'pattern', 'order_flow', 'poc', 'mtf_trend', 'news_sentiment',
-        'macro_sentiment', 'chart_ai_sentiment',
-    ]
+class FeatureWeights(_FeatureWeights):
+    """Compatibility wrapper retaining the agent-level defaults."""
 
     def __init__(self, file_path=FEATURE_WEIGHTS_FILE):
-        self.file_path = file_path
-        state = self.load()
-        self.weights = state['weights']
-        self.bias = state['bias']
-        self.n_samples = state['n_samples']
-        self.processed_update_ids = set(state.get('processed_update_ids', []))
-        self.base_learning_rate = 0.05
-
-    def load(self):
-        try:
-            if os.path.exists(self.file_path):
-                with open(self.file_path, 'r') as f:
-                    state = json.load(f)
-                    if state.get('schema_version') != self.SCHEMA_VERSION:
-                        logger.info('FeatureWeights: resetuję niezgodny/legacy schema; stary model używał innej semantyki S/R i kosztów.')
-                        return {'weights': {f: 0.0 for f in self.FEATURE_NAMES}, 'bias': 0.0,
-                                'n_samples': 0, 'processed_update_ids': []}
-                    state.setdefault('processed_update_ids', [])
-                    return state
-        except Exception as e:
-            logger.warning(f"Nie udało się wczytać {self.file_path}: {e}")
-        return {'weights': {f: 0.0 for f in self.FEATURE_NAMES}, 'bias': 0.0,
-                'n_samples': 0, 'processed_update_ids': []}
-
-    def save(self):
-        try:
-            with open(self.file_path, 'w') as f:
-                json.dump({'schema_version': self.SCHEMA_VERSION, 'weights': self.weights, 'bias': self.bias, 'n_samples': self.n_samples,
-                       'processed_update_ids': sorted(self.processed_update_ids)[-5000:]}, f, indent=2)
-        except Exception as e:
-            logger.error(f"Nie udało się zapisać {self.file_path}: {e}")
-
-    def is_ready(self):
-        return self.n_samples >= MIN_SAMPLES_FOR_LEARNED_MODEL
-
-    def predict_proba_up(self, features):
-        z = self.bias + sum(self.weights.get(k, 0.0) * v for k, v in features.items())
-        z = max(-30.0, min(30.0, z))  # zabezpieczenie przed przepełnieniem exp()
-        return 1.0 / (1.0 + np.exp(-z))
-
-    def update(self, features, went_up, weight=1.0, update_id=None):
-        """went_up: True jeśli faktyczny ruch rynku był w górę, False jeśli w dół.
-        (Ustalane z outcome + direction sygnału - patrz SignalManager.evaluate_open_signals).
-
-        weight: mnożnik kroku gradientu (< 1.0 = próbka uczy słabiej).
-        Używane przez near-miss (punkt D) - "co by było gdyby" sygnały poniżej
-        progu wciąż karmią model, ale z przyciszoną wagą (NEAR_MISS_SAMPLE_WEIGHT),
-        żeby nie mieć takiego samego wpływu jak realnie wysłane, zweryfikowane
-        sygnały.
-
-        NAPRAWIONE: n_samples (który steruje zanikaniem learning_rate w czasie)
-        rósł wcześniej o 1 przy KAŻDEJ próbce, także near-missach z weight=0.25.
-        Skoro near-missów jest z założenia dużo więcej niż realnych sygnałów,
-        learning_rate wygasał znacznie szybciej niż powinien względem faktycznej
-        liczby "pełnowartościowych" obserwacji. Teraz n_samples rośnie o `weight`,
-        więc 4 near-missy (0.25 każdy) liczą się tyle co 1 realny sygnał - spójnie
-        z tym, jak słabo pojedynczy near-miss wpływa na same wagi."""
-        if type(went_up) is not bool:
-            raise TypeError('went_up must be bool')
-        if not isinstance(weight, (int, float)) or isinstance(weight, bool) or not np.isfinite(weight) or not 0 < weight <= 1:
-            raise ValueError('weight must be finite and in (0, 1]')
-        if not isinstance(features, dict) or any(
-            not isinstance(value, (int, float)) or isinstance(value, bool) or not np.isfinite(value)
-            for value in features.values()
-        ):
-            raise ValueError('features must contain only finite numeric values')
-        if update_id is not None and str(update_id) in self.processed_update_ids:
-            return False
-        y = 1.0 if went_up else 0.0
-        p = self.predict_proba_up(features)
-        error = p - y
-        # learning rate maleje z liczbą próbek - mniej gwałtowne zmiany z czasem
-        lr = self.base_learning_rate / (1 + self.n_samples / 50) * weight
-        for k, v in features.items():
-            self.weights[k] = self.weights.get(k, 0.0) - lr * error * v
-        self.bias -= lr * error
-        self.n_samples += weight
-        if update_id is not None:
-            self.processed_update_ids.add(str(update_id))
-        self.save()
-        return True
+        super().__init__(
+            file_path=file_path,
+            logger=logger,
+            min_samples=MIN_SAMPLES_FOR_LEARNED_MODEL,
+            exp_fn=np.exp,
+            isfinite_fn=np.isfinite,
+        )
 
 
 def passes_spread_cost_filters(stop_distance, target_distance, spread_abs):
