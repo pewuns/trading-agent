@@ -28,6 +28,8 @@ from strategies.legacy_current import LegacyCurrentStrategy
 from strategies.trend_pullback import TrendPullbackStrategy
 from research_tracking import record_walk_forward_research, file_fingerprint, current_source_revision
 
+DEFAULT_OUTPUT_DIR = 'walk_forward_reports/multi_strategy'
+
 MARKETS = ('EUR/USD', 'S&P500', 'DAX', 'GOLD', 'BITCOIN', 'ETHEREUM')
 REQUIRED_FIELDS = (
     'timestamp', 'bid_open', 'bid_high', 'bid_low', 'bid_close',
@@ -308,7 +310,7 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--markets', nargs='+', choices=MARKETS, default=list(MARKETS))
     parser.add_argument('--data-dir', default='data/dukascopy')
-    parser.add_argument('--output-dir', default='walk_forward_reports_multi_strategy')
+    parser.add_argument('--output-dir', default=DEFAULT_OUTPUT_DIR)
     parser.add_argument('--train-size', type=int, default=6000)
     parser.add_argument('--validation-size', type=int, default=250)
     parser.add_argument('--test-size', type=int, default=1000)

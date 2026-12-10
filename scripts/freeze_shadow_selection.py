@@ -1,7 +1,7 @@
 """Freeze a regime-to-strategy map from a Stage-5 sequential selector report.
 
 Example:
-  python scripts/freeze_shadow_selection.py --report walk_forward_reports_multi_strategy/summary.json \
+  python scripts/freeze_shadow_selection.py --report walk_forward_reports/multi_strategy/summary.json \
       --instrument DAX --output shadow_selection_DAX.json
 """
 from __future__ import annotations

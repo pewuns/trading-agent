@@ -44,7 +44,7 @@ jobs:
           python scripts/run_multi_strategy_walk_forward.py \
             --markets 'EUR/USD' 'S&P500' DAX GOLD BITCOIN ETHEREUM \
             --data-dir data/dukascopy \
-            --output-dir walk_forward_reports_stage5_h1 \
+            --output-dir walk_forward_reports/stage5_h1 \
             --train-size 4000 --validation-size 250 --test-size 1000 \
             --step 3000 --embargo-bars 24
       - name: Run M15 regime-aware walk-forward
@@ -52,14 +52,14 @@ jobs:
           python scripts/run_m15_strategy_selector.py \
             --markets 'EUR/USD' 'S&P500' DAX GOLD BITCOIN ETHEREUM \
             --data-dir data/dukascopy_m15 \
-            --output-dir walk_forward_reports_stage5_m15
+            --output-dir walk_forward_reports/stage5_m15
       - name: Upload Stage 5 reports
         if: always()
         uses: actions/upload-artifact@v4
         with:
           name: stage5-regime-selector-reports
           path: |
-            walk_forward_reports_stage5_h1/
-            walk_forward_reports_stage5_m15/
+            walk_forward_reports/stage5_h1/
+            walk_forward_reports/stage5_m15/
           if-no-files-found: warn
           retention-days: 30
