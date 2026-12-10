@@ -55,6 +55,7 @@ from data.providers.cryptocompare import _cryptocompare_params
 from data.providers.twelvedata import fetch_twelvedata_data as _fetch_twelvedata_provider
 from indicators.regime import detect_market_regime as _detect_market_regime
 from ai.memory import AIMemory as _AIMemory
+from ai.news_analysis import analyze_news_with_ai as _analyze_news_with_ai
 from learning.timeframe_weights import TimeframeWeights as _TimeframeWeights
 from learning.feature_weights import FeatureWeights as _FeatureWeights
 from learning.adaptive_threshold import AdaptiveThreshold as _AdaptiveThreshold
@@ -1993,33 +1994,14 @@ def run_chart_ai_analysis_cycle():
 
 
 def analyze_news_with_ai(articles, market_name, memory_context):
-    if not articles:
-        return {'sentiment': 0, 'impact': 'low', 'direction': 'neutral', 'reasoning': 'Brak newsów'}
-    news_text = "\n".join([f"- {a['title']}" for a in articles[:15]])
-    prompt = f"""Przeanalizuj wpływ newsów na {market_name}.
+    return _analyze_news_with_ai(
+        articles,
+        market_name,
+        memory_context,
+        call_ai=lambda *args, **kwargs: call_groq(*args, **kwargs),
+        logger=logger,
+    )
 
-{memory_context}
-
-Nagłówki:
-{news_text}
-
-Odpowiedz w JSON:
-{{
-    "sentiment": <-1 do 1>,
-    "impact": <"low"/"medium"/"high">,
-    "direction": <"up"/"down"/"neutral">,
-    "reasoning": <uzasadnienie po polsku>
-}}
-"""
-    result = call_groq("Analityk rynkowy. Odpowiadaj tylko JSON.", prompt, max_tokens=400, operation='news')
-    if result:
-        json_match = re.search(r'\{.*\}', result, re.DOTALL)
-        if json_match:
-            try:
-                return json.loads(json_match.group())
-            except json.JSONDecodeError as e:
-                logger.warning(f"Nie udało się sparsować JSON z analizy newsów: {e}")
-    return {'sentiment': 0, 'impact': 'low', 'direction': 'neutral', 'reasoning': ''}
 
 # ============================================
 # DANE MAKRO (Trading Economics + analiza AI)
