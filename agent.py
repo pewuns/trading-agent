@@ -74,6 +74,10 @@ from learning.near_miss_observer import (
 )
 from notifications.telegram import send_telegram as _send_telegram
 from notifications.heartbeat import send_daily_heartbeat as _send_daily_heartbeat
+from reporting.periodic_reports import (
+    generate_weekly_report as _generate_weekly_report,
+    generate_monthly_report as _generate_monthly_report,
+)
 from reporting.log_rotation import (
     rotation_breakdown_key,
     write_rotation_summaries,
@@ -2598,42 +2602,23 @@ def analyze_market_sentiment():
 
 
 def generate_weekly_report():
-    sm = _signal_manager_for_mode()
-    current_week = datetime.now(TIMEZONE).strftime('%Y-W%V')
-    week_signals = []
-    wins = losses = 0
-    for key, sig in sm.signals.items():
-        try:
-            sig_time = datetime.fromisoformat(sig.get('timestamp', '2000-01-01T00:00:00+00:00'))
-            if sig_time.strftime('%Y-W%V') == current_week:
-                week_signals.append(sig)
-                if sig.get('outcome') == 'win':
-                    wins += 1
-                elif sig.get('outcome') == 'loss':
-                    losses += 1
-        except Exception:
-            pass
-    win_rate = f"{wins}/{wins+losses}" if (wins + losses) else "brak zamkniętych"
-    prompt = (
-        f"Raport tygodniowy. Sygnały: {len(week_signals)}. "
-        f"Trafność zamkniętych sygnałów: {win_rate}. Napisz po polsku."
+    signal_manager = _signal_manager_for_mode()
+    return _generate_weekly_report(
+        signals=signal_manager.signals,
+        now=datetime.now(TIMEZONE),
+        call_ai=lambda *args, **kwargs: call_groq(*args, **kwargs),
+        send_telegram=send_telegram,
     )
-    result = call_groq("Analityk rynkowy.", prompt, max_tokens=500)
-    if result:
-        send_telegram(f"📊 *RAPORT TYGODNIOWY*\n\n{result}")
 
 
 def generate_monthly_report():
-    sm = _signal_manager_for_mode()
-    wins = sum(1 for s in sm.signals.values() if s.get('outcome') == 'win')
-    losses = sum(1 for s in sm.signals.values() if s.get('outcome') == 'loss')
-    prompt = (
-        f"Raport miesięczny. Sygnały: {len(sm.signals)}. "
-        f"Wygrane: {wins}, przegrane: {losses}. Napisz po polsku."
+    signal_manager = _signal_manager_for_mode()
+    return _generate_monthly_report(
+        signals=signal_manager.signals,
+        call_ai=lambda *args, **kwargs: call_groq(*args, **kwargs),
+        send_telegram=send_telegram,
     )
-    result = call_groq("Analityk rynkowy.", prompt, max_tokens=600)
-    if result:
-        send_telegram(f"📊 *RAPORT MIESIĘCZNY*\n\n{result}")
+
 
 # ============================================
 # GŁÓWNA PĘTLA
