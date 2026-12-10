@@ -29,6 +29,9 @@ from scripts.run_multi_strategy_walk_forward import (
 )
 
 
+DEFAULT_OUTPUT_DIR = 'walk_forward_reports/m15_selector'
+
+
 def load_m15_quote_csv(path):
     rows = []
     with Path(path).open('r', newline='', encoding='utf-8-sig') as handle:
@@ -277,7 +280,7 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--markets', nargs='+', choices=sorted(MARKETS), default=list(MARKETS))
     parser.add_argument('--data-dir', default='data/dukascopy_m15')
-    parser.add_argument('--output-dir', default='walk_forward_reports_m15_selector')
+    parser.add_argument('--output-dir', default=DEFAULT_OUTPUT_DIR)
     parser.add_argument('--train-size', type=int, default=20000)
     parser.add_argument('--validation-size', type=int, default=3000)
     parser.add_argument('--test-size', type=int, default=3000)
