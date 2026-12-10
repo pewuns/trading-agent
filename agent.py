@@ -1141,45 +1141,23 @@ class SignalManager:
 
             ledger_path = SHADOW_LEARNING_EVENTS_FILE if AGENT_MODE == RunMode.SHADOW else LEARNING_EVENTS_FILE
             ledger = LearningLedger(ledger_path)
-            ledger.record('outcome_resolved', signal_id, {
-                'signal_id': signal_id, 'market': name, 'direction': direction,
-                'outcome': outcome, 'gross_r': sig['gross_r_multiple'],
-                'net_r': sig.get('net_r_multiple'), 'exit_price': exit_price,
-                'exit_at': sig['closed_at'], 'features': sig.get('features', {}),
-                'timeframe_trends': sig.get('timeframe_trends', {}),
-            })
-            if should_update_weights() and sig.get('costs_verified'):
-                already_updated = signal_id in getattr(tf_weights, 'processed_update_ids', set())
-                tf_weights.update_from_outcome(sig, outcome)
-                if not already_updated and signal_id in getattr(tf_weights, 'processed_update_ids', set()):
-                    ledger.record('model_update', f'{signal_id}:timeframe', {
-                        'signal_id': signal_id, 'model': 'TimeframeWeights',
-                    })
-
-            if outcome in ('win', 'loss', 'timeout') and feature_weights is not None \
-                    and sig.get('features') and sig.get('costs_verified') and should_update_weights():
-                target = derive_learning_target(direction, sig.get('r_multiple'))
-                if target is not None:
-                    went_up, sample_weight = target
-                    updated = feature_weights.update(
-                        sig['features'], went_up, weight=sample_weight, update_id=signal_id
-                    )
-                    if updated:
-                        ledger.record('model_update', f'{signal_id}:feature', {
-                            'signal_id': signal_id, 'model': 'FeatureWeights',
-                            'model_samples': feature_weights.n_samples,
-                            'net_r': sig['r_multiple'], 'sample_weight': sample_weight,
-                            'target_went_up': went_up,
-                        })
-
-            if adaptive_threshold is not None and sig.get('costs_verified') and should_update_threshold():
-                adaptive_threshold.record_outcome(
-                    name, sig.get('confidence', 0), sig['r_multiple'], update_id=signal_id
-                )
-
-            if outcome in ('win', 'loss', 'timeout') and performance_stats is not None \
-                    and sig.get('costs_verified') and should_record_stats():
-                performance_stats.record(outcome, sig['r_multiple'], signal_id=signal_id, market=name, costs_verified=True)
+            from signals.learning_updates import apply_learning_updates
+            apply_learning_updates(
+                ledger=ledger,
+                signal_id=signal_id,
+                signal=sig,
+                market=name,
+                direction=direction,
+                outcome=outcome,
+                exit_price=exit_price,
+                timeframe_weights=tf_weights,
+                feature_weights=feature_weights,
+                adaptive_threshold=adaptive_threshold,
+                performance_stats=performance_stats,
+                should_update_weights=should_update_weights,
+                should_update_threshold=should_update_threshold,
+                should_record_stats=should_record_stats,
+            )
 
             if (outcome in ('win', 'loss') or sig.get('exit_reason') == 'session_end') \
                     and circuit_breaker is not None and should_record_stats():
