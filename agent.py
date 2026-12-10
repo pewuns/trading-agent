@@ -56,6 +56,13 @@ from data.providers.twelvedata import fetch_twelvedata_data as _fetch_twelvedata
 from indicators.regime import detect_market_regime as _detect_market_regime
 from ai.memory import AIMemory as _AIMemory
 from ai.news_analysis import analyze_news_with_ai as _analyze_news_with_ai
+from ai.chart_state import (
+    load_chart_ai_state as _load_chart_ai_state,
+    save_chart_ai_state as _save_chart_ai_state,
+    get_cached_chart_ai_analysis as _get_cached_chart_ai_analysis,
+    is_chart_ai_fetch_time as _is_chart_ai_fetch_time,
+    should_skip_chart_ai_market as _should_skip_chart_ai_market,
+)
 from learning.timeframe_weights import TimeframeWeights as _TimeframeWeights
 from learning.feature_weights import FeatureWeights as _FeatureWeights
 from learning.adaptive_threshold import AdaptiveThreshold as _AdaptiveThreshold
@@ -1772,51 +1779,28 @@ Odpowiedz WYŁĄCZNIE w JSON, bez żadnego dodatkowego tekstu:
 
 
 def load_chart_ai_state():
-    try:
-        if os.path.exists(CHART_AI_STATE_FILE):
-            with open(CHART_AI_STATE_FILE, 'r', encoding='utf-8') as f:
-                return json.load(f)
-    except Exception as e:
-        logger.warning(f"Nie udało się wczytać {CHART_AI_STATE_FILE}: {e}")
-    return {'last_run': None, 'markets': {}}
+    return _load_chart_ai_state(CHART_AI_STATE_FILE, logger)
 
 
 def save_chart_ai_state(state):
-    try:
-        with open(CHART_AI_STATE_FILE, 'w', encoding='utf-8') as f:
-            json.dump(state, f, indent=2, ensure_ascii=False)
-    except Exception as e:
-        logger.error(f"Nie udało się zapisać {CHART_AI_STATE_FILE}: {e}")
+    return _save_chart_ai_state(state, CHART_AI_STATE_FILE, logger)
 
 
 def get_cached_chart_ai_analysis(name, max_age_hours=CHART_AI_CACHE_MAX_AGE_HOURS):
-    """Zwraca ostatnią zapisaną analizę wykresu dla rynku, o ile nie jest
-    starsza niż max_age_hours - starsza jest traktowana jak brak (podobnie
-    jak get_cached_macro_analysis), żeby nieaktualna analiza nie wpływała
-    cicho na scoring przez wiele godzin, gdyby cykl analizy padł."""
-    state = load_chart_ai_state()
-    entry = state.get('markets', {}).get(name)
-    if not entry:
-        return None
-    try:
-        age_hours = (datetime.now(pytz.utc) - datetime.fromisoformat(entry['analyzed_at'])).total_seconds() / 3600
-    except Exception:
-        return None
-    if age_hours > max_age_hours:
-        return None
-    return entry.get('result')
+    """Zachowuje dotychczasowy kontrakt cache i próg świeżości."""
+    return _get_cached_chart_ai_analysis(
+        name, load_chart_ai_state(), max_age_hours, datetime.now(pytz.utc)
+    )
 
 
 def is_chart_ai_fetch_time(state):
     """Uruchamiaj w każdym cyklu 15-minutowym aż do zakończenia analiz w tej godzinie."""
     hour_key = datetime.now(TIMEZONE).strftime('%Y-%m-%d %H')
-    return state.get('last_run') != hour_key
+    return _is_chart_ai_fetch_time(state, hour_key)
 
 
 def should_skip_chart_ai_market(state, market_name, hour_key):
-    """Nie pytaj ponownie o rynek, którego analiza w tej godzinie się udała."""
-    entry = state.get('markets', {}).get(market_name, {})
-    return entry.get('last_success_hour') == hour_key
+    return _should_skip_chart_ai_market(state, market_name, hour_key)
 
 
 def _append_jsonl(path, record):
