@@ -16,12 +16,13 @@ class CompletedBarsSinceSignalTests(unittest.TestCase):
         selected, current = completed_bars_since_signal(
             bars, self.start, self.start + timedelta(minutes=45)
         )
-        self.assertEqual([item[0]["close"] for item in selected], [101, 102])
+        self.assertEqual([item[0]["close"] for item in selected], [101, 102, 103])
         self.assertEqual([item[1] for item in selected], [
             self.start + timedelta(minutes=15),
             self.start + timedelta(minutes=30),
+            self.start + timedelta(minutes=45),
         ])
-        self.assertEqual(current, 102)
+        self.assertEqual(current, 103)
 
     def test_excludes_bar_that_is_not_yet_complete(self):
         selected, current = completed_bars_since_signal(
