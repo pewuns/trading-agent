@@ -66,6 +66,12 @@ from learning.near_miss_store import (
 )
 from learning.near_miss_evaluation import resolve_near_miss_outcome
 from learning.near_miss_tracker import NearMissTracker as _NearMissTracker
+from learning.near_miss_observer import (
+    record_near_miss_attempt as _record_near_miss_attempt,
+    update_daily_scores_cache as _update_daily_scores_cache,
+    build_daily_near_miss_summary as _build_daily_near_miss_summary,
+    send_daily_near_miss_report as _send_daily_near_miss_report,
+)
 from notifications.telegram import send_telegram as _send_telegram
 from notifications.heartbeat import send_daily_heartbeat as _send_daily_heartbeat
 from reporting.log_rotation import (
@@ -937,68 +943,64 @@ def compute_signal_engine_shadow(main_data):
 def log_near_miss(name, stage, reason, long_conf=None, short_conf=None, direction=None,
                    confidence=None, threshold=None, entry=None, atr=None, features=None,
                    price_source=None, regime=None, tracker=None):
-    """Loguje KAŻDĄ próbę scoringu dla danego rynku w tym cyklu - także te
-    odrzucone wcześniej przez filtry (spread/zmienność/płynność/sesja/brak
-    danych), nie tylko finalny wynik scoringu. To rozszerza dawny
-    shadow-scoring-log (który logował tylko niezależny model-cień dla
-    rynków, które PRZESZŁY filtry) o pełny audyt każdej próby - potrzebny do
-    odpowiedzi na pytanie "dlaczego nic nie wysłano" bez zgadywania.
-
-    Zapis jest zawsze append-only (audyt). Jeśli sygnał realnie nie osiągnął
-    progu (stage='scored', reason='ponizej progu') i mamy entry/atr/features,
-    dodatkowo trafia do NearMissTracker - do późniejszej ewaluacji "co by
-    było gdyby" (patrz evaluate_near_misses)."""
-    record = {
-        'timestamp': datetime.now(pytz.utc).isoformat(),
-        'name': name,
-        'stage': stage,
-        'reason': reason,
-        'long_conf': long_conf,
-        'short_conf': short_conf,
-        'direction': direction,
-        'confidence': confidence,
-        'threshold': threshold,
-        'regime': regime,
-        'price_source': price_source,
-    }
-    near_miss_log_file, _, _ = _near_miss_files_for_mode()
-    try:
-        with open(near_miss_log_file, 'a', encoding='utf-8') as f:
-            f.write(json.dumps(record, ensure_ascii=False) + "\n")
-    except Exception as e:
-        logger.error(f"Nie udało się zapisać do {near_miss_log_file}: {e}")
-
-    if stage == 'scored' and reason == 'ponizej progu' and entry and atr and features is not None:
-        (tracker or NearMissTracker()).add(name, direction, confidence, entry, atr, features)
-
-    if stage == 'scored' and confidence is not None:
-        update_daily_scores_cache(name, confidence, direction, threshold)
+    near_miss_log_file, _, cache_file = _near_miss_files_for_mode()
+    _record_near_miss_attempt(
+        name=name,
+        stage=stage,
+        reason=reason,
+        long_conf=long_conf,
+        short_conf=short_conf,
+        direction=direction,
+        confidence=confidence,
+        threshold=threshold,
+        entry=entry,
+        atr=atr,
+        features=features,
+        price_source=price_source,
+        regime=regime,
+        near_miss_log_file=near_miss_log_file,
+        daily_scores_cache_file=cache_file,
+        now_utc=datetime.now(pytz.utc),
+        now_local=datetime.now(TIMEZONE),
+        timezone=TIMEZONE,
+        logger=logger,
+        tracker=tracker,
+        tracker_factory=NearMissTracker,
+    )
 
 
 def update_daily_scores_cache(market_name, conf, direction, threshold=None):
-    """Trzyma TYLKO max confidence per rynek na DZIŚ, w małym pliku JSON -
-    znacznie taniej niż skanowanie całego near_miss_log.jsonl przy każdym
-    dziennym podsumowaniu (patrz send_daily_near_threshold_summary)."""
-    today = datetime.now(TIMEZONE).strftime('%Y-%m-%d')
     _, _, cache_file = _near_miss_files_for_mode()
-    cache = {'date': today, 'scores': {}}
-    if os.path.exists(cache_file):
-        try:
-            with open(cache_file, 'r', encoding='utf-8') as f:
-                d = json.load(f)
-                if d.get('date') == today:
-                    cache = d
-        except Exception:
-            pass
-    curr = cache['scores'].get(market_name, {'confidence': 0.0, 'direction': 'NONE'})
-    if conf >= curr['confidence']:
-        cache['scores'][market_name] = {'confidence': conf, 'direction': direction or 'NONE',
-                                         'threshold': threshold}
-    try:
-        with open(cache_file, 'w', encoding='utf-8') as f:
-            json.dump(cache, f, indent=2, ensure_ascii=False)
-    except Exception as e:
-        logger.error(f"Nie udało się zapisać {cache_file}: {e}")
+    return _update_daily_scores_cache(
+        market_name,
+        conf,
+        direction,
+        threshold,
+        cache_file=cache_file,
+        now=datetime.now(TIMEZONE),
+        timezone=TIMEZONE,
+        logger=logger,
+    )
+
+
+def build_daily_near_miss_summary():
+    _, _, cache_file = _near_miss_files_for_mode()
+    return _build_daily_near_miss_summary(
+        cache_file=cache_file,
+        now=datetime.now(TIMEZONE),
+        timezone=TIMEZONE,
+        logger=logger,
+    )
+
+
+def send_daily_near_miss_report():
+    return _send_daily_near_miss_report(
+        should_send_notifications=should_send_notifications,
+        build_summary=build_daily_near_miss_summary,
+        confidence_threshold=CONFIDENCE_THRESHOLD,
+        get_notification_message=get_notification_message,
+        send_telegram=send_telegram,
+    )
 
 
 class NearMissTracker(_NearMissTracker):
@@ -1038,30 +1040,6 @@ class NearMissTracker(_NearMissTracker):
 
 def evaluate_near_misses(feature_weights, tracker=None):
     (tracker or NearMissTracker()).evaluate(feature_weights)
-
-
-def build_daily_near_miss_summary():
-    """Buduje ranking top-3 rynków z najwyższym confidence dzisiaj, z lekkiego
-    cache'u DAILY_SCORES_CACHE_FILE (aktualizowanego na bieżąco w log_near_miss/
-    update_daily_scores_cache) zamiast skanowania całego near_miss_log.jsonl
-    przy każdym podsumowaniu."""
-    today = datetime.now(TIMEZONE).strftime('%Y-%m-%d')
-    _, _, cache_file = _near_miss_files_for_mode()
-    if not os.path.exists(cache_file):
-        return []
-    try:
-        with open(cache_file, 'r', encoding='utf-8') as f:
-            cache = json.load(f)
-    except Exception as e:
-        logger.warning(f"Nie udało się wczytać {cache_file}: {e}")
-        return []
-    if cache.get('date') != today:
-        return []
-    ranked = sorted(
-        ({'name': name, **data} for name, data in cache.get('scores', {}).items()),
-        key=lambda r: r['confidence'], reverse=True
-    )
-    return ranked[:3]
 
 
 def _rotation_breakdown_key(file_path, record):
@@ -1124,18 +1102,6 @@ def maintain_runtime_logs():
             os.unlink(temp_path)
 
 
-def send_daily_near_miss_report():
-    if not should_send_notifications():
-        return
-    top3 = build_daily_near_miss_summary()
-    if not top3:
-        return
-    msg = "📍 *NAJBLIŻEJ PROGU DZIŚ*\n\n_Żaden z poniższych nie osiągnął progu wysyłki, ale były najbliżej:_\n\n"
-    for i, r in enumerate(top3, 1):
-        th = r.get('threshold')
-        th_txt = f"{th:.0%}" if th is not None else f"{CONFIDENCE_THRESHOLD:.0%}"
-        msg += f"{i}. {r['name']} ({r.get('direction', '?')}) - {r['confidence']:.0%} (próg: {th_txt})\n"
-    send_telegram(get_notification_message(msg), add_disclaimer=False)
 
 
 def is_weekend():
