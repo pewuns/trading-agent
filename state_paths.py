@@ -32,13 +32,13 @@ def _merge_jsonl_collision(legacy: Path, target: Path) -> None:
     records = []
     seen = set()
     for raw_line in legacy_bytes.splitlines() + target_bytes.splitlines():
-        line = raw_line.rstrip(b"\\r")
+        line = raw_line.rstrip(b"\r")
         if not line or line in seen:
             continue
         seen.add(line)
         records.append(line)
 
-    merged = b"".join(line + b"\\n" for line in records)
+    merged = b"".join(line + b"\n" for line in records)
     temp_path = None
     try:
         with tempfile.NamedTemporaryFile(
