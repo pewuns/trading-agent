@@ -64,6 +64,7 @@ from learning.near_miss_store import (
     save_near_miss_data,
     cleanup_near_miss_data,
 )
+from learning.near_miss_evaluation import resolve_near_miss_outcome
 from scoring.filters import check_extreme_volatility, check_liquidity
 from signals.portfolio import (
     apply_cluster_limits as _apply_signal_cluster_limits,
@@ -1094,31 +1095,17 @@ class NearMissTracker:
                     resolved_keys.append(key)
                 continue
             direction = item['direction']
-            entry = item['entry']
-            atr = item['atr']
-            stop_loss = entry - NEAR_MISS_ATR_SL_MULT * atr if direction == 'LONG' else entry + NEAR_MISS_ATR_SL_MULT * atr
-            take_profit = entry + NEAR_MISS_ATR_TP_MULT * atr if direction == 'LONG' else entry - NEAR_MISS_ATR_TP_MULT * atr
-
-            outcome = None
-            exit_price = None
-            for bar in _ohlcv_bars(data):
-                bar_close_time = bar['timestamp'] + timedelta(minutes=15)
-                if bar['timestamp'] < created_at or bar_close_time > now:
-                    continue
-                if direction == 'LONG':
-                    hit_sl = bar['low'] <= stop_loss
-                    hit_tp = bar['high'] >= take_profit
-                else:
-                    hit_sl = bar['high'] >= stop_loss
-                    hit_tp = bar['low'] <= take_profit
-                if hit_sl or hit_tp:
-                    outcome = 'loss' if hit_sl else 'win'
-                    exit_price = stop_loss if hit_sl else take_profit
-                    break
-
-            if outcome is None and age_hours >= NEAR_MISS_MAX_AGE_HOURS:
-                outcome = 'timeout'
-                exit_price = data['prices'][-1]
+            outcome, exit_price = resolve_near_miss_outcome(
+                item,
+                _ohlcv_bars(data),
+                created_at=created_at,
+                now=now,
+                age_hours=age_hours,
+                max_age_hours=NEAR_MISS_MAX_AGE_HOURS,
+                atr_sl_mult=NEAR_MISS_ATR_SL_MULT,
+                atr_tp_mult=NEAR_MISS_ATR_TP_MULT,
+                last_price=data['prices'][-1],
+            )
 
             if outcome in ('win', 'loss'):
                 went_up = (direction == 'LONG' and outcome == 'win') or \
