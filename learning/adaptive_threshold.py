@@ -18,17 +18,13 @@ class AdaptiveThreshold:
     ):
         self.file_path = file_path
         self.logger = logger
-        self.default_threshold = default_threshold
+        self.DEFAULT = default_threshold
         self.min_samples = min_samples
         self.isfinite_fn = isfinite_fn
         self.data = self.load()
         self.processed_update_ids = set(
             getattr(self, "_loaded_update_ids", [])
         )
-
-    @property
-    def DEFAULT(self):
-        return self.default_threshold
 
     def load(self):
         import json
