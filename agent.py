@@ -57,6 +57,7 @@ from indicators.regime import detect_market_regime as _detect_market_regime
 from ai.memory import AIMemory as _AIMemory
 from ai.news_analysis import analyze_news_with_ai as _analyze_news_with_ai
 from ai.macro_analysis import analyze_macro_with_ai as _analyze_macro_with_ai
+from ai.chart_analysis import analyze_charts_with_ai as _analyze_charts_with_ai
 from data.macro_state import (
     load_macro_state as _load_macro_state,
     save_macro_state as _save_macro_state,
@@ -1717,59 +1718,16 @@ def generate_chart_image(data, title, max_bars=80):
 
 
 def analyze_charts_with_ai(name, data_15m, data_1h, data_1d):
-    """Wysyła 3 wykresy świecowe (15m/1h/1d) do Mistral Vision (z fallbackiem Groq) z prośbą o:
-    ocenę trendu na każdym interwale, rozpoznanie formacji świecowych, i
-    PRZEWIDYWANIE kierunku na najbliższe 30 minut - zgodnie z ustaleniem w
-    rozmowie. Zwraca dict albo None (brak matplotlib/klucza/błąd)."""
-    img_15m = generate_chart_image(data_15m, f"{name} - 15 minut")
-    img_1h = generate_chart_image(data_1h, f"{name} - 1 godzina")
-    img_1d = generate_chart_image(data_1d, f"{name} - 1 dzień")
-    images = [img for img in (img_15m, img_1h, img_1d) if img]
-    if not images:
-        return None
-
-    prompt = f"""Przeanalizuj załączone wykresy świecowe rynku {name} w interwałach 15 minut, 1 godzina i 1 dzień (w tej kolejności).
-
-Szukaj:
-1. Zmiany kierunku trendu (odwrócenia) - czy obecny trend wygląda na wyczerpany/odwracający się?
-2. Rozpoznawalnych formacji świecowych (np. młot, spadająca gwiazda, objęcie bessy/hossy, doji) - głównie na wykresie 15-minutowym.
-3. Kontynuacji obecnego trendu i przewidywanego kierunku ceny w najbliższe 30 minut.
-4. Oceń niezależnie score odwrócenia i kontynuacji trendu (0-100, nie są to skalibrowane prawdopodobieństwa).
-
-Odpowiedz WYŁĄCZNIE w JSON, bez żadnego dodatkowego tekstu:
-{{
-  "trend_15m": "up"/"down"/"neutral",
-  "trend_1h": "up"/"down"/"neutral",
-  "trend_1d": "up"/"down"/"neutral",
-  "patterns_detected": [<lista nazw formacji po polsku, pusta lista jeśli brak>],
-  "reversal_expected": <true/false>,
-  "continuation_expected": <true/false>,
-  "prediction_30min": "up"/"down"/"neutral",
-  "reversal_score": <liczba 0-100>,
-  "continuation_score": <liczba 0-100>,
-  "confidence": <liczba 0-1>,
-  "reasoning": <krótkie uzasadnienie po polsku, 1-2 zdania>
-}}"""
-    result = call_groq_vision(
-        "Jesteś analitykiem technicznym rynków finansowych. Analizujesz wyłącznie to, co widać na "
-        "załączonych wykresach świecowych. Odpowiadaj tylko w formacie JSON.",
-        prompt, images, max_tokens=1000, operation='vision',
+    """Kompatybilny adapter do niezależnego modułu analizy Vision."""
+    return _analyze_charts_with_ai(
+        name,
+        data_15m,
+        data_1h,
+        data_1d,
+        generate_chart_image,
+        call_groq_vision,
+        logger,
     )
-    if not result:
-        return None
-    json_match = re.search(r'\{.*\}', result, re.DOTALL)
-    if not json_match:
-        return None
-    try:
-        parsed = json.loads(json_match.group())
-        parsed['confidence'] = max(0.0, min(1.0, float(parsed.get('confidence', 0) or 0)))
-        for score_key in ('reversal_score', 'continuation_score'):
-            parsed[score_key] = max(0.0, min(100.0, float(parsed.get(score_key, 0) or 0)))
-        return parsed
-    except (json.JSONDecodeError, TypeError, ValueError) as e:
-        logger.warning(f"Nie udało się sparsować JSON analizy wykresu ({name}): {e}")
-        return None
-
 
 def load_chart_ai_state():
     return _load_chart_ai_state(CHART_AI_STATE_FILE, logger)
