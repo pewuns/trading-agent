@@ -35,7 +35,7 @@ Rynki do oceny (uwzględnij WSZYSTKIE, nawet z impact="low"/sentiment=0 jeśli b
 
 Odpowiedz WYŁĄCZNIE w JSON, bez żadnego dodatkowego tekstu:
 {{
-  "top5": [{{"event": <string>, "country": <string>, "reasoning": <string po polsku>}}],
+  "top5": [{{"event": <string>, "country": <string, "?" jeśli nieznany>, "reasoning": <string po polsku>}}],
   "market_impact": {{
      "<dokładna nazwa rynku z listy>": {{"sentiment": <-1 do 1>, "impact": "low"/"medium"/"high"}}
   }},
