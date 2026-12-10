@@ -65,6 +65,7 @@ from learning.near_miss_store import (
     cleanup_near_miss_data,
 )
 from learning.near_miss_evaluation import resolve_near_miss_outcome
+from notifications.telegram import send_telegram as _send_telegram
 from reporting.log_rotation import (
     rotation_breakdown_key,
     write_rotation_summaries,
@@ -1343,32 +1344,15 @@ def is_session_active(session, market_info=None):
 
 
 def send_telegram(message, add_disclaimer=True):
-    if not TELEGRAM_TOKEN or not TELEGRAM_CHAT_ID:
-        logger.error("Telegram: brak TELEGRAM_TOKEN lub TELEGRAM_CHAT_ID; wiadomość nie została wysłana.")
-        return False
-    if add_disclaimer:
-        message = message + DISCLAIMER
-    try:
-        url = f"https://api.telegram.org/bot{TELEGRAM_TOKEN}/sendMessage"
-        payload = {'chat_id': TELEGRAM_CHAT_ID, 'text': message, 'parse_mode': 'Markdown'}
-        resp = http_post_with_retry(url, json_payload=payload, timeout=10, retries=3)
-        if resp is None:
-            logger.error("Telegram: brak poprawnej odpowiedzi HTTP.")
-            return False
-        try:
-            result = resp.json()
-        except (ValueError, requests.RequestException) as e:
-            logger.error(f"Telegram: nie można odczytać JSON ({type(e).__name__}).")
-            return False
-        if not isinstance(result, dict) or result.get('ok') is not True:
-            description = result.get('description', 'brak opisu') if isinstance(result, dict) else 'nieprawidłowa odpowiedź API'
-            logger.error(f"Telegram API odrzuciło wiadomość: {description}")
-            return False
-        logger.info("Telegram: wiadomość została zaakceptowana przez API.")
-        return True
-    except Exception as e:
-        logger.error(f"Błąd Telegram: {type(e).__name__}: {e}")
-        return False
+    return _send_telegram(
+        message,
+        token=TELEGRAM_TOKEN,
+        chat_id=TELEGRAM_CHAT_ID,
+        disclaimer=DISCLAIMER,
+        http_post=http_post_with_retry,
+        logger=logger,
+        add_disclaimer=add_disclaimer,
+    )
 
 
 def send_daily_heartbeat(state_file=None, now=None):
