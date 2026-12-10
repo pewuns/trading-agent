@@ -995,19 +995,8 @@ class SignalManager:
                     content = f.read()
                     if content.strip():
                         stored = json.loads(content)
-                        signals = {}
-                        for old_key, old_signal in stored.items():
-                            if not isinstance(old_signal, dict):
-                                continue
-                            signal = dict(old_signal)
-                            signal_id = signal.get('signal_id') or uuid.uuid5(
-                                uuid.NAMESPACE_URL,
-                                f"{old_key}:{signal.get('timestamp', '')}",
-                            ).hex
-                            signal['signal_id'] = signal_id
-                            signal.setdefault('key', old_key)
-                            signals[signal_id] = signal
-                        return signals
+                        from signals.persistence import normalize_stored_signals
+                        return normalize_stored_signals(stored)
         except Exception as e:
             logger.warning(f"Nie udało się wczytać {self.file_path}: {e}")
         return {}

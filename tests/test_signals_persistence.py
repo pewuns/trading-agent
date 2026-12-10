@@ -1,0 +1,48 @@
+import unittest
+import uuid
+
+from signals.persistence import normalize_stored_signals
+
+
+class NormalizeStoredSignalsTests(unittest.TestCase):
+    def test_preserves_existing_signal_ids_and_adds_legacy_keys(self):
+        stored = {
+            "legacy-key": {"signal_id": "existing-id", "name": "BTC"},
+            "other-key": {"name": "ETH"},
+        }
+
+        result = normalize_stored_signals(stored)
+
+        self.assertEqual(result["existing-id"]["key"], "legacy-key")
+        expected_id = uuid.uuid5(
+            uuid.NAMESPACE_URL, "other-key:"
+        ).hex
+        self.assertEqual(result[expected_id]["signal_id"], expected_id)
+        self.assertEqual(result[expected_id]["key"], "other-key")
+
+    def test_skips_non_dictionary_entries(self):
+        result = normalize_stored_signals({
+            "valid": {"name": "BTC"},
+            "invalid": None,
+            "also-invalid": ["not", "a", "signal"],
+        })
+
+        self.assertEqual(list(result), [
+            uuid.uuid5(uuid.NAMESPACE_URL, "valid:").hex
+        ])
+
+    def test_uses_timestamp_in_deterministic_legacy_id(self):
+        stored = {"old": {"timestamp": "2026-01-02T03:04:05Z"}}
+
+        first = normalize_stored_signals(stored)
+        second = normalize_stored_signals(stored)
+
+        expected = uuid.uuid5(
+            uuid.NAMESPACE_URL, "old:2026-01-02T03:04:05Z"
+        ).hex
+        self.assertEqual(list(first), [expected])
+        self.assertEqual(first, second)
+
+
+if __name__ == "__main__":
+    unittest.main()
