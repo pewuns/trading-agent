@@ -31,6 +31,22 @@ class NormalizeStoredSignalsTests(unittest.TestCase):
             uuid.uuid5(uuid.NAMESPACE_URL, "valid:").hex
         ])
 
+    def test_builds_archive_record_with_original_signal_payload(self):
+        from signals.persistence import build_archive_record
+
+        signal = {"signal_id": "sig-1", "name": "BTC", "status": "open"}
+        record = build_archive_record(
+            "created", signal, "2026-12-10T12:30:00+00:00"
+        )
+
+        self.assertEqual(record, {
+            "event": "created",
+            "timestamp": "2026-12-10T12:30:00+00:00",
+            "signal_id": "sig-1",
+            "signal": signal,
+        })
+        self.assertIs(record["signal"], signal)
+
     def test_uses_timestamp_in_deterministic_legacy_id(self):
         stored = {"old": {"timestamp": "2026-01-02T03:04:05Z"}}
 
