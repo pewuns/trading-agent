@@ -1128,48 +1128,39 @@ class SignalManager:
                     exit_at = bar_close_time
                     break
 
-            if outcome is None and should_force_session_exit(market_info, now) and current_price is not None:
-                move_percent = ((current_price - entry) / entry * 100 if direction == 'LONG'
-                                else (entry - current_price) / entry * 100)
-                sig['mae_percent'] = min(sig.get('mae_percent', 0.0), move_percent)
-                sig['mfe_percent'] = max(sig.get('mfe_percent', 0.0), move_percent)
-                outcome = 'timeout'
-                exit_price = current_price
-                exit_at = bars_since_signal[-1][1] if bars_since_signal else now
-                sig['exit_reason'] = 'session_end'
-                any_update = True
-
-            if outcome is None and age_hours >= max_age_hours and current_price is not None:
-                move_percent = ((current_price - entry) / entry * 100 if direction == 'LONG'
-                                else (entry - current_price) / entry * 100)
-                sig['mae_percent'] = min(sig.get('mae_percent', 0.0), move_percent)
-                sig['mfe_percent'] = max(sig.get('mfe_percent', 0.0), move_percent)
-                outcome = 'timeout'
-                exit_price = current_price
-                exit_at = now
-                sig['exit_reason'] = 'max_age'
-                any_update = True
+            if outcome is None:
+                from signals.outcomes import evaluate_forced_exit
+                forced_exit = evaluate_forced_exit(
+                    sig, current_price, age_hours, max_age_hours,
+                    should_force_session_exit(market_info, now),
+                    bars_since_signal[-1][1] if bars_since_signal else now,
+                    now,
+                )
+                if forced_exit is not None:
+                    sig['mae_percent'] = forced_exit['mae_percent']
+                    sig['mfe_percent'] = forced_exit['mfe_percent']
+                    outcome = forced_exit['outcome']
+                    exit_price = forced_exit['exit_price']
+                    exit_at = forced_exit['exit_at']
+                    sig['exit_reason'] = forced_exit['exit_reason']
+                    any_update = True
 
             if outcome is None:
                 continue
 
             risk_distance = sig.get('risk_distance') or abs(entry - sig['stop_loss'])
-            raw_move = (exit_price - entry) if direction == 'LONG' else (entry - exit_price)
+            from signals.outcomes import calculate_trade_result
+            trade_result = calculate_trade_result(
+                direction, entry, exit_price, risk_distance,
+                sig.get('spread_abs_estimate', 0.0), sig.get('costs_verified', False),
+            )
             sig['status'] = 'closed'
             sig['outcome'] = outcome
             sig['closed_price'] = exit_price
             sig['closed_at'] = exit_at.isoformat()
             if exit_bar_timestamp:
                 sig['exit_bar_timestamp'] = exit_bar_timestamp
-            sig['gross_r_multiple'] = raw_move / risk_distance if risk_distance else 0.0
-            spread_cost_r = (
-                max(0.0, float(sig.get('spread_abs_estimate', 0.0) or 0.0)) / risk_distance
-                if risk_distance else 0.0
-            )
-            sig['spread_cost_r'] = spread_cost_r
-            sig['costs_verified'] = bool(sig.get('costs_verified', False))
-            sig['r_multiple'] = sig['gross_r_multiple'] - spread_cost_r
-            sig['net_r_multiple'] = sig['r_multiple'] if sig['costs_verified'] else None
+            sig.update(trade_result)
 
             ledger_path = SHADOW_LEARNING_EVENTS_FILE if AGENT_MODE == RunMode.SHADOW else LEARNING_EVENTS_FILE
             ledger = LearningLedger(ledger_path)
