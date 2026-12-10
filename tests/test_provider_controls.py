@@ -2,10 +2,16 @@ import tempfile
 import unittest
 
 from api_usage import APIUsageMonitor
-from provider_controls import RateLimitManager, TokenBudgetManager
+from data.rate_limits import RateLimitManager, TokenBudgetManager
+from provider_controls import RateLimitManager as LegacyRateLimitManager, TokenBudgetManager as LegacyTokenBudgetManager
 
 
 class ProviderControlTests(unittest.TestCase):
+    def test_legacy_imports_remain_compatible(self):
+        from data.rate_limits import RateLimitManager, TokenBudgetManager
+        self.assertIs(LegacyRateLimitManager, RateLimitManager)
+        self.assertIs(LegacyTokenBudgetManager, TokenBudgetManager)
+
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory()
         self.monitor = APIUsageMonitor(self.tmp.name + "/usage.json")
