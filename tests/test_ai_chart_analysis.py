@@ -76,9 +76,8 @@ class ChartAnalysisTests(unittest.TestCase):
             [title for _, title in render_calls],
             ["DAX - 15 minut", "DAX - 1 godzina", "DAX - 1 dzień"],
         )
-        self.assertEqual(provider_calls[0][0][2], "Przeanalizuj załączone wykresy świecowe rynku DAX")
-        self.assertEqual(provider_calls[0][0][3], "img-15m")
-        self.assertEqual(provider_calls[0][0][4], "img-1d")
+        self.assertIn("Przeanalizuj załączone wykresy świecowe rynku DAX", provider_calls[0][0][1])
+        self.assertEqual(provider_calls[0][0][2], ["img-15m", "img-1d"])
         self.assertEqual(provider_calls[0][1]["max_tokens"], 1000)
         self.assertEqual(provider_calls[0][1]["operation"], "vision")
 
