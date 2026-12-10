@@ -74,8 +74,8 @@ Lista kontrolna rzeczy celowo odłożonych na późniejszy etap. Nie traktować 
 
 | Data | Punkt | Wynik / decyzja | Commit / raport |
 |---|---|---|---|
-| 2026-12-06 | Portfolio walk-forward baseline vs pullback | DAX dodatni dla pullback, pozostałe instrumenty bez potwierdzonej przewagi; brak aktywacji produkcyjnej. Koszty niekompletne (brak empirycznego poślizgu). | `walk_forward_reports_portfolio_20261206/RESULTS.md` |
-| 2026-12-06 | Multi-Strategy Backtester | Wdrożono wspólny runner, punktowe snapshoty 1h/4h/1d, per-strategy exits i frozen OOS walk-forward. Uruchomiono sześć rynków: pullback dodatni na EUR/USD/DAX/GOLD, ujemny lub bliski zera na pozostałych; małe próby i niekompletne koszty nie potwierdzają przewagi. Brak wspólnej alokacji kapitału między rynkami. | `walk_forward_reports_multi_strategy_20261206/RESULTS.md`; `multi_strategy_backtest.py` |
+| 2026-12-06 | Portfolio walk-forward baseline vs pullback | DAX dodatni dla pullback, pozostałe instrumenty bez potwierdzonej przewagi; brak aktywacji produkcyjnej. Koszty niekompletne (brak empirycznego poślizgu). | `walk_forward_reports/portfolio_20261206/RESULTS.md` |
+| 2026-12-06 | Multi-Strategy Backtester | Wdrożono wspólny runner, punktowe snapshoty 1h/4h/1d, per-strategy exits i frozen OOS walk-forward. Uruchomiono sześć rynków: pullback dodatni na EUR/USD/DAX/GOLD, ujemny lub bliski zera na pozostałych; małe próby i niekompletne koszty nie potwierdzają przewagi. Brak wspólnej alokacji kapitału między rynkami. | `walk_forward_reports/multi_strategy_20261206/RESULTS.md`; `multi_strategy_backtest.py` |
 
 ## Etap 5 — status wdrożenia (2026-12-06)
 - [x] Per-instrument selector z `NO_STRATEGY`, minimum próbki/foldów, dodatnim dolnym limitem expectancy, stabilnością foldów, limitem DD i bramką kompletnych kosztów.
@@ -83,7 +83,7 @@ Lista kontrolna rzeczy celowo odłożonych na późniejszy etap. Nie traktować 
 - [x] Konserwatywne `NO_STRATEGY` przy niekompletnym spread/slippage; brak wymuszania wyboru strategii.
 - [x] Pobrać M15 BID/ASK z Dukascopy dla 6 instrumentów (2024-01-01–2026-12-03): 480,477 barów; provider volume obecny w 100% barów, ale nie jest to wolumen transakcyjny XTB.
 - [x] Wygenerować 3-strategy walk-forward na 6 instrumentach: 111 niepokrywających się foldów OOS; selector zwrócił `NO_STRATEGY` we wszystkich 111 foldach.
-- [x] Zachować pełny raport i dane manifestu w `walk_forward_reports_m15_selector_20261206/`; nie obniżać wymogu wolumenu bez osobnego eksperymentu.
+- [x] Zachować pełny raport i dane manifestu w `walk_forward_reports/m15_selector_20261206/`; nie obniżać wymogu wolumenu bez osobnego eksperymentu.
 - [ ] Wykonać niezależny, późniejszy holdout po zamrożeniu selektora i wszystkich progów.
 
 ## Nowy kandydat M15 — status
@@ -95,7 +95,7 @@ Lista kontrolna rzeczy celowo odłożonych na późniejszy etap. Nie traktować 
 - [x] Sprawdzić pozostałe strategie na M15: current proxy i trend pullback miały ujemną expectancy na wszystkich sześciu rynkach. Uwaga: ich parametry były pierwotnie konfigurowane dla 1H i nie zostały przeskalowane, więc to test przenośności, nie benchmark 1H.
 - [ ] Powtórzyć test po pozyskaniu rzeczywistych kosztów XTB (spread/slippage) i na późniejszym, nietkniętym holdoucie.
 
-| 2026-12-06 | M15 selector + mean reversion candidate | 480,477 M15 BID/ASK bars / 6 markets; 111 OOS folds. Selector `NO_STRATEGY` in all folds. Mean-reversion candidate S&P500 +0.192R / PF1.577, but only 9 trades; not statistically sufficient. Current proxy and trend pullback negative on all six. Costs incomplete; no production activation. | `walk_forward_reports_m15_selector_20261206/RESULTS.md`; `mean_reversion_trend_m15_v1` |
+| 2026-12-06 | M15 selector + mean reversion candidate | 480,477 M15 BID/ASK bars / 6 markets; 111 OOS folds. Selector `NO_STRATEGY` in all folds. Mean-reversion candidate S&P500 +0.192R / PF1.577, but only 9 trades; not statistically sufficient. Current proxy and trend pullback negative on all six. Costs incomplete; no production activation. | `walk_forward_reports/m15_selector_20261206/RESULTS.md`; `mean_reversion_trend_m15_v1` |
 
 
 ## Etap 1 — Research Registry (2026-12-06)
