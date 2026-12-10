@@ -50,7 +50,7 @@ class LearningLedger:
         try:
             with open(self.file_path, "a", encoding="utf-8") as stream:
                 stream.write(
-                    json.dumps(row, ensure_ascii=False, allow_nan=False) + "\\n"
+                    json.dumps(row, ensure_ascii=False, allow_nan=False) + "\n"
                 )
                 stream.flush()
                 os.fsync(stream.fileno())
