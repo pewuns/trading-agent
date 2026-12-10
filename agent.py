@@ -1012,7 +1012,7 @@ class NearMissTracker(_NearMissTracker):
             else LEARNING_EVENTS_FILE
         )
         super().__init__(
-            file_path=file_path or pending_file,
+            file_path=pending_file if file_path is None else file_path,
             logger=logger,
             now_fn=lambda: datetime.now(pytz.utc),
             as_utc_datetime=_as_utc_datetime,
@@ -1024,9 +1024,9 @@ class NearMissTracker(_NearMissTracker):
             learning_ledger_factory=LearningLedger,
             learning_ledger_path=ledger_path,
             markets=MARKETS,
-            get_price_data=get_price_data,
-            ohlcv_bars=_ohlcv_bars,
-            resolve_outcome=resolve_near_miss_outcome,
+            get_price_data=lambda *args: get_price_data(*args),
+            ohlcv_bars=lambda data: _ohlcv_bars(data),
+            resolve_outcome=lambda *args, **kwargs: resolve_near_miss_outcome(*args, **kwargs),
             min_age_hours=NEAR_MISS_MIN_AGE_HOURS,
             max_age_hours=NEAR_MISS_MAX_AGE_HOURS,
             atr_sl_mult=NEAR_MISS_ATR_SL_MULT,
