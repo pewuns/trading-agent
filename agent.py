@@ -57,6 +57,7 @@ from indicators.regime import detect_market_regime as _detect_market_regime
 from ai.memory import AIMemory as _AIMemory
 from learning.timeframe_weights import TimeframeWeights as _TimeframeWeights
 from learning.feature_weights import FeatureWeights as _FeatureWeights
+from learning.adaptive_threshold import AdaptiveThreshold as _AdaptiveThreshold
 from scoring.filters import check_extreme_volatility, check_liquidity
 from signals.portfolio import (
     apply_cluster_limits as _apply_signal_cluster_limits,
@@ -561,92 +562,19 @@ def passes_spread_cost_filters(stop_distance, target_distance, spread_abs):
     )
 
 
-class AdaptiveThreshold:
-    """
-    Próg pewności kalibrowany osobno dla każdego rynku według expectancy
-    wyrażonego w R. Historyczne wpisy zawierające tylko win/loss nie mają
-    informacji o rzeczywistym R i nie są używane do kalibracji.
-    """
-    SCHEMA_VERSION = 2
-    DEFAULT = CONFIDENCE_THRESHOLD  # z config.py - jedno miejsce do kalibracji (obniżone z 0.7)
-    TARGET_EXPECTANCY_R = 0.1
-    HISTORY_WINDOW = 200
+class AdaptiveThreshold(_AdaptiveThreshold):
+    """Compatibility wrapper retaining the agent-level configuration defaults."""
+
+    DEFAULT = CONFIDENCE_THRESHOLD
 
     def __init__(self, file_path=ADAPTIVE_THRESHOLD_FILE):
-        self.file_path = file_path
-        self.data = self.load()
-        self.processed_update_ids = set(getattr(self, '_loaded_update_ids', []))
-
-    def load(self):
-        try:
-            if os.path.exists(self.file_path):
-                with open(self.file_path, 'r', encoding='utf-8') as f:
-                    data = json.load(f)
-                    meta = data.pop('_meta', {})
-                    if meta.get('schema_version') != self.SCHEMA_VERSION:
-                        self._loaded_update_ids = []
-                        logger.info('AdaptiveThreshold: resetuję historię z okresu bez pełnej weryfikacji kosztów.')
-                        return {}
-                    self._loaded_update_ids = meta.get('processed_update_ids', [])
-                    for entry in data.values():
-                        entry['history'] = [
-                            [float(confidence), float(r_multiple)]
-                            for confidence, r_multiple in entry.get('history', [])
-                            if not isinstance(r_multiple, bool)
-                            and isinstance(r_multiple, (int, float))
-                        ]
-                    return data
-        except Exception as e:
-            logger.warning(f"Nie udało się wczytać {self.file_path}: {e}")
-        return {}
-
-    def save(self):
-        try:
-            payload = dict(self.data)
-            payload['_meta'] = {'schema_version': self.SCHEMA_VERSION,
-                               'processed_update_ids': sorted(self.processed_update_ids)[-5000:]}
-            with open(self.file_path, 'w', encoding='utf-8') as f:
-                json.dump(payload, f, indent=2)
-        except Exception as e:
-            logger.error(f"Nie udało się zapisać {self.file_path}: {e}")
-
-    def get_threshold(self, market_name):
-        entry = self.data.get(market_name)
-        if not entry or len(entry.get('history', [])) < MIN_SAMPLES_FOR_ADAPTIVE_THRESHOLD:
-            return self.DEFAULT
-        return entry.get('threshold', self.DEFAULT)
-
-    def record_outcome(self, market_name, confidence, r_multiple, update_id=None):
-        if (not isinstance(r_multiple, (int, float)) or isinstance(r_multiple, bool)
-                or not np.isfinite(r_multiple) or not isinstance(confidence, (int, float))
-                or isinstance(confidence, bool) or not np.isfinite(confidence)
-                or not 0 <= confidence <= 1):
-            return False
-        if update_id is not None and str(update_id) in self.processed_update_ids:
-            return False
-        entry = self.data.setdefault(market_name, {'threshold': self.DEFAULT, 'history': []})
-        entry['history'].append([float(confidence), float(r_multiple)])
-        entry['history'] = entry['history'][-self.HISTORY_WINDOW:]
-        if len(entry['history']) >= MIN_SAMPLES_FOR_ADAPTIVE_THRESHOLD:
-            entry['threshold'] = self._recalibrate(entry['history'])
-        if update_id is not None:
-            self.processed_update_ids.add(str(update_id))
-        self.save()
-        return True
-
-    def _recalibrate(self, history):
-        valid = [(float(c), float(r)) for c, r in history if not isinstance(r, bool)]
-        candidates = sorted(set(round(c, 2) for c, _ in valid))
-        best = self.DEFAULT
-        for th in candidates:
-            subset = [r for c, r in valid if c >= th]
-            if len(subset) < 5:
-                continue
-            expectancy = sum(subset) / len(subset)
-            if expectancy >= self.TARGET_EXPECTANCY_R:
-                best = th
-                break
-        return best
+        super().__init__(
+            file_path=file_path,
+            logger=logger,
+            default_threshold=self.DEFAULT,
+            min_samples=MIN_SAMPLES_FOR_ADAPTIVE_THRESHOLD,
+            isfinite_fn=np.isfinite,
+        )
 
 
 class PerformanceStats:
