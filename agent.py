@@ -58,6 +58,7 @@ from ai.memory import AIMemory as _AIMemory
 from ai.news_analysis import analyze_news_with_ai as _analyze_news_with_ai
 from ai.macro_analysis import analyze_macro_with_ai as _analyze_macro_with_ai
 from ai.chart_analysis import analyze_charts_with_ai as _analyze_charts_with_ai
+from ai.chart_notifications import format_chart_ai_alert_message
 from data.macro_state import (
     load_macro_state as _load_macro_state,
     save_macro_state as _save_macro_state,
@@ -1910,17 +1911,7 @@ def run_chart_ai_analysis_cycle():
     save_chart_ai_state(state)
 
     if alerts and should_send_notifications():
-        msg = "🔮 *AI: ISTOTNA ANALIZA TRENDU*\n\n"
-        for name, result, alert_type in alerts:
-            arrow = '📈' if result['prediction_30min'] == 'up' else '📉'
-            label = 'ODWRÓCENIE' if alert_type == 'reversal' else 'KONTYNUACJA'
-            msg += f"{arrow} *{name}* - {label} ({result['prediction_30min'].upper()}, pewność AI: {result['confidence']:.0%})\n"
-            msg += f"   Score: reversal {result.get('reversal_score', 0):.0f}/100 | continuation {result.get('continuation_score', 0):.0f}/100\n"
-            patterns = result.get('patterns_detected') or []
-            if patterns:
-                msg += f"   Formacje: {', '.join(patterns[:3])}\n"
-            msg += f"   {result.get('reasoning', '')}\n\n"
-        msg += "_Score jest heurystycznym priorytetem analizy, nie prawdopodobieństwem ani samodzielnym sygnałem transakcyjnym._"
+        msg = format_chart_ai_alert_message(alerts)
         if send_telegram(get_notification_message(msg), add_disclaimer=False):
             sent_at = datetime.now(pytz.utc).isoformat()
             for key in pending_alert_keys:
