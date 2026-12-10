@@ -15,7 +15,8 @@ class LearningUpdateIntegrationTests(unittest.TestCase):
             "costs_verified": True,
             "r_multiple": 0.6,
             "confidence": 0.8,
-            "gross_r_multiple": 0.7,\n            "closed_at": "2026-12-10T00:00:00+00:00",
+            "gross_r_multiple": 0.7,
+            "closed_at": "2026-12-10T00:00:00+00:00",
         }
         self.timeframe_calls = []
         self.feature_calls = []
