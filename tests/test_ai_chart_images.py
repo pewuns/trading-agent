@@ -99,8 +99,8 @@ class ChartImageRenderingTests(unittest.TestCase):
 
         generate_chart_image(flat, "flat", dependencies=self.dependencies)
 
-        _, kwargs = self.axes.patches[0]
-        self.assertGreater(kwargs["height"], 0)
+        args, _ = self.axes.patches[0]
+        self.assertGreater(args[2], 0)
 
 
 if __name__ == "__main__":
