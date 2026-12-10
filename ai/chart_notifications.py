@@ -8,6 +8,8 @@ DISCLAIMER = (
 
 def format_chart_ai_alert_message(alerts):
     """Render the existing chart AI alert text without sending notifications."""
+    if not alerts:
+        return DISCLAIMER
     msg = "🔮 *AI: ISTOTNA ANALIZA TRENDU*\n\n"
     for name, result, alert_type in alerts:
         arrow = '📈' if result['prediction_30min'] == 'up' else '📉'
