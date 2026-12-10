@@ -306,12 +306,12 @@ Sharpe i drawdown) są ponownie liczone z połączonych zwrotów transakcji OOS,
 a nie uśredniane z metryk foldów; krzywe kapitału foldów nie są sztucznie
 łączone w jedną sekwencję.
 
-Ostatni eksperyment po dodaniu cech MTF jest zapisany w `walk_forward_reports_mtf/`.
+Ostatni eksperyment po dodaniu cech MTF jest zapisany w `walk_forward_reports/mtf/`.
 Wykorzystuje Yahoo Finance fallback i testowy koszt 4 bps dla wszystkich rynków,
 więc nie jest kalibracją kosztów brokera. Wyniki pozostają eksploracyjne; adaptacyjny
 model nie uzyskał przewagi na większości badanych rynków i nie jest aktywowany w bocie.
 Nowy eksperyment S/R jest oddzielnym raportem generowanym w `walk_forward_reports/`;
-nie należy utożsamiać go ze starszym snapshotem `walk_forward_reports_mtf/`.
+nie należy utożsamiać go ze starszym snapshotem `walk_forward_reports/mtf/`.
 
 ### Analiza stref wsparcia i oporu (shadow / research)
 
@@ -372,7 +372,7 @@ python3 scripts/dukascopy_data.py --markets 'EUR/USD' GOLD BITCOIN --from 2024-0
 Then use the files in the existing walk-forward experiment:
 
 ```bash
-python3 walk_forward_experiment.py --markets 'EUR/USD' 'S&P500' DAX GOLD BITCOIN ETHEREUM --bid-ask-dir data/dukascopy --bid-ask-source dukascopy --output-dir walk_forward_reports_dukascopy
+python3 walk_forward_experiment.py --markets 'EUR/USD' 'S&P500' DAX GOLD BITCOIN ETHEREUM --bid-ask-dir data/dukascopy --bid-ask-source dukascopy --output-dir walk_forward_reports/dukascopy
 ```
 
 Configured Dukascopy IDs: EUR/USD `eurusd`, S&P500 `usa500idxusd`, DAX `deuidxeur`, GOLD `xauusd`, BITCOIN `btcusd`, ETHEREUM `ethusd`. Instrument IDs and earliest-data dates are listed in the [dukascopy-node instrument catalogue](https://www.dukascopy-node.app/instruments).
@@ -393,7 +393,7 @@ python3 scripts/dukascopy_data.py --from 2024-01-01 --to 2026-12-04 --output-dir
 To use Dukascopy executable quote sides together with the retained cost assumptions table's financing and commission values:
 
 ```bash
-python3 walk_forward_experiment.py --markets 'EUR/USD' 'S&P500' DAX GOLD BITCOIN ETHEREUM --bid-ask-dir data/dukascopy --bid-ask-source dukascopy --cost-snapshot cost_assumptions.json --output-dir walk_forward_reports_dukascopy
+python3 walk_forward_experiment.py --markets 'EUR/USD' 'S&P500' DAX GOLD BITCOIN ETHEREUM --bid-ask-dir data/dukascopy --bid-ask-source dukascopy --cost-snapshot cost_assumptions.json --output-dir walk_forward_reports/dukascopy
 ```
 
 In this hybrid research mode, long trades enter at ASK and exit at BID; short trades enter at BID and exit at ASK. financing assumptions from the retained cost table and commission are applied separately. **Slippage and currency conversion are excluded**, so reports explicitly mark transaction costs as incomplete. This is a Dukascopy execution-price proxy with financing assumptions from the retained cost table, not a broker-specific historical execution backtest. The raw `/data/dukascopy/` download directory is ignored by Git and should be retained as a local data artifact rather than committed to source control.
@@ -429,12 +429,12 @@ This produces account-currency equity only as a compounded R-based estimate; ins
 The paired entry-gate experiment uses the same Dukascopy BID/ASK bars and four expanding OOS folds for both variants. It freezes confidence at 0.60 and compares the deterministic baseline scorer against the same scorer with the production `validate_pullback_entry` gate. Reproduce it with:
 
 ```bash
-python walk_forward_experiment.py --markets 'EUR/USD' 'S&P500' DAX GOLD BITCOIN ETHEREUM --bid-ask-dir data/dukascopy --bid-ask-source dukascopy --cost-snapshot cost_assumptions.json --train-size 6000 --validation-size 250 --test-size 1000 --step 6000 --horizon 24 --no-sr --fixed-threshold 0.60 --output-dir walk_forward_reports_old_vs_new_entry_20261206
+python walk_forward_experiment.py --markets 'EUR/USD' 'S&P500' DAX GOLD BITCOIN ETHEREUM --bid-ask-dir data/dukascopy --bid-ask-source dukascopy --cost-snapshot cost_assumptions.json --train-size 6000 --validation-size 250 --test-size 1000 --step 6000 --horizon 24 --no-sr --fixed-threshold 0.60 --output-dir walk_forward_reports/old_vs_new_entry_20261206
 ```
 
-The report is in `walk_forward_reports_old_vs_new_entry_20261206/RESULTS.md`. This is an entry-gate ablation, not exact parity with the full live strategy: news/macro/Vision, online feature weights, S/R scoring, EOD/weekend exits and daily risk limits are not fully reconstructed. Dukascopy BID/ASK is an external execution proxy; slippage and FX conversion are excluded.
+The report is in `walk_forward_reports/old_vs_new_entry_20261206/RESULTS.md`. This is an entry-gate ablation, not exact parity with the full live strategy: news/macro/Vision, online feature weights, S/R scoring, EOD/weekend exits and daily risk limits are not fully reconstructed. Dukascopy BID/ASK is an external execution proxy; slippage and FX conversion are excluded.
 
-Latest 3-year Dukascopy BID/ASK experiment (2024-01-01 to 2026-12-03): see [`walk_forward_reports_dukascopy_extended_test_20261204/RESULTS.md`](walk_forward_reports_dukascopy_extended_test_20261204/RESULTS.md), using 1,000-bar OOS test windows. The earlier 250-bar test-window sensitivity run is retained in [`walk_forward_reports_dukascopy_20261204/RESULTS.md`](walk_forward_reports_dukascopy_20261204/RESULTS.md). Both include `summary.csv`, full `summary.json`, and a data-quality manifest. Raw quote CSVs remain local and Git-ignored.
+Latest 3-year Dukascopy BID/ASK experiment (2024-01-01 to 2026-12-03): see [`walk_forward_reports/dukascopy_extended_test_20261204/RESULTS.md`](walk_forward_reports/dukascopy_extended_test_20261204/RESULTS.md), using 1,000-bar OOS test windows. The earlier 250-bar test-window sensitivity run is retained in [`walk_forward_reports/dukascopy_20261204/RESULTS.md`](walk_forward_reports/dukascopy_20261204/RESULTS.md). Both include `summary.csv`, full `summary.json`, and a data-quality manifest. Raw quote CSVs remain local and Git-ignored.
 
 ### Empirical execution slippage calibration
 
@@ -474,7 +474,7 @@ The GitHub Actions workflow no longer commits or uploads plaintext runtime files
 - `strategies/historical_snapshots.py` creates causal 1h snapshots and only exposes complete 4h/1d buckets. The Dukascopy export has no volume; volume-derived inputs are omitted rather than synthesized.
 - `strategies/legacy_current.py` adapts the extracted scoring core to historical snapshots. It is an available-input-normalized research proxy (the 0.60 threshold is not the live confidence scale): historical news/macro/Vision/FeatureWeights, full S/R context and volume-derived POC/order flow are not available in the Dukascopy feed.
 - `scripts/run_multi_strategy_walk_forward.py` runs the frozen comparison across the six configured markets and writes `summary.csv`, `summary.json`, `data_manifest.json` and `RESULTS.md`. Example: `python scripts/run_multi_strategy_walk_forward.py --markets 'EUR/USD' DAX`. It expects `data/dukascopy/<MARKET>.csv`; it does not download data automatically.
-- Latest six-market comparison: `walk_forward_reports_multi_strategy_20261206/RESULTS.md`. The results are exploratory only: no robust edge is established, and every strategy/instrument still has `costs_complete=false`.
+- Latest six-market comparison: `walk_forward_reports/multi_strategy_20261206/RESULTS.md`. The results are exploratory only: no robust edge is established, and every strategy/instrument still has `costs_complete=false`.
 - The walk-forward comparison does not tune or select a strategy. Every strategy sees identical OOS bars, folds and XTB cost assumptions. External Dukascopy BID/ASK remains a proxy for XTB quotes; unknown slippage stays `None` and `costs_complete=false`.
 
 ### Strategy Selector and M15 mean-reversion candidate (stage 5)
@@ -489,7 +489,7 @@ Download M15 history and run the three-way comparison plus sequential selector:
 
 ```bash
 python scripts/dukascopy_data.py --timeframe m15 --markets 'EUR/USD' 'S&P500' DAX GOLD BITCOIN ETHEREUM --from 2024-01-01 --to 2026-12-04 --output-dir data/dukascopy_m15
-python scripts/run_m15_strategy_selector.py --markets 'EUR/USD' 'S&P500' DAX GOLD BITCOIN ETHEREUM --data-dir data/dukascopy_m15 --output-dir walk_forward_reports_m15_selector
+python scripts/run_m15_strategy_selector.py --markets 'EUR/USD' 'S&P500' DAX GOLD BITCOIN ETHEREUM --data-dir data/dukascopy_m15 --output-dir walk_forward_reports/m15_selector
 ```
 
 The downloader requests the provider volume series and reports/drops unmatched or crossed BID/ASK candles rather than feeding invalid quotes into the simulator. Raw M15 files remain local/Git-ignored. No M15 experiment is claimed until these data are downloaded and the report is generated. This strategy and selector are research-only; neither is wired into the live agent.
@@ -497,7 +497,7 @@ The downloader requests the provider volume series and reports/drops unmatched o
 
 ### M15 experiment results (2026-12-06)
 
-The six-market M15 walk-forward is saved in `walk_forward_reports_m15_selector_20261206/RESULTS.md`. It covers 480,477 BID/ASK bars and 111 non-overlapping OOS folds. The selector returned `NO_STRATEGY` in all 111 folds. The new mean-reversion candidate was positive only on S&P500 (+0.192R, PF 1.577), but had just 9 trades; it is not enough evidence. It produced 3 EUR/USD trades (-0.395R), 3 DAX trades (-0.044R), no GOLD trades, 2 BTC trades (-1.000R), and 2 ETH trades (-0.399R). The current-strategy proxy and trend-pullback candidate had negative expectancy on all six markets, but they were originally configured mainly for 1H and were applied unchanged on M15 here; treat those as timeframe-portability tests, not replacements for their 1H benchmark. The current proxy also lacks historical news/macro/Vision AI, FeatureWeights and full S/R inputs. Costs remain incomplete because Dukascopy BID/ASK is not XTB's actual spread and slippage is unknown. No strategy was enabled in production.
+The six-market M15 walk-forward is saved in `walk_forward_reports/m15_selector_20261206/RESULTS.md`. It covers 480,477 BID/ASK bars and 111 non-overlapping OOS folds. The selector returned `NO_STRATEGY` in all 111 folds. The new mean-reversion candidate was positive only on S&P500 (+0.192R, PF 1.577), but had just 9 trades; it is not enough evidence. It produced 3 EUR/USD trades (-0.395R), 3 DAX trades (-0.044R), no GOLD trades, 2 BTC trades (-1.000R), and 2 ETH trades (-0.399R). The current-strategy proxy and trend-pullback candidate had negative expectancy on all six markets, but they were originally configured mainly for 1H and were applied unchanged on M15 here; treat those as timeframe-portability tests, not replacements for their 1H benchmark. The current proxy also lacks historical news/macro/Vision AI, FeatureWeights and full S/R inputs. Costs remain incomplete because Dukascopy BID/ASK is not XTB's actual spread and slippage is unknown. No strategy was enabled in production.
 
 ## Research Registry — Experiment Log and Strategy Archive
 
@@ -555,8 +555,8 @@ The 1H and M15 CSV/Markdown reports expose WFE, Plateau, Monte Carlo percentiles
 
 New BID/ASK quote snapshots were downloaded for 2024-01-01 through 2026-12-06 (CFD sessions generally end 2026-12-04; crypto quotes extend to 2026-12-06):
 
-- **1H:** 121,366 bars across six markets; 33 expanding walk-forward folds (train 4,000, validation 250, OOS 1,000, step 3,000, embargo 24 bars). Report: `walk_forward_reports_multi_strategy_robustness_20261206/RESULTS.md`.
-- **M15:** 481,350 bars across six markets; 111 folds (train 20,000, validation 3,000, OOS 3,000, step 3,000, embargo 96 bars). Provider volume was present on all bars, but is Dukascopy volume/tick-volume proxy, not XTB traded volume. Report: `walk_forward_reports_m15_selector_robustness_20261206/RESULTS.md`.
+- **1H:** 121,366 bars across six markets; 33 expanding walk-forward folds (train 4,000, validation 250, OOS 1,000, step 3,000, embargo 24 bars). Report: `walk_forward_reports/multi_strategy_robustness_20261206/RESULTS.md`.
+- **M15:** 481,350 bars across six markets; 111 folds (train 20,000, validation 3,000, OOS 3,000, step 3,000, embargo 96 bars). Provider volume was present on all bars, but is Dukascopy volume/tick-volume proxy, not XTB traded volume. Report: `walk_forward_reports/m15_selector_robustness_20261206/RESULTS.md`.
 
 No strategy has a robust, validated edge in these new runs. On 1H, the only positive aggregate expectancy was the current-strategy historical proxy on S&P500 (+0.042R, PF 1.085), but it had only one eligible WFE fold, a negative WFE ratio, negative Monte Carlo P05 expectancy and incomplete costs. The other market/strategy pairs were negative or near zero.
 
@@ -643,7 +643,7 @@ report, for example:
 
 ```bash
 python scripts/freeze_shadow_selection.py \
-  --report walk_forward_reports_multi_strategy/summary.json \
+  --report walk_forward_reports/multi_strategy/summary.json \
   --instrument DAX --output shadow_selection_DAX.json
 ```
 
