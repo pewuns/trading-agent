@@ -75,7 +75,7 @@ class MacroAnalysisTests(unittest.TestCase):
         result = analyze_macro_with_ai(
             [{"title": "Payrolls"}],
             ["S&P500"],
-            lambda *args, **kwargs: '{"market_impact": ',
+            lambda *args, **kwargs: '{not-json}',
             logger,
         )
         self.assertIsNone(result)
