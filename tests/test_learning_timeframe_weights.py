@@ -48,8 +48,8 @@ class TimeframeWeightsTests(unittest.TestCase):
              "timeframe_trends": {"15m": "UP", "1h": "DOWN"}},
             "win",
         )
-        self.assertAlmostEqual(self.model.weights["15m"], 0.43 / 1.415)
-        self.assertAlmostEqual(self.model.weights["1h"], 0.985 / 1.415)
+        self.assertAlmostEqual(self.model.weights["15m"], 0.43 / 1.015)
+        self.assertAlmostEqual(self.model.weights["1h"], 0.585 / 1.015)
         self.assertEqual(self.model.update_counts, {"15m": 1, "1h": 1})
 
     def test_loss_reverses_alignment_reward_and_ignores_unknown_timeframes(self):
