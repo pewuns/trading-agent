@@ -101,7 +101,7 @@ class AppendArchiveRecordTests(unittest.TestCase):
         import logging
         import os
         import tempfile
-        from signals.persistence import append_archive_record
+        from signals.archive import append_archive_record
 
         with tempfile.TemporaryDirectory() as directory:
             path = os.path.join(directory, "archive.jsonl")
@@ -120,7 +120,7 @@ class AppendArchiveRecordTests(unittest.TestCase):
     def test_returns_false_and_logs_when_archive_cannot_be_written(self):
         import logging
         from unittest.mock import patch
-        from signals.persistence import append_archive_record
+        from signals.archive import append_archive_record
 
         logger = logging.getLogger("archive-test")
         with patch("builtins.open", side_effect=OSError("disk unavailable")):
