@@ -82,13 +82,13 @@ class StatePathTests(unittest.TestCase):
             root = Path(directory)
             legacy = root / "shadow_trades.jsonl"
             legacy.write_text(
-                '{"id":"old"}\\n{"id":"shared"}\\n',
+                '{"id":"old"}\n{"id":"shared"}\n',
                 encoding="utf-8",
             )
             canonical = root / "state" / "shadow_trades.jsonl"
             canonical.parent.mkdir()
             canonical.write_text(
-                '{"id":"shared"}\\n{"id":"new"}\\n',
+                '{"id":"shared"}\n{"id":"new"}\n',
                 encoding="utf-8",
             )
 
@@ -96,7 +96,7 @@ class StatePathTests(unittest.TestCase):
 
             self.assertEqual(
                 resolved.read_text(encoding="utf-8"),
-                '{"id":"old"}\\n{"id":"shared"}\\n{"id":"new"}\\n',
+                '{"id":"old"}\n{"id":"shared"}\n{"id":"new"}\n',
             )
             self.assertFalse(legacy.exists())
 
