@@ -46,7 +46,7 @@ def evaluate_vision_forecasts(current_prices, forecasts_file, logger, now=None):
             temp = forecasts_file + ".tmp"
             with open(temp, "w", encoding="utf-8") as handle:
                 for item in pending:
-                    handle.write(json.dumps(item, ensure_ascii=False) + "\\n")
+                    handle.write(json.dumps(item, ensure_ascii=False) + "\n")
             os.replace(temp, forecasts_file)
     except (OSError, json.JSONDecodeError) as exc:
         logger.warning(f"Nie udało się rozliczyć prognoz Vision: {exc}")
