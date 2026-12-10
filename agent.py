@@ -55,6 +55,7 @@ from data.providers.cryptocompare import _cryptocompare_params
 from data.providers.twelvedata import fetch_twelvedata_data as _fetch_twelvedata_provider
 from indicators.regime import detect_market_regime as _detect_market_regime
 from ai.memory import AIMemory as _AIMemory
+from learning.timeframe_weights import TimeframeWeights as _TimeframeWeights
 from scoring.filters import check_extreme_volatility, check_liquidity
 from signals.portfolio import (
     apply_cluster_limits as _apply_signal_cluster_limits,
@@ -521,97 +522,16 @@ class AIMemory(_AIMemory):
         )
 
 
-class TimeframeWeights:
-    """
-    Wagi interwałów, które REALNIE się uczą: po zamknięciu sygnału
-    (TP/SL/timeout) update_from_outcome() wzmacnia wagi tych interwałów,
-    których trend zgadzał się z trafnym kierunkiem, i osłabia te, które
-    się myliły. Wagi są znormalizowane do sumy 1 i przycięte do [0.05, 0.5].
-
-    NOWOŚĆ: learning rate maleje wraz z liczbą dotychczasowych aktualizacji
-    danego interwału (LEARNING_RATE / sqrt(1+n)) - dzięki temu pojedynczy
-    zamknięty sygnał na starcie (mała próbka) nie przesuwa wagi drastycznie,
-    a wagi stabilizują się dopiero po wielu obserwacjach (EWMA-podobne
-    wygładzanie zamiast gonienia szumu).
-    """
-    SCHEMA_VERSION = 2
-    MIN_WEIGHT = 0.05
-    MAX_WEIGHT = 0.5
-    LEARNING_RATE = 0.03
+class TimeframeWeights(_TimeframeWeights):
+    """Compatibility wrapper retaining the agent-level defaults."""
 
     def __init__(self, file_path=TIMEFRAME_WEIGHTS_FILE):
-        self.file_path = file_path
-        state = self.load()
-        self.weights = state['weights']
-        self.update_counts = state['update_counts']
-        self.processed_update_ids = set(state.get('processed_update_ids', []))
-
-    def load(self):
-        try:
-            if os.path.exists(self.file_path):
-                with open(self.file_path, 'r') as f:
-                    loaded = json.load(f)
-                    if loaded.get('schema_version') != self.SCHEMA_VERSION:
-                        logger.info('TimeframeWeights: resetuję stare wagi po zmianie triggera wejścia.')
-                        loaded = {'weights': {}, 'update_counts': {}, 'processed_update_ids': []}
-                    # kompatybilność wsteczna wewnątrz bieżącej wersji
-                    if 'weights' not in loaded:
-                        loaded = {'weights': loaded, 'update_counts': {}}
-                    loaded.setdefault('processed_update_ids', [])
-                    for tf, cfg in TIMEFRAMES.items():
-                        loaded['weights'].setdefault(tf, cfg['default_weight'])
-                        loaded['update_counts'].setdefault(tf, 0)
-                    return loaded
-        except Exception as e:
-            logger.warning(f"Nie udało się wczytać {self.file_path}: {e}")
-        return {
-            'weights': {tf: config['default_weight'] for tf, config in TIMEFRAMES.items()},
-            'update_counts': {tf: 0 for tf in TIMEFRAMES},
-            'processed_update_ids': [],
-        }
-
-    def save(self):
-        try:
-            with open(self.file_path, 'w') as f:
-                json.dump({'schema_version': self.SCHEMA_VERSION, 'weights': self.weights, 'update_counts': self.update_counts,
-                       'processed_update_ids': sorted(self.processed_update_ids)[-5000:]}, f, indent=2)
-        except Exception as e:
-            logger.error(f"Nie udało się zapisać {self.file_path}: {e}")
-
-    def get_weights(self):
-        return self.weights
-
-    def update_from_outcome(self, signal, outcome):
-        if outcome not in ('win', 'loss'):
-            return
-        update_id = signal.get('signal_id')
-        if update_id and update_id in getattr(self, 'processed_update_ids', set()):
-            return
-        tf_trends = signal.get('timeframe_trends', {})
-        direction = signal.get('direction')
-        expected_trend = 'UP' if direction == 'LONG' else 'DOWN'
-        sign = 1 if outcome == 'win' else -1
-
-        for tf, trend in tf_trends.items():
-            if tf not in self.weights:
-                continue
-            n = self.update_counts.get(tf, 0)
-            effective_lr = self.LEARNING_RATE / np.sqrt(1 + n)
-            if trend == expected_trend:
-                delta = sign * effective_lr
-            else:
-                delta = -sign * effective_lr * 0.5
-            self.weights[tf] = max(self.MIN_WEIGHT, min(self.MAX_WEIGHT, self.weights[tf] + delta))
-            self.update_counts[tf] = n + 1
-
-        if update_id:
-            self.processed_update_ids.add(str(update_id))
-        total = sum(self.weights.values())
-        if total > 0:
-            for tf in self.weights:
-                self.weights[tf] /= total
-        self.save()
-        logger.info(f"Wagi interwałów zaktualizowane po sygnale {signal.get('name')} ({outcome}): {self.weights}")
+        super().__init__(
+            file_path=file_path,
+            timeframes=TIMEFRAMES,
+            logger=logger,
+            sqrt_fn=np.sqrt,
+        )
 
 
 from signals.learning import MIN_ABS_R_FOR_LEARNING, derive_learning_target
