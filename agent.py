@@ -8,8 +8,6 @@ from datetime import datetime, timedelta
 import pytz
 import re
 import xml.etree.ElementTree as ET
-import io
-import base64
 import tempfile
 import uuid
 import shutil
