@@ -59,6 +59,11 @@ from learning.timeframe_weights import TimeframeWeights as _TimeframeWeights
 from learning.feature_weights import FeatureWeights as _FeatureWeights
 from learning.adaptive_threshold import AdaptiveThreshold as _AdaptiveThreshold
 from learning.performance_stats import PerformanceStats as _PerformanceStats
+from learning.near_miss_store import (
+    load_near_miss_data,
+    save_near_miss_data,
+    cleanup_near_miss_data,
+)
 from scoring.filters import check_extreme_volatility, check_liquidity
 from signals.portfolio import (
     apply_cluster_limits as _apply_signal_cluster_limits,
@@ -1009,55 +1014,25 @@ class NearMissTracker:
         self.cleanup()
 
     def load(self):
-        try:
-            if os.path.exists(self.file_path):
-                with open(self.file_path, 'r', encoding='utf-8') as f:
-                    data = json.load(f)
-                    if isinstance(data, dict):
-                        return data
-                    logger.warning(f"Nieprawidłowy format danych w {self.file_path}; oczekiwano obiektu JSON.")
-        except Exception as e:
-            logger.warning(f"Nie udało się wczytać {self.file_path}: {e}")
-        return {}
+        return load_near_miss_data(self.file_path, logger)
 
     def save(self):
-        if not self.dirty:
-            return True
-        temp_path = None
-        try:
-            directory = os.path.dirname(os.path.abspath(self.file_path))
-            with tempfile.NamedTemporaryFile(
-                mode='w', encoding='utf-8', dir=directory,
-                prefix='.near-miss-', suffix='.tmp', delete=False,
-            ) as f:
-                temp_path = f.name
-                json.dump(self.data, f, ensure_ascii=False, separators=(',', ':'))
-                f.flush()
-                os.fsync(f.fileno())
-            os.replace(temp_path, self.file_path)
+        success = save_near_miss_data(
+            self.file_path, self.data, self.dirty, logger
+        )
+        if success:
             self.dirty = False
-            return True
-        except Exception as e:
-            logger.error(f"Nie udało się zapisać {self.file_path}: {e}")
-            if temp_path and os.path.exists(temp_path):
-                os.unlink(temp_path)
-            return False
+        return success
 
     def cleanup(self, now=None):
         now = now or datetime.now(pytz.utc)
-        kept = {}
-        for key, item in self.data.items():
-            try:
-                age = (now - _as_utc_datetime(item['created_at'])).total_seconds() / 3600
-            except (KeyError, TypeError, ValueError, OverflowError):
-                continue
-            if 0 <= age < NEAR_MISS_TTL_HOURS:
-                kept[key] = item
-        if len(kept) > MAX_NEAR_MISS_PENDING:
-            kept = dict(sorted(
-                kept.items(),
-                key=lambda pair: _as_utc_datetime(pair[1]['created_at']),
-            )[-MAX_NEAR_MISS_PENDING:])
+        kept = cleanup_near_miss_data(
+            self.data,
+            now,
+            ttl_hours=NEAR_MISS_TTL_HOURS,
+            max_pending=MAX_NEAR_MISS_PENDING,
+            as_utc_datetime=_as_utc_datetime,
+        )
         if kept != self.data:
             self.data = kept
             self.dirty = True
