@@ -96,7 +96,7 @@ class PerformanceStatsTests(unittest.TestCase):
                 outcome, realized_r, market=market, costs_verified=True
             )
         self.assertEqual(
-            self.stats.get_stats(market="gold"),
+            self.stats.get_stats(min_samples=2, market="gold"),
             (0.5, 2.0, 1.0),
         )
         self.assertEqual(
