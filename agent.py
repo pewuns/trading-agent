@@ -58,6 +58,7 @@ from ai.memory import AIMemory as _AIMemory
 from ai.news_analysis import analyze_news_with_ai as _analyze_news_with_ai
 from ai.macro_analysis import analyze_macro_with_ai as _analyze_macro_with_ai
 from ai.chart_analysis import analyze_charts_with_ai as _analyze_charts_with_ai
+from ai.chart_images import generate_chart_image as _generate_chart_image
 from ai.chart_cycle import run_chart_ai_analysis_cycle as _run_chart_ai_analysis_cycle
 from ai.chart_notifications import format_chart_ai_alert_message
 from data.macro_state import (
@@ -1684,40 +1685,8 @@ def call_groq_vision(system_prompt, user_prompt, images_base64, temperature=0.3,
 
 
 def generate_chart_image(data, title, max_bars=80):
-    """Generuje świecowy wykres PNG (zwrócony jako base64) z ostatnich
-    max_bars świec. data: {'prices','highs','lows','opens'} - ten sam format
-    co reszta kodu (prices = close). Zwraca None, gdy matplotlib niedostępny
-    albo za mało świec do sensownego wykresu."""
-    if not CHART_AI_AVAILABLE:
-        return None
-    opens = (data.get('opens') or [])[-max_bars:]
-    highs = (data.get('highs') or [])[-max_bars:]
-    lows = (data.get('lows') or [])[-max_bars:]
-    closes = (data.get('prices') or [])[-max_bars:]
-    n = len(closes)
-    if n < 10 or len(opens) != n or len(highs) != n or len(lows) != n:
-        return None
-    fig, ax = plt.subplots(figsize=(8, 4), dpi=100)
-    for i in range(n):
-        up = closes[i] >= opens[i]
-        color = '#26a69a' if up else '#ef5350'
-        ax.plot([i, i], [lows[i], highs[i]], color=color, linewidth=0.8)
-        body_bottom = min(opens[i], closes[i])
-        body_height = abs(closes[i] - opens[i])
-        if body_height <= 0:
-            body_height = max((highs[i] - lows[i]) * 0.01, 1e-9)
-        ax.add_patch(Rectangle((i - 0.3, body_bottom), 0.6, body_height, color=color))
-    ax.set_xlim(-1, n)
-    ax.set_title(title, fontsize=10)
-    ax.set_xticks([])
-    ax.grid(True, alpha=0.2)
-    fig.tight_layout()
-    buf = io.BytesIO()
-    fig.savefig(buf, format='png')
-    plt.close(fig)
-    buf.seek(0)
-    return base64.b64encode(buf.read()).decode('utf-8')
-
+    """Compatibility adapter for the AI chart image renderer."""
+    return _generate_chart_image(data, title, max_bars, globals())
 
 def analyze_charts_with_ai(name, data_15m, data_1h, data_1d):
     """Kompatybilny adapter do niezależnego modułu analizy Vision."""
