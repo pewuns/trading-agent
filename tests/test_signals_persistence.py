@@ -60,5 +60,40 @@ class NormalizeStoredSignalsTests(unittest.TestCase):
         self.assertEqual(first, second)
 
 
+class AtomicWriteSignalsTests(unittest.TestCase):
+    def test_writes_json_and_replaces_destination_atomically(self):
+        import json
+        import logging
+        import os
+        import tempfile
+        from signals.persistence import atomic_write_signals
+
+        with tempfile.TemporaryDirectory() as directory:
+            path = os.path.join(directory, "signals.json")
+            with open(path, "w", encoding="utf-8") as handle:
+                handle.write('{"old": true}')
+            signals = {"sig-1": {"name": "BTC", "status": "open"}}
+
+            self.assertTrue(atomic_write_signals(path, signals, logging.getLogger("test")))
+            with open(path, encoding="utf-8") as handle:
+                self.assertEqual(json.load(handle), signals)
+            self.assertEqual(os.listdir(directory), ["signals.json"])
+
+    def test_cleans_temporary_file_when_replace_fails(self):
+        import logging
+        import os
+        import tempfile
+        from unittest.mock import patch
+        from signals.persistence import atomic_write_signals
+
+        with tempfile.TemporaryDirectory() as directory:
+            path = os.path.join(directory, "signals.json")
+            with patch("os.replace", side_effect=OSError("replace failed")):
+                self.assertFalse(atomic_write_signals(
+                    path, {"sig": {}}, logging.getLogger("test")
+                ))
+            self.assertEqual(os.listdir(directory), [])
+
+
 if __name__ == "__main__":
     unittest.main()
