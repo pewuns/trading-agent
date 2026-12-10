@@ -1003,6 +1003,45 @@ def send_daily_near_miss_report():
     )
 
 
+class NearMissTracker(_NearMissTracker):
+    """Compatibility adapter supplying the agent's existing runtime dependencies."""
+
+    def __init__(self, file_path=None):
+        near_miss_log_file, pending_file, _ = _near_miss_files_for_mode()
+        ledger_path = (
+            SHADOW_LEARNING_EVENTS_FILE
+            if AGENT_MODE == RunMode.SHADOW
+            else LEARNING_EVENTS_FILE
+        )
+        super().__init__(
+            file_path=pending_file if file_path is None else file_path,
+            logger=logger,
+            now_fn=lambda: datetime.now(pytz.utc),
+            as_utc_datetime=_as_utc_datetime,
+            load_data=load_near_miss_data,
+            save_data=save_near_miss_data,
+            cleanup_data=cleanup_near_miss_data,
+            ttl_hours=NEAR_MISS_TTL_HOURS,
+            max_pending=MAX_NEAR_MISS_PENDING,
+            learning_ledger_factory=LearningLedger,
+            learning_ledger_path=ledger_path,
+            markets=MARKETS,
+            get_price_data=lambda *args: get_price_data(*args),
+            ohlcv_bars=lambda data: _ohlcv_bars(data),
+            resolve_outcome=lambda *args, **kwargs: resolve_near_miss_outcome(*args, **kwargs),
+            min_age_hours=NEAR_MISS_MIN_AGE_HOURS,
+            max_age_hours=NEAR_MISS_MAX_AGE_HOURS,
+            atr_sl_mult=NEAR_MISS_ATR_SL_MULT,
+            atr_tp_mult=NEAR_MISS_ATR_TP_MULT,
+            sample_weight=NEAR_MISS_SAMPLE_WEIGHT,
+            near_miss_log_file=near_miss_log_file,
+        )
+
+
+def evaluate_near_misses(feature_weights, tracker=None):
+    (tracker or NearMissTracker()).evaluate(feature_weights)
+
+
 def _rotation_breakdown_key(file_path, record):
     return rotation_breakdown_key(file_path, record)
 
@@ -1063,18 +1102,6 @@ def maintain_runtime_logs():
             os.unlink(temp_path)
 
 
-def send_daily_near_miss_report():
-    if not should_send_notifications():
-        return
-    top3 = build_daily_near_miss_summary()
-    if not top3:
-        return
-    msg = "📍 *NAJBLIŻEJ PROGU DZIŚ*\n\n_Żaden z poniższych nie osiągnął progu wysyłki, ale były najbliżej:_\n\n"
-    for i, r in enumerate(top3, 1):
-        th = r.get('threshold')
-        th_txt = f"{th:.0%}" if th is not None else f"{CONFIDENCE_THRESHOLD:.0%}"
-        msg += f"{i}. {r['name']} ({r.get('direction', '?')}) - {r['confidence']:.0%} (próg: {th_txt})\n"
-    send_telegram(get_notification_message(msg), add_disclaimer=False)
 
 
 def is_weekend():
