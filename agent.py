@@ -56,6 +56,7 @@ from data.providers.twelvedata import fetch_twelvedata_data as _fetch_twelvedata
 from indicators.regime import detect_market_regime as _detect_market_regime
 from ai.memory import AIMemory as _AIMemory
 from ai.news_analysis import analyze_news_with_ai as _analyze_news_with_ai
+from ai.macro_analysis import analyze_macro_with_ai as _analyze_macro_with_ai
 from data.macro_state import (
     load_macro_state as _load_macro_state,
     save_macro_state as _save_macro_state,
@@ -2011,52 +2012,13 @@ def store_macro_events(events):
 
 
 def analyze_macro_with_ai(events):
-    """Wysyła RZECZYWISTE newsy/odczyty makro (z RSS) do AI wyłącznie w celu
-    interpretacji (wybór top 5 + ocena wpływu na poszczególne rynki z
-    MARKETS) - AI nie dostaje zadania 'wymyśl dane makro', tylko konkretną
-    listę tytułów/opisów do oceny."""
-    if not events:
-        return None
-    lines = []
-    for e in events[:60]:
-        title = e.get('title', '')
-        desc = (e.get('description') or '')[:160]
-        source = e.get('source', '?')
-        if not title:
-            continue
-        lines.append(f"- [{source}] {title}" + (f" — {desc}" if desc else ""))
-    if not lines:
-        return None
-    events_text = "\n".join(lines)
-    markets_list = ", ".join(MARKETS.keys())
-    prompt = f"""Przeanalizuj poniższe RZECZYWISTE newsy/odczyty makroekonomiczne (z RSS Trading Economics i Investing.com) pod kątem wpływu na rynki finansowe. Nie wymyślaj dodatkowych danych - bazuj wyłącznie na podanych.
-
-Newsy/odczyty:
-{events_text}
-
-Rynki do oceny (uwzględnij WSZYSTKIE, nawet z impact="low"/sentiment=0 jeśli brak istotnego wpływu): {markets_list}
-
-Odpowiedz WYŁĄCZNIE w JSON, bez żadnego dodatkowego tekstu:
-{{
-  "top5": [{{"event": <string>, "country": <string, "?" jeśli nieznany>, "reasoning": <string po polsku>}}],
-  "market_impact": {{
-     "<dokładna nazwa rynku z listy>": {{"sentiment": <-1 do 1>, "impact": "low"/"medium"/"high"}}
-  }},
-  "summary": <2-3 zdania po polsku>
-}}"""
-    result = call_groq("Analityk makroekonomiczny rynków finansowych. Odpowiadaj tylko JSON, bazuj wyłącznie na podanych danych.",
-                        prompt, max_tokens=1200, operation='macro')
-    if not result:
-        return None
-    json_match = re.search(r'\{.*\}', result, re.DOTALL)
-    if not json_match:
-        return None
-    try:
-        return json.loads(json_match.group())
-    except json.JSONDecodeError as e:
-        logger.warning(f"Nie udało się sparsować JSON analizy makro: {e}")
-        return None
-
+    """Kompatybilny adapter; AI interpretuje wyłącznie dostarczone fakty RSS."""
+    return _analyze_macro_with_ai(
+        events,
+        MARKETS.keys(),
+        call_groq,
+        logger,
+    )
 
 def load_macro_state():
     return _load_macro_state(MACRO_STATE_FILE, logger)
