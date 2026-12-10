@@ -77,5 +77,46 @@ class StatePathTests(unittest.TestCase):
             self.assertEqual(result, root / "reports" / "backtest_results.json")
 
 
+    def test_state_path_merges_jsonl_collision_without_losing_unique_records(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            legacy = root / "shadow_trades.jsonl"
+            legacy.write_text(
+                '{"id":"old"}\\n{"id":"shared"}\\n',
+                encoding="utf-8",
+            )
+            canonical = root / "state" / "shadow_trades.jsonl"
+            canonical.parent.mkdir()
+            canonical.write_text(
+                '{"id":"shared"}\\n{"id":"new"}\\n',
+                encoding="utf-8",
+            )
+
+            resolved = state_path("shadow_trades.jsonl", root=root)
+
+            self.assertEqual(
+                resolved.read_text(encoding="utf-8"),
+                '{"id":"old"}\\n{"id":"shared"}\\n{"id":"new"}\\n',
+            )
+            self.assertFalse(legacy.exists())
+
+    def test_state_path_preserves_non_jsonl_collision_safety(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            legacy = root / "state.json"
+            legacy.write_text('{"legacy":true}', encoding="utf-8")
+            canonical = root / "state" / "state.json"
+            canonical.parent.mkdir()
+            canonical.write_text('{"canonical":true}', encoding="utf-8")
+
+            with self.assertRaises(FileExistsError):
+                state_path("state.json", root=root)
+
+            self.assertEqual(legacy.read_text(encoding="utf-8"), '{"legacy":true}')
+            self.assertEqual(
+                canonical.read_text(encoding="utf-8"), '{"canonical":true}'
+            )
+
+
 if __name__ == "__main__":
     unittest.main()
