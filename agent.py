@@ -1029,15 +1029,14 @@ class SignalManager:
             SHADOW_FEATURE_STORE_FILE if AGENT_MODE == RunMode.SHADOW else FEATURE_STORE_FILE
         )
         ledger_path = SHADOW_LEARNING_EVENTS_FILE if AGENT_MODE == RunMode.SHADOW else LEARNING_EVENTS_FILE
-        LearningLedger(ledger_path).record('signal_created', signal_id, signal)
-        append_feature_store(
-            signal['key'], signal.get('features', {}), signal['name'],
-            signal['direction'], signal['confidence'], signal['timestamp'],
-            file_path=feature_store_file,
+        from signals.creation import record_signal_creation
+        record_signal_creation(
+            signal,
+            ledger=LearningLedger(ledger_path),
+            append_features=append_feature_store,
+            feature_store_file=feature_store_file,
+            log_signal=log_signal_per_mode,
         )
-        # This is called only after a signal passed cluster/top-10 filters and
-        # Telegram confirmed delivery.
-        log_signal_per_mode(signal)
         return True
 
     def evaluate_open_signals(self, tf_weights, feature_weights=None, adaptive_threshold=None,
