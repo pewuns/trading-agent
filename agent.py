@@ -975,52 +975,12 @@ class CircuitBreaker:
         return False, None
 
 
-def _as_utc_datetime(value):
-    if isinstance(value, datetime):
-        parsed = value
-    elif isinstance(value, (int, float)):
-        return datetime.fromtimestamp(value, tz=pytz.utc)
-    else:
-        text = str(value).strip()
-        try:
-            return datetime.fromtimestamp(float(text), tz=pytz.utc)
-        except ValueError:
-            parsed = datetime.fromisoformat(text.replace('Z', '+00:00'))
-    if parsed.tzinfo is None:
-        return pytz.utc.localize(parsed)
-    return parsed.astimezone(pytz.utc)
-
-
-def _ohlcv_bars(data):
-    timestamps = data.get('timestamps') or []
-    fields = ('opens', 'highs', 'lows', 'prices')
-    if not timestamps or any(not data.get(field) for field in fields):
-        return []
-    count = min(len(timestamps), *(len(data[field]) for field in fields))
-    bars = []
-    for index in range(count):
-        try:
-            bars.append({
-                'timestamp': _as_utc_datetime(timestamps[index]),
-                'open': float(data['opens'][index]),
-                'high': float(data['highs'][index]),
-                'low': float(data['lows'][index]),
-                'close': float(data['prices'][index]),
-            })
-        except (TypeError, ValueError, OverflowError):
-            continue
-    return bars
-
-
-def _interval_duration_seconds(interval):
-    match = re.fullmatch(r'(\d+)(m|h|d)', str(interval))
-    if not match:
-        raise ValueError(f"Nieobsługiwany interwał świecy: {interval}")
-    amount = int(match.group(1))
-    if amount <= 0:
-        raise ValueError(f"Nieprawidłowy interwał świecy: {interval}")
-    return amount * {'m': 60, 'h': 3600, 'd': 86400}[match.group(2)]
-
+# Backward-compatible names retained for existing callers and tests.
+from signals.market_data import (
+    as_utc_datetime as _as_utc_datetime,
+    ohlcv_bars as _ohlcv_bars,
+    interval_duration_seconds as _interval_duration_seconds,
+)
 
 class SignalManager:
     def __init__(self, file_path=SIGNALS_FILE, archive_path=SIGNAL_ARCHIVE_FILE):
