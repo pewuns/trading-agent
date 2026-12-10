@@ -72,7 +72,7 @@ The next state migration should introduce one explicit path registry and a backw
 
 ## Reports and artifacts
 
-The tree contains multiple root-level `walk_forward_reports*` directories, including Dukascopy, M15 selector, multi-strategy, portfolio, S/R and robustness runs. These are research outputs, not application source. Move them to a documented `reports/` or `artifacts/` namespace only after checking whether scripts and workflows depend on their current paths and whether the contents are reproducible or historical evidence.
+All committed walk-forward research snapshots are consolidated under the single `walk_forward_reports/` root, with one subdirectory per experiment (Dukascopy, M15 selector, multi-strategy, portfolio, S/R, robustness and MTF). Files were moved by preserving their Git blob identities; no report content was regenerated or duplicated. Runtime scripts and Stage 5 workflow now write their outputs under this same root.
 
 ## Licensing
 
