@@ -31,6 +31,22 @@ class NormalizeStoredSignalsTests(unittest.TestCase):
             uuid.uuid5(uuid.NAMESPACE_URL, "valid:").hex
         ])
 
+    def test_builds_archive_record_with_original_signal_payload(self):
+        from signals.persistence import build_archive_record
+
+        signal = {"signal_id": "sig-1", "name": "BTC", "status": "open"}
+        record = build_archive_record(
+            "created", signal, "2026-12-10T12:30:00+00:00"
+        )
+
+        self.assertEqual(record, {
+            "event": "created",
+            "timestamp": "2026-12-10T12:30:00+00:00",
+            "signal_id": "sig-1",
+            "signal": signal,
+        })
+        self.assertIs(record["signal"], signal)
+
     def test_uses_timestamp_in_deterministic_legacy_id(self):
         stored = {"old": {"timestamp": "2026-01-02T03:04:05Z"}}
 
@@ -42,6 +58,41 @@ class NormalizeStoredSignalsTests(unittest.TestCase):
         ).hex
         self.assertEqual(list(first), [expected])
         self.assertEqual(first, second)
+
+
+class AtomicWriteSignalsTests(unittest.TestCase):
+    def test_writes_json_and_replaces_destination_atomically(self):
+        import json
+        import logging
+        import os
+        import tempfile
+        from signals.persistence import atomic_write_signals
+
+        with tempfile.TemporaryDirectory() as directory:
+            path = os.path.join(directory, "signals.json")
+            with open(path, "w", encoding="utf-8") as handle:
+                handle.write('{"old": true}')
+            signals = {"sig-1": {"name": "BTC", "status": "open"}}
+
+            self.assertTrue(atomic_write_signals(path, signals, logging.getLogger("test")))
+            with open(path, encoding="utf-8") as handle:
+                self.assertEqual(json.load(handle), signals)
+            self.assertEqual(os.listdir(directory), ["signals.json"])
+
+    def test_cleans_temporary_file_when_replace_fails(self):
+        import logging
+        import os
+        import tempfile
+        from unittest.mock import patch
+        from signals.persistence import atomic_write_signals
+
+        with tempfile.TemporaryDirectory() as directory:
+            path = os.path.join(directory, "signals.json")
+            with patch("os.replace", side_effect=OSError("replace failed")):
+                self.assertFalse(atomic_write_signals(
+                    path, {"sig": {}}, logging.getLogger("test")
+                ))
+            self.assertEqual(os.listdir(directory), [])
 
 
 if __name__ == "__main__":
