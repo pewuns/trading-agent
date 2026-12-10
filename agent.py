@@ -1108,32 +1108,22 @@ class SignalManager:
             for bar, bar_close_time in bars_since_signal:
                 if bar_close_time <= last_evaluated:
                     continue
-                if direction == 'LONG':
-                    adverse_move = (bar['low'] - entry) / entry * 100
-                    favorable_move = (bar['high'] - entry) / entry * 100
-                    hit_sl = bar['low'] <= sig['stop_loss']
-                    hit_tp = bar['high'] >= sig['take_profit']
-                else:
-                    adverse_move = (entry - bar['high']) / entry * 100
-                    favorable_move = (entry - bar['low']) / entry * 100
-                    hit_sl = bar['high'] >= sig['stop_loss']
-                    hit_tp = bar['low'] <= sig['take_profit']
-
-                sig['mae_percent'] = min(sig.get('mae_percent', 0.0), adverse_move)
-                sig['mfe_percent'] = max(sig.get('mfe_percent', 0.0), favorable_move)
+                from signals.lifecycle import evaluate_bar
+                bar_result = evaluate_bar(sig, bar)
+                sig['mae_percent'] = min(
+                    sig.get('mae_percent', 0.0), bar_result['adverse_move']
+                )
+                sig['mfe_percent'] = max(
+                    sig.get('mfe_percent', 0.0), bar_result['favorable_move']
+                )
                 sig['last_evaluated_at'] = bar_close_time.isoformat()
                 last_evaluated = bar_close_time
                 any_update = True
 
-                if hit_sl or hit_tp:
-                    outcome = 'loss' if hit_sl else 'win'
-                    sig['exit_reason'] = 'stop_loss' if hit_sl else 'take_profit'
-                    if hit_sl and direction == 'LONG':
-                        exit_price = min(bar['open'], sig['stop_loss'])
-                    elif hit_sl:
-                        exit_price = max(bar['open'], sig['stop_loss'])
-                    else:
-                        exit_price = sig['take_profit']
+                if bar_result['outcome'] is not None:
+                    outcome = bar_result['outcome']
+                    sig['exit_reason'] = bar_result['exit_reason']
+                    exit_price = bar_result['exit_price']
                     exit_bar_timestamp = bar['timestamp'].isoformat()
                     exit_at = bar_close_time
                     break
