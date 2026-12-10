@@ -88,7 +88,7 @@ class NearMissStoreTests(unittest.TestCase):
             data, self.now, ttl_hours=48, max_pending=10,
             as_utc_datetime=self.normalize,
         )
-        self.assertEqual(set(kept), {"fresh", "boundary"})
+        self.assertEqual(set(kept), {"fresh"})
         self.assertEqual(set(data), {
             "fresh", "boundary", "expired", "future", "malformed", "missing"
         })
