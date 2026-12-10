@@ -56,8 +56,6 @@ def save_near_miss_data(file_path, data, dirty, logger):
 def cleanup_near_miss_data(
     data, now, ttl_hours, max_pending, as_utc_datetime
 ):
-    from datetime import OverflowError
-
     kept = {}
     for key, item in data.items():
         try:
