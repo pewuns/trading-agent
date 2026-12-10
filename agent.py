@@ -58,6 +58,7 @@ from ai.macro_analysis import analyze_macro_with_ai as _analyze_macro_with_ai
 from ai.chart_analysis import analyze_charts_with_ai as _analyze_charts_with_ai
 from ai.chart_images import generate_chart_image as _generate_chart_image
 from ai.chart_cycle import run_chart_ai_analysis_cycle as _run_chart_ai_analysis_cycle
+from ai.chart_forecasts import evaluate_vision_forecasts as _evaluate_vision_forecasts_impl
 from ai.chart_notifications import format_chart_ai_alert_message
 from data.macro_state import (
     load_macro_state as _load_macro_state,
@@ -1732,42 +1733,10 @@ def _append_jsonl(path, record):
 
 
 def _evaluate_vision_forecasts(current_prices, now=None):
-    """Rozlicza prognozy po co najmniej 30 minutach; nie miesza ich z wynikami transakcji."""
-    now = now or datetime.now(pytz.utc)
-    if not os.path.exists(VISION_FORECASTS_FILE):
-        return
-    pending, changed = [], False
-    try:
-        with open(VISION_FORECASTS_FILE, 'r', encoding='utf-8') as f:
-            rows = [json.loads(line) for line in f if line.strip()]
-        for item in rows:
-            if item.get('evaluated_at'):
-                pending.append(item)
-                continue
-            try:
-                created = datetime.fromisoformat(item['created_at'])
-                if created.tzinfo is None:
-                    created = created.replace(tzinfo=pytz.utc)
-                if (now - created).total_seconds() < 1800 or item['market'] not in current_prices:
-                    pending.append(item)
-                    continue
-                delta = current_prices[item['market']] - float(item['entry_price'])
-                actual = 'up' if delta > 0 else 'down' if delta < 0 else 'neutral'
-                item['evaluated_at'] = now.isoformat()
-                item['actual_direction'] = actual
-                item['correct'] = actual == item.get('prediction_30min')
-                changed = True
-                pending.append(item)
-            except (KeyError, TypeError, ValueError):
-                pending.append(item)
-        if changed:
-            temp = VISION_FORECASTS_FILE + '.tmp'
-            with open(temp, 'w', encoding='utf-8') as f:
-                for item in pending:
-                    f.write(json.dumps(item, ensure_ascii=False) + "\n")
-            os.replace(temp, VISION_FORECASTS_FILE)
-    except (OSError, json.JSONDecodeError) as exc:
-        logger.warning(f"Nie udało się rozliczyć prognoz Vision: {exc}")
+    """Kompatybilny adapter do niezależnego modułu rozliczania prognoz Vision."""
+    return _evaluate_vision_forecasts_impl(
+        current_prices, VISION_FORECASTS_FILE, logger, now=now
+    )
 
 def run_chart_ai_analysis_cycle():
     """Compatibility adapter for the chart AI analysis cycle."""
