@@ -6,6 +6,7 @@ as an error rather than silently overwriting either copy.
 from __future__ import annotations
 
 import os
+import tempfile
 from pathlib import Path, PurePosixPath
 
 
@@ -18,6 +19,50 @@ def _safe_relative_name(name: str) -> Path:
     return Path(*pure.parts)
 
 
+def _merge_jsonl_collision(legacy: Path, target: Path) -> None:
+    """Merge two append-only JSONL copies, preserving unique records.
+
+    Legacy records are kept first, followed by canonical records. Exact duplicate
+    lines are retained only once, making retries idempotent if cleanup is
+    interrupted after the canonical file has been replaced.
+    """
+    legacy_bytes = legacy.read_bytes()
+    target_bytes = target.read_bytes()
+
+    records = []
+    seen = set()
+    for raw_line in legacy_bytes.splitlines() + target_bytes.splitlines():
+        line = raw_line.rstrip(b"\r")
+        if not line or line in seen:
+            continue
+        seen.add(line)
+        records.append(line)
+
+    merged = b"".join(line + b"\n" for line in records)
+    temp_path = None
+    try:
+        with tempfile.NamedTemporaryFile(
+            mode="wb",
+            dir=target.parent,
+            prefix=f".{target.name}.",
+            suffix=".tmp",
+            delete=False,
+        ) as handle:
+            temp_path = Path(handle.name)
+            handle.write(merged)
+            handle.flush()
+            os.fsync(handle.fileno())
+        os.replace(temp_path, target)
+        temp_path = None
+        legacy.unlink()
+    finally:
+        if temp_path is not None:
+            try:
+                temp_path.unlink(missing_ok=True)
+            except OSError:
+                pass
+
+
 def _managed_path(name: str, *, root: Path | None, directory: str) -> Path:
     relative = _safe_relative_name(name)
     project_root = Path(root).resolve() if root is not None else Path(__file__).resolve().parent
@@ -26,10 +71,13 @@ def _managed_path(name: str, *, root: Path | None, directory: str) -> Path:
     legacy = project_root / relative
 
     if legacy.exists() and target.exists():
-        raise FileExistsError(
-            f"both legacy and canonical paths exist: {legacy} and {target}; "
-            "resolve the collision manually to avoid data loss"
-        )
+        if relative.suffix.lower() == ".jsonl" and legacy.is_file() and target.is_file():
+            _merge_jsonl_collision(legacy, target)
+        else:
+            raise FileExistsError(
+                f"both legacy and canonical paths exist: {legacy} and {target}; "
+                "resolve the collision manually to avoid data loss"
+            )
     if legacy.exists():
         target.parent.mkdir(parents=True, exist_ok=True)
         os.replace(legacy, target)
