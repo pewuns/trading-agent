@@ -83,6 +83,7 @@ class AdaptiveThresholdTests(unittest.TestCase):
             (0.7, 0.2),
             (0.8, 0.2),
             (0.9, 0.2),
+            (0.6, 0.2),
         ]
         for index, (confidence, realized_r) in enumerate(samples):
             self.assertTrue(
@@ -91,7 +92,7 @@ class AdaptiveThresholdTests(unittest.TestCase):
                 )
             )
         self.assertEqual(self.model.data["BTC"]["threshold"], 0.6)
-        self.assertEqual(len(self.model.data["BTC"]["history"]), 5)
+        self.assertEqual(len(self.model.data["BTC"]["history"]), 6)
 
     def test_invalid_confidence_and_realized_r_are_rejected_without_state(self):
         invalid = [
