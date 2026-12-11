@@ -33,33 +33,13 @@ class LearningStatePathsTests(unittest.TestCase):
             with self.subTest(name=name):
                 self.assertEqual(Path(getattr(agent, name)), expected_root / Path(getattr(agent, name)).name)
 
-    def test_workflow_archives_canonical_state_and_keeps_legacy_paths_for_migration(self):
+    def test_workflow_archives_canonical_state_without_legacy_root_duplicates(self):
         workflow = (Path(__file__).resolve().parents[1] / ".github" / "workflows" / "agent.yml").read_text(encoding="utf-8")
-        self.assertIn("shadow_strategy_ledger state", workflow)
-        for legacy_name in (
-            "signals_history.json",
-            "signal_archive.jsonl",
-            "ai_memory.json",
-            "timeframe_weights.json",
-            "feature_weights.json",
-            "feature_store.jsonl",
-            "adaptive_thresholds.json",
-            "performance_stats.json",
-            "circuit_breaker_state.json",
-            "shadow_timeframe_weights.json",
-            "shadow_feature_weights.json",
-            "shadow_adaptive_thresholds.json",
-            "shadow_performance_stats.json",
-            "shadow_circuit_breaker_state.json",
-            "shadow_signals_history.json",
-            "shadow_signal_archive.jsonl",
-            "shadow_ai_memory.json",
-            "shadow_feature_store.jsonl",
-            "learning_events.jsonl",
-            "shadow_learning_events.jsonl",
-        ):
-            with self.subTest(legacy_name=legacy_name):
-                self.assertIn(legacy_name, workflow)
+        self.assertIn("state reports", workflow)
+        self.assertIn("shadow_strategy_ledger", workflow)
+        self.assertNotIn("signals_history.json", workflow)
+        self.assertNotIn("log_maintenance_state.json", workflow)
+
 
 
 if __name__ == "__main__":

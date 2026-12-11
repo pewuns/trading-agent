@@ -5,10 +5,12 @@ as an error rather than silently overwriting either copy.
 """
 from __future__ import annotations
 
+import hashlib
 import json
 import math
 import os
 import tempfile
+import warnings
 from pathlib import Path, PurePosixPath
 
 
@@ -21,6 +23,7 @@ _MERGEABLE_TIMEFRAME_WEIGHTS = frozenset({
     "timeframe_weights.json",
     "shadow_timeframe_weights.json",
 })
+_MERGEABLE_LOG_MAINTENANCE = frozenset({"log_maintenance_state.json"})
 
 
 def _safe_relative_name(name: str) -> Path:
@@ -318,6 +321,75 @@ def _merge_timeframe_weights_collision(legacy: Path, target: Path) -> None:
                 pass
 
 
+
+def _merge_log_maintenance_collision(legacy: Path, target: Path) -> None:
+    """Keep the latest completed daily-maintenance date from either snapshot."""
+    with legacy.open(encoding="utf-8") as handle:
+        legacy_data = json.load(handle)
+    with target.open(encoding="utf-8") as handle:
+        target_data = json.load(handle)
+    if not isinstance(legacy_data, dict) or not isinstance(target_data, dict):
+        raise ValueError("log maintenance state files must contain objects")
+    dates = [
+        payload.get("last_maintenance_date")
+        for payload in (legacy_data, target_data)
+        if payload.get("last_maintenance_date") is not None
+    ]
+    if any(
+        not isinstance(value, str)
+        or len(value) != 10
+        or value[4] != "-"
+        or value[7] != "-"
+        for value in dates
+    ):
+        raise ValueError("invalid log maintenance date")
+    if dates:
+        from datetime import date
+        for value in dates:
+            date.fromisoformat(value)
+        merged = {"last_maintenance_date": max(dates)}
+    else:
+        merged = {}
+    temp_path = None
+    try:
+        with tempfile.NamedTemporaryFile(
+            mode="w", encoding="utf-8", dir=target.parent,
+            prefix=f".{target.name}.", suffix=".tmp", delete=False,
+        ) as handle:
+            temp_path = Path(handle.name)
+            json.dump(merged, handle, ensure_ascii=False, separators=(",", ":"))
+            handle.write(chr(10))
+            handle.flush()
+            os.fsync(handle.fileno())
+        os.replace(temp_path, target)
+        temp_path = None
+        legacy.unlink()
+    finally:
+        if temp_path is not None:
+            temp_path.unlink(missing_ok=True)
+
+
+def _quarantine_legacy_collision(legacy: Path, target: Path, relative: Path) -> None:
+    """Preserve unknown conflicting legacy bytes without blocking application startup."""
+    payload = legacy.read_bytes()
+    digest = hashlib.sha256(payload).hexdigest()
+    quarantine = target.parent / "_legacy_conflicts" / relative.parent / (
+        f"{relative.name}.{digest}"
+    )
+    quarantine.parent.mkdir(parents=True, exist_ok=True)
+    if quarantine.exists():
+        if quarantine.read_bytes() != payload:
+            raise FileExistsError(f"legacy state quarantine collision: {quarantine}")
+        legacy.unlink()
+        return
+    os.replace(legacy, quarantine)
+    warnings.warn(
+        f"Conflicting legacy state preserved at {quarantine}; canonical state retained at {target}",
+        RuntimeWarning,
+        stacklevel=2,
+    )
+
+
 def _managed_path(name: str, *, root: Path | None, directory: str) -> Path:
     relative = _safe_relative_name(name)
     project_root = Path(root).resolve() if root is not None else Path(__file__).resolve().parent
@@ -343,10 +415,15 @@ def _managed_path(name: str, *, root: Path | None, directory: str) -> Path:
         elif (relative.as_posix() in _MERGEABLE_TIMEFRAME_WEIGHTS
               and legacy.is_file() and target.is_file()):
             _merge_timeframe_weights_collision(legacy, target)
+        elif (relative.as_posix() in _MERGEABLE_LOG_MAINTENANCE
+              and legacy.is_file() and target.is_file()):
+            _merge_log_maintenance_collision(legacy, target)
+        elif legacy.is_file() and target.is_file():
+            _quarantine_legacy_collision(legacy, target, relative)
         else:
             raise FileExistsError(
                 f"both legacy and canonical paths exist: {legacy} and {target}; "
-                "resolve the collision manually to avoid data loss"
+                "directory collision requires explicit reconciliation"
             )
     if legacy.exists():
         target.parent.mkdir(parents=True, exist_ok=True)

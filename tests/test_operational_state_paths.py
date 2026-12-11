@@ -38,31 +38,13 @@ class OperationalStatePathsTests(unittest.TestCase):
         self.assertEqual(Path(agent.DATA_FETCH_ERRORS_FILE), expected)
         self.assertEqual(Path(data_sources.ERROR_LOG_FILE), expected)
 
-    def test_workflow_archives_legacy_operational_files_and_canonical_state(self):
+    def test_workflow_archives_canonical_state_without_legacy_root_duplicates(self):
         workflow = (Path(__file__).resolve().parents[1] / ".github" / "workflows" / "agent.yml").read_text(encoding="utf-8")
-        self.assertIn("shadow_strategy_ledger state", workflow)
-        for legacy_name in (
-            "shadow_scoring_log.jsonl",
-            "log_maintenance_state.json",
-            "telegram_heartbeat_state.json",
-            "price_request_cache.json",
-            "data_fetch_errors.jsonl",
-            "near_miss_log.jsonl",
-            "near_miss_pending.json",
-            "shadow_near_miss_log.jsonl",
-            "shadow_near_miss_pending.json",
-            "macro_data_history.jsonl",
-            "macro_state.json",
-            "daily_scores_cache.json",
-            "shadow_daily_scores_cache.json",
-            "chart_ai_state.json",
-            "market_analysis_history.jsonl",
-            "vision_forecasts.jsonl",
-            "morning_report_state.json",
-            "market_schedule_state.json",
-        ):
-            with self.subTest(legacy_name=legacy_name):
-                self.assertIn(legacy_name, workflow)
+        self.assertIn("state reports", workflow)
+        self.assertIn("shadow_strategy_ledger", workflow)
+        self.assertNotIn("signals_history.json", workflow)
+        self.assertNotIn("log_maintenance_state.json", workflow)
+
 
 
 if __name__ == "__main__":
