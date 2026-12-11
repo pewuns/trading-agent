@@ -658,217 +658,39 @@ class CircuitBreaker(_CircuitBreaker):
             logger=logger,
         )
 
-class SignalManager:
+from types import SimpleNamespace
+from signals.manager import SignalManager as _SignalManager
+
+
+class SignalManager(_SignalManager):
+    """Compatibility adapter binding the extracted manager to agent runtime."""
+
     def __init__(self, file_path=SIGNALS_FILE, archive_path=SIGNAL_ARCHIVE_FILE):
-        self.file_path = file_path
-        self.archive_path = archive_path
-        self.signals = self.load_signals()
-
-    def load_signals(self):
-        try:
-            if os.path.exists(self.file_path):
-                with open(self.file_path, 'r', encoding='utf-8') as f:
-                    content = f.read()
-                    if content.strip():
-                        stored = json.loads(content)
-                        from signals.persistence import normalize_stored_signals
-                        return normalize_stored_signals(stored)
-        except Exception as e:
-            logger.warning(f"Nie udało się wczytać {self.file_path}: {e}")
-        return {}
-
-    def save_signals(self):
-        from signals.persistence import atomic_write_signals
-        return atomic_write_signals(self.file_path, self.signals, logger)
-
-    def _append_archive(self, event, signal):
-        from signals.persistence import build_archive_record
-        from signals.archive import append_archive_record
-        record = build_archive_record(
-            event, signal, datetime.now(pytz.utc).isoformat()
+        runtime = SimpleNamespace(
+            logger=logger,
+            SIGNAL_COOLDOWN_HOURS=SIGNAL_COOLDOWN_HOURS,
+            _as_utc_datetime=_as_utc_datetime,
+            AGENT_MODE=AGENT_MODE,
+            RunMode=RunMode,
+            SHADOW_FEATURE_STORE_FILE=SHADOW_FEATURE_STORE_FILE,
+            FEATURE_STORE_FILE=FEATURE_STORE_FILE,
+            SHADOW_LEARNING_EVENTS_FILE=SHADOW_LEARNING_EVENTS_FILE,
+            LEARNING_EVENTS_FILE=LEARNING_EVENTS_FILE,
+            learning_ledger_factory=LearningLedger,
+            append_feature_store=append_feature_store,
+            log_signal_per_mode=log_signal_per_mode,
+            MARKETS=MARKETS,
+            get_price_data=get_price_data,
+            _ohlcv_bars=_ohlcv_bars,
+            should_force_session_exit=should_force_session_exit,
+            signal_timeout_hours=SIGNAL_TIMEOUT_HOURS,
+            should_update_weights=should_update_weights,
+            should_update_threshold=should_update_threshold,
+            should_record_stats=should_record_stats,
+            log_trade_outcome=log_trade_outcome,
         )
-        return append_archive_record(self.archive_path, record, logger)
+        super().__init__(file_path, archive_path, runtime)
 
-    def should_send_signal(self, signal, now=None):
-        """Only allow new signals when the market has no active or recent position."""
-        from signals.eligibility import can_send_signal
-        now = now or datetime.now(pytz.utc)
-        return can_send_signal(
-            self.signals, signal, SIGNAL_COOLDOWN_HOURS, now, _as_utc_datetime
-        )
-
-    def store_signal(self, signal):
-        signal = dict(signal)
-        timestamp = datetime.now(pytz.utc).isoformat()
-        signal_id = uuid.uuid4().hex
-        signal['signal_id'] = signal_id
-        signal['key'] = f"{signal['name']}_{signal['direction']}"
-        signal['timestamp'] = timestamp
-        signal['last_evaluated_at'] = timestamp
-        signal['status'] = 'open'
-        signal['risk_distance'] = abs(signal['entry'] - signal['stop_loss'])
-        signal['mae_percent'] = 0.0  # najgorszy dotychczasowy ruch przeciwko pozycji (Maximum Adverse Excursion)
-        signal['mfe_percent'] = 0.0  # najlepszy dotychczasowy ruch na korzyść (Maximum Favorable Excursion)
-        self.signals[signal_id] = signal
-        if not self.save_signals():
-            self.signals.pop(signal_id, None)
-            return False
-        if not self._append_archive('opened', signal):
-            self.signals.pop(signal_id, None)
-            self.save_signals()
-            return False
-        feature_store_file = (
-            SHADOW_FEATURE_STORE_FILE if AGENT_MODE == RunMode.SHADOW else FEATURE_STORE_FILE
-        )
-        ledger_path = SHADOW_LEARNING_EVENTS_FILE if AGENT_MODE == RunMode.SHADOW else LEARNING_EVENTS_FILE
-        from signals.creation import record_signal_creation
-        record_signal_creation(
-            signal,
-            ledger=LearningLedger(ledger_path),
-            append_features=append_feature_store,
-            feature_store_file=feature_store_file,
-            log_signal=log_signal_per_mode,
-        )
-        return True
-
-    def evaluate_open_signals(self, tf_weights, feature_weights=None, adaptive_threshold=None,
-                               performance_stats=None, circuit_breaker=None,
-                               max_age_hours=SIGNAL_TIMEOUT_HOURS, now=None):
-        """Evaluate every available candle since the prior check; stop wins ties."""
-        now = now or datetime.now(pytz.utc)
-        data_by_name = {}
-        any_update = False
-        for signal_id, sig in list(self.signals.items()):
-            if sig.get('status') != 'open':
-                continue
-            try:
-                signal_time = _as_utc_datetime(sig['timestamp'])
-            except (KeyError, TypeError, ValueError, OverflowError):
-                continue
-            age_hours = (now - signal_time).total_seconds() / 3600
-            name = sig.get('name')
-            market_info = MARKETS.get(name)
-            if not market_info:
-                continue
-            if name not in data_by_name:
-                data_by_name[name] = get_price_data(name, market_info['symbol'], '15m', '5d')
-            data, _src = data_by_name[name]
-            if not data or not data.get('prices'):
-                continue
-
-            direction = sig['direction']
-            entry = sig['entry']
-            last_evaluated = _as_utc_datetime(
-                sig.get('last_evaluated_at') or sig['timestamp']
-            )
-            from signals.evaluation import completed_bars_since_signal
-            bars_since_signal, current_price = completed_bars_since_signal(
-                _ohlcv_bars(data), signal_time, now
-            )
-            outcome = None
-            exit_price = None
-            exit_bar_timestamp = None
-            exit_at = None
-
-            for bar, bar_close_time in bars_since_signal:
-                if bar_close_time <= last_evaluated:
-                    continue
-                from signals.lifecycle import evaluate_bar
-                bar_result = evaluate_bar(sig, bar)
-                sig['mae_percent'] = min(
-                    sig.get('mae_percent', 0.0), bar_result['adverse_move']
-                )
-                sig['mfe_percent'] = max(
-                    sig.get('mfe_percent', 0.0), bar_result['favorable_move']
-                )
-                sig['last_evaluated_at'] = bar_close_time.isoformat()
-                last_evaluated = bar_close_time
-                any_update = True
-
-                if bar_result['outcome'] is not None:
-                    outcome = bar_result['outcome']
-                    sig['exit_reason'] = bar_result['exit_reason']
-                    exit_price = bar_result['exit_price']
-                    exit_bar_timestamp = bar['timestamp'].isoformat()
-                    exit_at = bar_close_time
-                    break
-
-            if outcome is None:
-                from signals.outcomes import evaluate_forced_exit
-                forced_exit = evaluate_forced_exit(
-                    sig, current_price, age_hours, max_age_hours,
-                    should_force_session_exit(market_info, now),
-                    bars_since_signal[-1][1] if bars_since_signal else now,
-                    now,
-                )
-                if forced_exit is not None:
-                    sig['mae_percent'] = forced_exit['mae_percent']
-                    sig['mfe_percent'] = forced_exit['mfe_percent']
-                    outcome = forced_exit['outcome']
-                    exit_price = forced_exit['exit_price']
-                    exit_at = forced_exit['exit_at']
-                    sig['exit_reason'] = forced_exit['exit_reason']
-                    any_update = True
-
-            if outcome is None:
-                continue
-
-            risk_distance = sig.get('risk_distance') or abs(entry - sig['stop_loss'])
-            from signals.outcomes import calculate_trade_result
-            trade_result = calculate_trade_result(
-                direction, entry, exit_price, risk_distance,
-                sig.get('spread_abs_estimate', 0.0), sig.get('costs_verified', False),
-            )
-            sig['status'] = 'closed'
-            sig['outcome'] = outcome
-            sig['closed_price'] = exit_price
-            sig['closed_at'] = exit_at.isoformat()
-            if exit_bar_timestamp:
-                sig['exit_bar_timestamp'] = exit_bar_timestamp
-            sig.update(trade_result)
-
-            ledger_path = SHADOW_LEARNING_EVENTS_FILE if AGENT_MODE == RunMode.SHADOW else LEARNING_EVENTS_FILE
-            ledger = LearningLedger(ledger_path)
-            from signals.learning_updates import apply_learning_updates
-            apply_learning_updates(
-                ledger=ledger,
-                signal_id=signal_id,
-                signal=sig,
-                market=name,
-                direction=direction,
-                outcome=outcome,
-                exit_price=exit_price,
-                timeframe_weights=tf_weights,
-                feature_weights=feature_weights,
-                adaptive_threshold=adaptive_threshold,
-                performance_stats=performance_stats,
-                should_update_weights=should_update_weights,
-                should_update_threshold=should_update_threshold,
-                should_record_stats=should_record_stats,
-            )
-
-            from signals.circuit_breaker import record_closed_trade
-            record_closed_trade(
-                circuit_breaker=circuit_breaker,
-                outcome=outcome,
-                exit_reason=sig.get('exit_reason'),
-                gross_r=sig['gross_r_multiple'],
-                closed_at=sig['closed_at'],
-                should_record_stats=should_record_stats,
-            )
-
-            from signals.reporting import report_closed_signal
-            report_closed_signal(
-                signal_id=signal_id,
-                outcome=outcome,
-                signal=sig,
-                append_archive=self._append_archive,
-                log_trade_outcome=log_trade_outcome,
-                logger=logger,
-            )
-
-        if any_update:
-            self.save_signals()
 
 # ============================================
 # FUNKCJE POMOCNICZE
