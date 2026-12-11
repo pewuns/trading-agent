@@ -48,22 +48,30 @@ class WorkflowStateSecurityTests(unittest.TestCase):
         )
 
 
-    def test_workflow_persists_every_managed_agent_state_file(self):
+    def test_workflow_persists_canonical_state_without_archiving_legacy_roots(self):
         import re
 
         workflow = Path(".github/workflows/agent.yml").read_text(encoding="utf-8")
         managed_names = set()
-        for source_path in ("agent.py", "modes.py", "data_sources.py"):
-            source = Path(source_path).read_text(encoding="utf-8")
-            managed_names.update(re.findall(r"state_path\(['\\\"]([^'\\\"]+)", source))
+        for source_path in Path(".").rglob("*.py"):
+            if "tests" in source_path.parts:
+                continue
+            source = source_path.read_text(encoding="utf-8")
+            managed_names.update(
+                re.findall(r"state_path\\(['\\\"]([^'\\\"]+)", source)
+            )
         archive_section = workflow.split("tar -czf .runtime-state.tar.gz", 1)[1].split(
             "rm -f .runtime-state.enc", 1
         )[0]
+        self.assertIn("state", archive_section)
         for name in sorted(managed_names):
             if "/" in name:
                 continue
             with self.subTest(state_file=name):
-                self.assertIn(name, archive_section)
+                self.assertNotRegex(
+                    archive_section,
+                    rf"(?<![A-Za-z0-9_]){re.escape(name)}(?![A-Za-z0-9_])",
+                )
 
 
 if __name__ == "__main__":
