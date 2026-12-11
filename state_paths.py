@@ -11,6 +11,12 @@ import tempfile
 from pathlib import Path, PurePosixPath
 
 
+_MERGEABLE_JSON_OBJECTS = frozenset({
+    "signals_history.json",
+    "shadow_signals_history.json",
+})
+
+
 def _safe_relative_name(name: str) -> Path:
     if not isinstance(name, str) or not name:
         raise ValueError("path name must be a non-empty relative path")
@@ -65,7 +71,7 @@ def _merge_jsonl_collision(legacy: Path, target: Path) -> None:
 
 
 def _merge_json_object_collision(legacy: Path, target: Path) -> None:
-    """Merge the keyed signals-history JSON store without discarding conflicts."""
+    """Merge keyed primary/shadow signal histories without discarding conflicts."""
     with legacy.open(encoding="utf-8") as handle:
         legacy_data = json.load(handle)
     with target.open(encoding="utf-8") as handle:
@@ -120,7 +126,7 @@ def _managed_path(name: str, *, root: Path | None, directory: str) -> Path:
     if legacy.exists() and target.exists():
         if relative.suffix.lower() == ".jsonl" and legacy.is_file() and target.is_file():
             _merge_jsonl_collision(legacy, target)
-        elif (relative.as_posix() == "signals_history.json"
+        elif (relative.as_posix() in _MERGEABLE_JSON_OBJECTS
               and legacy.is_file() and target.is_file()):
             _merge_json_object_collision(legacy, target)
         else:
