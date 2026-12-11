@@ -35,5 +35,36 @@ class WorkflowStateSecurityTests(unittest.TestCase):
         self.assertNotIn("sealed_holdout_vault", workflow)
 
 
+    def test_failed_agent_run_does_not_encrypt_or_save_partial_runtime_state(self):
+        workflow = Path(".github/workflows/agent.yml").read_text(encoding="utf-8")
+        self.assertIn("id: run-agent", workflow)
+        self.assertIn(
+            "if: success() && steps.run-agent.outcome == 'success'",
+            workflow,
+        )
+        self.assertEqual(
+            workflow.count("if: success() && steps.run-agent.outcome == 'success'"),
+            2,
+        )
+
+
+    def test_workflow_persists_every_managed_agent_state_file(self):
+        import re
+
+        workflow = Path(".github/workflows/agent.yml").read_text(encoding="utf-8")
+        managed_names = set()
+        for source_path in ("agent.py", "modes.py", "data_sources.py"):
+            source = Path(source_path).read_text(encoding="utf-8")
+            managed_names.update(re.findall(r"state_path\(['\\\"]([^'\\\"]+)", source))
+        archive_section = workflow.split("tar -czf .runtime-state.tar.gz", 1)[1].split(
+            "rm -f .runtime-state.enc", 1
+        )[0]
+        for name in sorted(managed_names):
+            if "/" in name:
+                continue
+            with self.subTest(state_file=name):
+                self.assertIn(name, archive_section)
+
+
 if __name__ == "__main__":
     unittest.main()

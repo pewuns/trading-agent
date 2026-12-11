@@ -182,10 +182,43 @@ def _merge_timeframe_weights_collision(legacy: Path, target: Path) -> None:
 
     if not isinstance(legacy_data, dict) or not isinstance(target_data, dict):
         raise ValueError("timeframe weight state files must contain objects")
-    if legacy_data.get("schema_version") != target_data.get("schema_version"):
+    # TimeframeWeights.load() intentionally resets any pre-v2 payload to
+    # configured defaults. Cached snapshots can therefore contain the original
+    # schema-less bootstrap files; normalize those exactly as the loader does
+    # instead of aborting the whole agent startup.
+    def is_current_schema(payload):
+        return payload.get("schema_version") == 2
+
+    legacy_version = legacy_data.get("schema_version")
+    target_version = target_data.get("schema_version")
+    if (
+        legacy_version is not None and target_version is not None
+        and legacy_version != target_version
+    ):
         raise ValueError("incompatible timeframe weight schemas")
-    if legacy_data.get("schema_version") != 2:
-        raise ValueError("unsupported timeframe weight schema")
+    for version in (legacy_version, target_version):
+        if version is not None and version != 2:
+            raise ValueError("unsupported timeframe weight schema")
+    legacy_is_current = is_current_schema(legacy_data)
+    target_is_current = is_current_schema(target_data)
+    if legacy_is_current != target_is_current:
+        legacy_data = legacy_data if legacy_is_current else {
+            "schema_version": 2, "weights": {}, "update_counts": {},
+            "processed_update_ids": [],
+        }
+        target_data = target_data if target_is_current else {
+            "schema_version": 2, "weights": {}, "update_counts": {},
+            "processed_update_ids": [],
+        }
+    elif not legacy_is_current:
+        legacy_data = {
+            "schema_version": 2, "weights": {}, "update_counts": {},
+            "processed_update_ids": [],
+        }
+        target_data = {
+            "schema_version": 2, "weights": {}, "update_counts": {},
+            "processed_update_ids": [],
+        }
 
     def validate_map(payload, key, value_type):
         value = payload.get(key)
@@ -208,7 +241,7 @@ def _merge_timeframe_weights_collision(legacy: Path, target: Path) -> None:
     target_counts = validate_map(target_data, "update_counts", int)
 
     def processed_ids(payload):
-        values = payload.get("processed_update_ids")
+        values = payload.get("processed_update_ids", [])
         if not isinstance(values, list) or not all(
             isinstance(value, str) for value in values
         ):
@@ -245,13 +278,14 @@ def _merge_timeframe_weights_collision(legacy: Path, target: Path) -> None:
             else:
                 merged_weights[timeframe] = (left + right) / 2
 
-    total_weight = sum(merged_weights.values())
-    if not math.isfinite(total_weight) or total_weight <= 0:
-        raise ValueError("merged timeframe weights must have a positive finite total")
-    merged_weights = {
-        timeframe: weight / total_weight
-        for timeframe, weight in merged_weights.items()
-    }
+    if merged_weights:
+        total_weight = sum(merged_weights.values())
+        if not math.isfinite(total_weight) or total_weight <= 0:
+            raise ValueError("merged timeframe weights must have a positive finite total")
+        merged_weights = {
+            timeframe: weight / total_weight
+            for timeframe, weight in merged_weights.items()
+        }
 
     merged = dict(legacy_data)
     merged.update(target_data)
@@ -292,7 +326,13 @@ def _managed_path(name: str, *, root: Path | None, directory: str) -> Path:
     legacy = project_root / relative
 
     if legacy.exists() and target.exists():
-        if relative.suffix.lower() == ".jsonl" and legacy.is_file() and target.is_file():
+        if (
+            legacy.is_file() and target.is_file()
+            and legacy.read_bytes() == target.read_bytes()
+        ):
+            # Exact byte identity is safe to collapse for any state format.
+            legacy.unlink()
+        elif relative.suffix.lower() == ".jsonl" and legacy.is_file() and target.is_file():
             _merge_jsonl_collision(legacy, target)
         elif (relative.as_posix() in _MERGEABLE_JSON_OBJECTS
               and legacy.is_file() and target.is_file()):
