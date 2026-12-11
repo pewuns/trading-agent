@@ -39,11 +39,13 @@ class StatePathTests(unittest.TestCase):
             canonical.parent.mkdir()
             canonical.write_text("canonical", encoding="utf-8")
 
-            with self.assertRaises(FileExistsError):
-                state_path("api_usage.json", root=root)
+            resolved = state_path("api_usage.json", root=root)
 
-            self.assertEqual(legacy.read_text(encoding="utf-8"), "legacy")
-            self.assertEqual(canonical.read_text(encoding="utf-8"), "canonical")
+            self.assertEqual(resolved.read_text(encoding="utf-8"), "canonical")
+            quarantined = list((root / "state" / "_legacy_conflicts").glob("api_usage.json.*"))
+            self.assertEqual(len(quarantined), 1)
+            self.assertEqual(quarantined[0].read_text(encoding="utf-8"), "legacy")
+            self.assertFalse(legacy.exists())
 
     def test_report_path_migrates_legacy_report(self):
         with tempfile.TemporaryDirectory() as directory:
@@ -109,13 +111,13 @@ class StatePathTests(unittest.TestCase):
             canonical.parent.mkdir()
             canonical.write_text('{"canonical":true}', encoding="utf-8")
 
-            with self.assertRaises(FileExistsError):
-                state_path("state.json", root=root)
+            resolved = state_path("state.json", root=root)
 
-            self.assertEqual(legacy.read_text(encoding="utf-8"), '{"legacy":true}')
-            self.assertEqual(
-                canonical.read_text(encoding="utf-8"), '{"canonical":true}'
-            )
+            self.assertEqual(resolved.read_text(encoding="utf-8"), '{"canonical":true}')
+            quarantined = list((root / "state" / "_legacy_conflicts").glob("state.json.*"))
+            self.assertEqual(len(quarantined), 1)
+            self.assertEqual(quarantined[0].read_text(encoding="utf-8"), '{"legacy":true}')
+            self.assertFalse(legacy.exists())
 
 
     def test_identical_unrecognized_state_files_collapse_without_data_loss(self):
