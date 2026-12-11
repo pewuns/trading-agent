@@ -676,6 +676,19 @@ class SignalManager(_SignalManager):
     def __init__(self, file_path=SIGNALS_FILE, archive_path=SIGNAL_ARCHIVE_FILE):
         super().__init__(file_path, archive_path, _AgentSignalRuntime())
 
+    def evaluate_open_signals(self, tf_weights, feature_weights=None, adaptive_threshold=None,
+                              performance_stats=None, circuit_breaker=None,
+                              max_age_hours=SIGNAL_TIMEOUT_HOURS, now=None):
+        return super().evaluate_open_signals(
+            tf_weights,
+            feature_weights=feature_weights,
+            adaptive_threshold=adaptive_threshold,
+            performance_stats=performance_stats,
+            circuit_breaker=circuit_breaker,
+            max_age_hours=max_age_hours,
+            now=now,
+        )
+
 
 # ============================================
 # FUNKCJE POMOCNICZE
