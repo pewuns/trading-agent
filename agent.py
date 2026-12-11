@@ -39,6 +39,7 @@ from data_sources import (
 from backtest_engine import filter_closed_ohlcv
 from data.api_usage import APIUsageMonitor
 from state_paths import state_path
+from agent_runtime import initialize_agent_runtime
 from data.rate_limits import RateLimitManager, TokenBudgetManager
 from provider_router import ProviderRouter
 from data.request_controls import interval_slot, interval_cache_is_fresh, request_slot_due
@@ -2031,29 +2032,33 @@ def main():
         send_daily_heartbeat()
     if is_shadow:
         initialize_shadow_learning_state()
-    near_miss_tracker = NearMissTracker()
-    if near_miss_tracker.dirty:
-        near_miss_tracker.save()
-    sm = _signal_manager_for_mode()
-    tf_weights = TimeframeWeights(
-        SHADOW_TIMEFRAME_WEIGHTS_FILE if is_shadow else TIMEFRAME_WEIGHTS_FILE
+    runtime = initialize_agent_runtime(
+        state_paths={
+            "timeframe_weights": SHADOW_TIMEFRAME_WEIGHTS_FILE if is_shadow else TIMEFRAME_WEIGHTS_FILE,
+            "feature_weights": SHADOW_FEATURE_WEIGHTS_FILE if is_shadow else FEATURE_WEIGHTS_FILE,
+            "adaptive_threshold": SHADOW_ADAPTIVE_THRESHOLD_FILE if is_shadow else ADAPTIVE_THRESHOLD_FILE,
+            "performance_stats": SHADOW_PERFORMANCE_STATS_FILE if is_shadow else PERFORMANCE_STATS_FILE,
+            "circuit_breaker": SHADOW_CIRCUIT_BREAKER_FILE if is_shadow else CIRCUIT_BREAKER_FILE,
+        },
+        model_factories={
+            "timeframe_weights": TimeframeWeights,
+            "feature_weights": FeatureWeights,
+            "adaptive_threshold": AdaptiveThreshold,
+            "performance_stats": PerformanceStats,
+            "circuit_breaker": CircuitBreaker,
+        },
+        near_miss_tracker_factory=NearMissTracker,
+        signal_manager_factory=_signal_manager_for_mode,
+        should_update_weights=should_update_weights,
+        evaluate_near_misses=evaluate_near_misses,
     )
-    feature_weights = FeatureWeights(
-        SHADOW_FEATURE_WEIGHTS_FILE if is_shadow else FEATURE_WEIGHTS_FILE
-    )
-    adaptive_threshold = AdaptiveThreshold(
-        SHADOW_ADAPTIVE_THRESHOLD_FILE if is_shadow else ADAPTIVE_THRESHOLD_FILE
-    )
-    performance_stats = PerformanceStats(
-        SHADOW_PERFORMANCE_STATS_FILE if is_shadow else PERFORMANCE_STATS_FILE
-    )
-    circuit_breaker = CircuitBreaker(
-        SHADOW_CIRCUIT_BREAKER_FILE if is_shadow else CIRCUIT_BREAKER_FILE
-    )
-    sm.evaluate_open_signals(tf_weights, feature_weights, adaptive_threshold,
-                              performance_stats, circuit_breaker)
-    if should_update_weights():
-        evaluate_near_misses(feature_weights, near_miss_tracker)
+    near_miss_tracker = runtime.near_miss_tracker
+    sm = runtime.signal_manager
+    tf_weights = runtime.timeframe_weights
+    feature_weights = runtime.feature_weights
+    adaptive_threshold = runtime.adaptive_threshold
+    performance_stats = runtime.performance_stats
+    circuit_breaker = runtime.circuit_breaker
 
     if is_weekend():
         logger.info("Weekend - pomijam rynki z zamkniętymi sesjami; krypto i rynki 24/7 pozostają aktywne.")
