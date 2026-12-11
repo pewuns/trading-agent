@@ -33,7 +33,11 @@ def log_missing_api_key_once(
     if key_name in logged_keys:
         return
     logger.warning("Brak %s; używam świeżego cache lub fallbacku.", key_name)
-    (log_error or append_data_error)(
-        file_path, source, name, symbol, f"brak {key_name}", logger,
-    )
+    reason = f"brak {key_name}"
+    if log_error is not None:
+        log_error(source, name, symbol, reason)
+    else:
+        append_data_error(
+            file_path, source, name, symbol, reason, logger,
+        )
     logged_keys.add(key_name)
