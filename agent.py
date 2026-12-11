@@ -664,7 +664,10 @@ from signals.manager import SignalManager as _SignalManager
 class _AgentSignalRuntime:
     """Resolve agent globals at call time so monkeypatches remain compatible."""
 
-    _ALIASES = {"learning_ledger_factory": "LearningLedger"}
+    _ALIASES = {
+        "learning_ledger_factory": "LearningLedger",
+        "signal_timeout_hours": "SIGNAL_TIMEOUT_HOURS",
+    }
 
     def __getattr__(self, name):
         return globals()[self._ALIASES.get(name, name)]
