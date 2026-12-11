@@ -40,6 +40,7 @@ from backtest_engine import filter_closed_ohlcv
 from data.api_usage import APIUsageMonitor
 from state_paths import state_path
 from agent_runtime import initialize_agent_runtime
+from agent_scheduling import dispatch_scheduled_reports
 from data.rate_limits import RateLimitManager, TokenBudgetManager
 from provider_router import ProviderRouter
 from data.request_controls import interval_slot, interval_cache_is_fresh, request_slot_due
@@ -2068,24 +2069,17 @@ def main():
     # by the hourly analysis and throttled by the same persistent cache.
     prefetch_15m_candles()
 
-    if is_monthly_report_time():
-        generate_monthly_report()
-        near_miss_tracker.save()
-        return
-
-    if is_friday_evening():
-        generate_weekly_report()
-        near_miss_tracker.save()
-        return
-
-    if is_morning_sentiment_time():
-        analyze_market_sentiment()
-        near_miss_tracker.save()
-        return
-
-    if is_evening_summary_time():
-        send_daily_near_miss_report()
-        near_miss_tracker.save()
+    if dispatch_scheduled_reports(
+        near_miss_tracker=near_miss_tracker,
+        is_monthly_report_time=is_monthly_report_time,
+        generate_monthly_report=generate_monthly_report,
+        is_friday_evening=is_friday_evening,
+        generate_weekly_report=generate_weekly_report,
+        is_morning_sentiment_time=is_morning_sentiment_time,
+        analyze_market_sentiment=analyze_market_sentiment,
+        is_evening_summary_time=is_evening_summary_time,
+        send_daily_near_miss_report=send_daily_near_miss_report,
+    ):
         return
 
     # Dane makro: max 3x dziennie (rano / przed otwarciem / po zamknięciu
