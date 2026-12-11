@@ -202,5 +202,61 @@ class JsonStateCollisionTests(unittest.TestCase):
             self.assertTrue(canonical.exists())
 
 
+    def test_merges_legacy_timeframe_payloads_without_schema_as_reset_state(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            legacy_payload = {
+                "weights": {"5m": 0.13, "15m": 0.19},
+                "update_counts": {"5m": 1, "15m": 1},
+            }
+            canonical_payload = {
+                "weights": {"5m": 0.13, "15m": 0.19},
+                "update_counts": {"5m": 1, "15m": 1},
+            }
+            legacy, canonical = self._create_collision(
+                root, legacy_payload, canonical_payload,
+                name="timeframe_weights.json",
+            )
+
+            payload = json.loads(state_path(
+                "timeframe_weights.json", root=root
+            ).read_text(encoding="utf-8"))
+
+            # TimeframeWeights.load() deliberately resets pre-v2 files to
+            # configured defaults, so migration must preserve that contract.
+            self.assertEqual(payload, {
+                "schema_version": 2,
+                "weights": {},
+                "update_counts": {},
+                "processed_update_ids": [],
+            })
+            self.assertFalse(legacy.exists())
+            self.assertTrue(canonical.exists())
+
+    def test_mixed_legacy_and_v2_timeframe_collision_keeps_only_v2_learning(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            legacy, canonical = self._create_collision(
+                root,
+                {"weights": {"15m": 0.9}, "update_counts": {"15m": 99}},
+                {
+                    "schema_version": 2,
+                    "weights": {"15m": 0.6, "1h": 0.4},
+                    "update_counts": {"15m": 3, "1h": 2},
+                    "processed_update_ids": ["new"],
+                },
+                name="timeframe_weights.json",
+            )
+
+            payload = json.loads(state_path(
+                "timeframe_weights.json", root=root
+            ).read_text(encoding="utf-8"))
+
+            self.assertEqual(payload["weights"], {"15m": 0.6, "1h": 0.4})
+            self.assertEqual(payload["update_counts"], {"15m": 3, "1h": 2})
+            self.assertEqual(payload["processed_update_ids"], ["new"])
+            self.assertFalse(legacy.exists())
+            self.assertTrue(canonical.exists())
+
 if __name__ == "__main__":
     unittest.main()
