@@ -325,7 +325,13 @@ def _managed_path(name: str, *, root: Path | None, directory: str) -> Path:
     legacy = project_root / relative
 
     if legacy.exists() and target.exists():
-        if relative.suffix.lower() == ".jsonl" and legacy.is_file() and target.is_file():
+        if (
+            legacy.is_file() and target.is_file()
+            and legacy.read_bytes() == target.read_bytes()
+        ):
+            # Exact byte identity is safe to collapse for any state format.
+            legacy.unlink()
+        elif relative.suffix.lower() == ".jsonl" and legacy.is_file() and target.is_file():
             _merge_jsonl_collision(legacy, target)
         elif (relative.as_posix() in _MERGEABLE_JSON_OBJECTS
               and legacy.is_file() and target.is_file()):
