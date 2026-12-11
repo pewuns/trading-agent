@@ -278,13 +278,14 @@ def _merge_timeframe_weights_collision(legacy: Path, target: Path) -> None:
             else:
                 merged_weights[timeframe] = (left + right) / 2
 
-    total_weight = sum(merged_weights.values())
-    if not math.isfinite(total_weight) or total_weight <= 0:
-        raise ValueError("merged timeframe weights must have a positive finite total")
-    merged_weights = {
-        timeframe: weight / total_weight
-        for timeframe, weight in merged_weights.items()
-    }
+    if merged_weights:
+        total_weight = sum(merged_weights.values())
+        if not math.isfinite(total_weight) or total_weight <= 0:
+            raise ValueError("merged timeframe weights must have a positive finite total")
+        merged_weights = {
+            timeframe: weight / total_weight
+            for timeframe, weight in merged_weights.items()
+        }
 
     merged = dict(legacy_data)
     merged.update(target_data)
