@@ -118,5 +118,21 @@ class StatePathTests(unittest.TestCase):
             )
 
 
+    def test_identical_unrecognized_state_files_collapse_without_data_loss(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            legacy = root / "api_usage.json"
+            legacy.write_text('{"requests": 3}\\n', encoding="utf-8")
+            canonical = root / "state" / "api_usage.json"
+            canonical.parent.mkdir()
+            canonical.write_bytes(legacy.read_bytes())
+
+            resolved = state_path("api_usage.json", root=root)
+
+            self.assertEqual(resolved.read_bytes(), b'{"requests": 3}\\n')
+            self.assertFalse(legacy.exists())
+            self.assertTrue(canonical.exists())
+
+
 if __name__ == "__main__":
     unittest.main()
