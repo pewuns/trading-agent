@@ -23,6 +23,7 @@ _MERGEABLE_TIMEFRAME_WEIGHTS = frozenset({
     "timeframe_weights.json",
     "shadow_timeframe_weights.json",
 })
+_MERGEABLE_LOG_MAINTENANCE = frozenset({"log_maintenance_state.json"})
 
 
 def _safe_relative_name(name: str) -> Path:
