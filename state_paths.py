@@ -241,7 +241,7 @@ def _merge_timeframe_weights_collision(legacy: Path, target: Path) -> None:
     target_counts = validate_map(target_data, "update_counts", int)
 
     def processed_ids(payload):
-        values = payload.get("processed_update_ids")
+        values = payload.get("processed_update_ids", [])
         if not isinstance(values, list) or not all(
             isinstance(value, str) for value in values
         ):
