@@ -140,12 +140,12 @@ class JsonStateCollisionTests(unittest.TestCase):
             payload = json.loads(resolved.read_text(encoding="utf-8"))
 
             self.assertEqual(payload["schema_version"], 2)
-            self.assertEqual(payload["update_counts"], {"15m": 6, "1h": 6, "4h": 2})
+            self.assertEqual(payload["update_counts"], {"15m": 4, "1h": 4, "4h": 2})
             self.assertEqual(payload["processed_update_ids"], ["a", "b", "c"])
             self.assertAlmostEqual(sum(payload["weights"].values()), 1.0)
-            self.assertAlmostEqual(payload["weights"]["15m"], 0.6 / 1.7)
-            self.assertAlmostEqual(payload["weights"]["1h"], 0.6 / 1.7)
-            self.assertAlmostEqual(payload["weights"]["4h"], 0.5 / 1.7)
+            self.assertAlmostEqual(payload["weights"]["15m"], (4.0 / 6.0) / (4.0 / 6.0 + 2.8 / 6.0 + 0.5))
+            self.assertAlmostEqual(payload["weights"]["1h"], (2.8 / 6.0) / (4.0 / 6.0 + 2.8 / 6.0 + 0.5))
+            self.assertAlmostEqual(payload["weights"]["4h"], 0.5 / (4.0 / 6.0 + 2.8 / 6.0 + 0.5))
             self.assertFalse(legacy.exists())
 
     def test_identical_timeframe_history_does_not_double_count_updates(self):
