@@ -27,11 +27,13 @@ def append_data_error(
 
 def log_missing_api_key_once(
     logged_keys, source, name, symbol, key_name, file_path, logger,
-    *, log_error=append_data_error,
+    *, log_error=None,
 ):
     """Log a missing provider key once per key while preserving fallback use."""
     if key_name in logged_keys:
         return
     logger.warning("Brak %s; używam świeżego cache lub fallbacku.", key_name)
-    log_error(file_path, source, name, symbol, f"brak {key_name}", logger)
+    (log_error or append_data_error)(
+        file_path, source, name, symbol, f"brak {key_name}", logger,
+    )
     logged_keys.add(key_name)
