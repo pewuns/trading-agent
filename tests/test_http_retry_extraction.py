@@ -34,20 +34,20 @@ class HttpRetryExtractionContractTests(unittest.TestCase):
     def test_get_success_preserves_response_and_error_contract(self):
         runtime = self.make_runtime()
         response = Mock(status_code=200)
-        with patch.object(runtime.requests, "get", return_value=response):
+        with patch.object(runtime.requests, "get", return_value=response) as get_request:
             result = http_get_with_retry("https://example.test/data", runtime=runtime)
         self.assertEqual(result, (response, None))
-        runtime.requests.get.assert_called_once()
+        get_request.assert_called_once()
 
     def test_get_rate_limit_is_not_retried(self):
         runtime = self.make_runtime()
         response = Mock(status_code=429, headers={"Retry-After": "5"}, text="limited")
-        with patch.object(runtime.requests, "get", return_value=response):
+        with patch.object(runtime.requests, "get", return_value=response) as get_request:
             result = http_get_with_retry(
                 "https://api.groq.com/data", retries=3, runtime=runtime
             )
         self.assertEqual(result, (None, "HTTP 429: limited"))
-        runtime.requests.get.assert_called_once()
+        get_request.assert_called_once()
         runtime.time.sleep.assert_not_called()
         runtime.API_USAGE.record.assert_called_once()
 
@@ -56,10 +56,10 @@ class HttpRetryExtractionContractTests(unittest.TestCase):
         response = Mock(status_code=404)
         response.json.return_value = {"error": {"code": "model_not_found"}}
         url = "https://api.telegram.org/botsecret-token/sendMessage"
-        with patch.object(runtime.requests, "post", return_value=response):
+        with patch.object(runtime.requests, "post", return_value=response) as post_request:
             result = http_post_with_retry(url, retries=3, runtime=runtime)
         self.assertIsNone(result)
-        runtime.requests.post.assert_called_once()
+        post_request.assert_called_once()
         self.assertIn("[REDACTED]", runtime.logger.error.call_args.args[0])
 
     def test_agent_adapter_resolves_runtime_dependencies_dynamically(self):
