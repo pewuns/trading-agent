@@ -1577,7 +1577,7 @@ def calculate_position_size(entry, stop_loss, account_size=ACCOUNT_SIZE, risk_pe
 def calculate_position_size_kelly(confidence, performance_stats, entry, stop_loss,
                                    account_size=ACCOUNT_SIZE,
                                    max_risk_percent=MAX_RISK_PERCENT_CAP,
-                                   kelly_fraction=KELLY_FRACTION):
+                                   kelly_fraction=KELLY_FRACTION, market=None):
     """
     Position sizing metodą FRACTIONAL KELLY, dodatkowo skalowany pewnością
     sygnału (punkt B). Kelly f* = W - (1-W)/R, gdzie W = win-rate, R = średni
