@@ -197,9 +197,9 @@ class SignalManager:
                 feature_weights=feature_weights,
                 adaptive_threshold=adaptive_threshold,
                 performance_stats=performance_stats,
-                self.runtime.should_update_weights=self.runtime.should_update_weights,
-                self.runtime.should_update_threshold=self.runtime.should_update_threshold,
-                self.runtime.should_record_stats=self.runtime.should_record_stats,
+                should_update_weights=self.runtime.should_update_weights,
+                should_update_threshold=self.runtime.should_update_threshold,
+                should_record_stats=self.runtime.should_record_stats,
             )
 
             from signals.circuit_breaker import record_closed_trade
@@ -209,7 +209,7 @@ class SignalManager:
                 exit_reason=sig.get('exit_reason'),
                 gross_r=sig['gross_r_multiple'],
                 closed_at=sig['closed_at'],
-                self.runtime.should_record_stats=self.runtime.should_record_stats,
+                should_record_stats=self.runtime.should_record_stats,
             )
 
             from signals.reporting import report_closed_signal
@@ -218,8 +218,8 @@ class SignalManager:
                 outcome=outcome,
                 signal=sig,
                 append_archive=self._append_archive,
-                self.runtime.log_trade_outcome=self.runtime.log_trade_outcome,
-                self.runtime.logger=self.runtime.logger,
+                log_trade_outcome=self.runtime.log_trade_outcome,
+                logger=self.runtime.logger,
             )
 
         if any_update:
