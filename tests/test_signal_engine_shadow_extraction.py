@@ -2,7 +2,9 @@ import unittest
 from unittest.mock import Mock
 
 import pandas as pd
+from unittest.mock import patch
 
+import agent
 from ai.signal_engine_shadow import compute_signal_engine_shadow
 
 
@@ -56,6 +58,21 @@ class SignalEngineShadowExtractionTests(unittest.TestCase):
         )
         self.assertIsNone(result)
         self.logger.warning.assert_called_once()
+
+
+    def test_agent_compatibility_adapter_preserves_global_dependency_injection(self):
+        self.engine.generate_signals.return_value = pd.DataFrame(
+            {"signal": [None] * 34 + ["BUY+"]}
+        )
+        with patch.object(agent, "SIGNAL_ENGINE_AVAILABLE", True), \
+             patch.object(agent, "pd", pd), \
+             patch.object(agent, "signal_engine", self.engine):
+            result = agent.compute_signal_engine_shadow({"prices": self.prices})
+        self.assertEqual(result, {"direction": "LONG", "tier": "strong"})
+
+    def test_agent_adapter_returns_none_when_optional_engine_is_unavailable(self):
+        with patch.object(agent, "SIGNAL_ENGINE_AVAILABLE", False):
+            self.assertIsNone(agent.compute_signal_engine_shadow({"prices": self.prices}))
 
 
 if __name__ == "__main__":
