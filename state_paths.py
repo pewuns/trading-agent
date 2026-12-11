@@ -16,6 +16,10 @@ _MERGEABLE_JSON_OBJECTS = frozenset({
     "shadow_signals_history.json",
 })
 _MERGEABLE_AI_MEMORY_FILES = frozenset({"ai_memory.json"})
+_MERGEABLE_TIMEFRAME_WEIGHTS = frozenset({
+    "timeframe_weights.json",
+    "shadow_timeframe_weights.json",
+})
 
 
 def _safe_relative_name(name: str) -> Path:
@@ -167,6 +171,119 @@ def _merge_ai_memory_collision(legacy: Path, target: Path) -> None:
             except OSError:
                 pass
 
+
+def _merge_timeframe_weights_collision(legacy: Path, target: Path) -> None:
+    """Combine compatible learned timeframe models without double-counting shared IDs."""
+    with legacy.open(encoding="utf-8") as handle:
+        legacy_data = json.load(handle)
+    with target.open(encoding="utf-8") as handle:
+        target_data = json.load(handle)
+
+    if not isinstance(legacy_data, dict) or not isinstance(target_data, dict):
+        raise ValueError("timeframe weight state files must contain objects")
+    if legacy_data.get("schema_version") != target_data.get("schema_version"):
+        raise ValueError("incompatible timeframe weight schemas")
+    if legacy_data.get("schema_version") != 2:
+        raise ValueError("unsupported timeframe weight schema")
+
+    def validate_map(payload, key, value_type):
+        value = payload.get(key)
+        if not isinstance(value, dict):
+            raise ValueError(f"timeframe weight {key} must be an object")
+        for name, item in value.items():
+            if (not isinstance(name, str) or not name
+                    or not isinstance(item, value_type)
+                    or isinstance(item, bool)):
+                raise ValueError(f"invalid timeframe weight {key} entry")
+            if key == "weights" and (not math.isfinite(item) or item < 0):
+                raise ValueError("timeframe weights must be finite and non-negative")
+            if key == "update_counts" and item < 0:
+                raise ValueError("timeframe update counts must be non-negative")
+        return value
+
+    import math
+    legacy_weights = validate_map(legacy_data, "weights", (int, float))
+    target_weights = validate_map(target_data, "weights", (int, float))
+    legacy_counts = validate_map(legacy_data, "update_counts", int)
+    target_counts = validate_map(target_data, "update_counts", int)
+
+    def processed_ids(payload):
+        values = payload.get("processed_update_ids")
+        if not isinstance(values, list) or not all(
+            isinstance(value, str) for value in values
+        ):
+            raise ValueError("timeframe processed_update_ids must be a list of strings")
+        return set(values)
+
+    legacy_ids = processed_ids(legacy_data)
+    target_ids = processed_ids(target_data)
+    has_overlap = bool(legacy_ids & target_ids)
+    merged_ids = sorted(legacy_ids | target_ids)[-5000:]
+
+    merged_counts = {}
+    for timeframe in legacy_counts.keys() | target_counts.keys():
+        left = legacy_counts.get(timeframe, 0)
+        right = target_counts.get(timeframe, 0)
+        merged_counts[timeframe] = max(left, right) if has_overlap else left + right
+
+    merged_weights = {}
+    for timeframe in legacy_weights.keys() | target_weights.keys():
+        left = legacy_weights.get(timeframe)
+        right = target_weights.get(timeframe)
+        if left is None:
+            merged_weights[timeframe] = right
+        elif right is None:
+            merged_weights[timeframe] = left
+        else:
+            left_count = legacy_counts.get(timeframe, 0)
+            right_count = target_counts.get(timeframe, 0)
+            total_count = left_count + right_count
+            if total_count:
+                merged_weights[timeframe] = (
+                    left * left_count + right * right_count
+                ) / total_count
+            else:
+                merged_weights[timeframe] = (left + right) / 2
+
+    total_weight = sum(merged_weights.values())
+    if not math.isfinite(total_weight) or total_weight <= 0:
+        raise ValueError("merged timeframe weights must have a positive finite total")
+    merged_weights = {
+        timeframe: weight / total_weight
+        for timeframe, weight in merged_weights.items()
+    }
+
+    merged = dict(legacy_data)
+    merged.update(target_data)
+    merged.update({
+        "schema_version": legacy_data["schema_version"],
+        "weights": merged_weights,
+        "update_counts": merged_counts,
+        "processed_update_ids": merged_ids,
+    })
+
+    temp_path = None
+    try:
+        with tempfile.NamedTemporaryFile(
+            mode="w", encoding="utf-8", dir=target.parent,
+            prefix=f".{target.name}.", suffix=".tmp", delete=False,
+        ) as handle:
+            temp_path = Path(handle.name)
+            json.dump(merged, handle, ensure_ascii=False, indent=2)
+            handle.write("\\n")
+            handle.flush()
+            os.fsync(handle.fileno())
+        os.replace(temp_path, target)
+        temp_path = None
+        legacy.unlink()
+    finally:
+        if temp_path is not None:
+            try:
+                temp_path.unlink(missing_ok=True)
+            except OSError:
+                pass
+
+
 def _managed_path(name: str, *, root: Path | None, directory: str) -> Path:
     relative = _safe_relative_name(name)
     project_root = Path(root).resolve() if root is not None else Path(__file__).resolve().parent
@@ -183,6 +300,9 @@ def _managed_path(name: str, *, root: Path | None, directory: str) -> Path:
         elif (relative.as_posix() in _MERGEABLE_AI_MEMORY_FILES
               and legacy.is_file() and target.is_file()):
             _merge_ai_memory_collision(legacy, target)
+        elif (relative.as_posix() in _MERGEABLE_TIMEFRAME_WEIGHTS
+              and legacy.is_file() and target.is_file()):
+            _merge_timeframe_weights_collision(legacy, target)
         else:
             raise FileExistsError(
                 f"both legacy and canonical paths exist: {legacy} and {target}; "
