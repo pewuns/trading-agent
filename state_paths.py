@@ -182,10 +182,33 @@ def _merge_timeframe_weights_collision(legacy: Path, target: Path) -> None:
 
     if not isinstance(legacy_data, dict) or not isinstance(target_data, dict):
         raise ValueError("timeframe weight state files must contain objects")
-    if legacy_data.get("schema_version") != target_data.get("schema_version"):
-        raise ValueError("incompatible timeframe weight schemas")
-    if legacy_data.get("schema_version") != 2:
-        raise ValueError("unsupported timeframe weight schema")
+    # TimeframeWeights.load() intentionally resets any pre-v2 payload to
+    # configured defaults. Cached snapshots can therefore contain the original
+    # schema-less bootstrap files; normalize those exactly as the loader does
+    # instead of aborting the whole agent startup.
+    def is_current_schema(payload):
+        return payload.get("schema_version") == 2
+
+    legacy_is_current = is_current_schema(legacy_data)
+    target_is_current = is_current_schema(target_data)
+    if legacy_is_current != target_is_current:
+        legacy_data = legacy_data if legacy_is_current else {
+            "schema_version": 2, "weights": {}, "update_counts": {},
+            "processed_update_ids": [],
+        }
+        target_data = target_data if target_is_current else {
+            "schema_version": 2, "weights": {}, "update_counts": {},
+            "processed_update_ids": [],
+        }
+    elif not legacy_is_current:
+        legacy_data = {
+            "schema_version": 2, "weights": {}, "update_counts": {},
+            "processed_update_ids": [],
+        }
+        target_data = {
+            "schema_version": 2, "weights": {}, "update_counts": {},
+            "processed_update_ids": [],
+        }
 
     def validate_map(payload, key, value_type):
         value = payload.get(key)
