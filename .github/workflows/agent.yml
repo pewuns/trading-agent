@@ -4,8 +4,9 @@ on:
   schedule:
     # Uruchamiaj co 15 min przez całą dobę: monitoring otwartych pozycji działa
     # w każdym cyklu, a analiza nowych rynków jest ograniczona do raz na godzinę
-    # i filtrowana według rzeczywistych sesji instrumentów.
-    - cron: '*/15 * * * *'
+    # i filtrowana według rzeczywistych sesji instrumentów. Minuty są przesunięte
+    # poza początek godziny, gdy GitHub zgłasza największe opóźnienia harmonogramu.
+    - cron: '7,22,37,52 * * * *'
   workflow_dispatch:
     inputs:
       agent_mode:
