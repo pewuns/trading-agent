@@ -33,13 +33,13 @@ def _merge_jsonl_collision(legacy: Path, target: Path) -> None:
     records = []
     seen = set()
     for raw_line in legacy_bytes.splitlines() + target_bytes.splitlines():
-        line = raw_line.rstrip(b"\\r")
+        line = raw_line.rstrip(b"\r")
         if not line or line in seen:
             continue
         seen.add(line)
         records.append(line)
 
-    merged = b"".join(line + b"\\n" for line in records)
+    merged = b"".join(line + b"\n" for line in records)
     temp_path = None
     try:
         with tempfile.NamedTemporaryFile(
@@ -65,11 +65,7 @@ def _merge_jsonl_collision(legacy: Path, target: Path) -> None:
 
 
 def _merge_json_object_collision(legacy: Path, target: Path) -> None:
-    """Merge the keyed signals-history JSON store without discarding conflicts.
-
-    A key present in both files is accepted only when its complete JSON value
-    is equal. Conflicting values abort before either source is modified.
-    """
+    """Merge the keyed signals-history JSON store without discarding conflicts."""
     with legacy.open(encoding="utf-8") as handle:
         legacy_data = json.load(handle)
     with target.open(encoding="utf-8") as handle:
@@ -84,9 +80,7 @@ def _merge_json_object_collision(legacy: Path, target: Path) -> None:
     ]
     if conflicts:
         preview = ", ".join(sorted(conflicts)[:5])
-        raise ValueError(
-            f"conflicting JSON object keys in {legacy.name}: {preview}"
-        )
+        raise ValueError(f"conflicting JSON object keys in {legacy.name}: {preview}")
 
     merged = dict(legacy_data)
     merged.update(target_data)
@@ -102,7 +96,7 @@ def _merge_json_object_collision(legacy: Path, target: Path) -> None:
         ) as handle:
             temp_path = Path(handle.name)
             json.dump(merged, handle, ensure_ascii=False, indent=2)
-            handle.write("\\n")
+            handle.write("\n")
             handle.flush()
             os.fsync(handle.fileno())
         os.replace(temp_path, target)
