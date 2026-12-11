@@ -115,6 +115,74 @@ class JsonStateCollisionTests(unittest.TestCase):
             self.assertEqual(legacy.read_bytes(), legacy_before)
             self.assertEqual(canonical.read_bytes(), canonical_before)
 
+
+    def test_merges_timeframe_weight_models_and_unions_processed_ids(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            legacy, canonical = self._create_collision(
+                root,
+                {
+                    "schema_version": 2,
+                    "weights": {"15m": 0.8, "1h": 0.2},
+                    "update_counts": {"15m": 4, "1h": 2},
+                    "processed_update_ids": ["a", "b"],
+                },
+                {
+                    "schema_version": 2,
+                    "weights": {"15m": 0.4, "1h": 0.6, "4h": 0.5},
+                    "update_counts": {"15m": 2, "1h": 4, "4h": 2},
+                    "processed_update_ids": ["b", "c"],
+                },
+                name="timeframe_weights.json",
+            )
+
+            resolved = state_path("timeframe_weights.json", root=root)
+            payload = json.loads(resolved.read_text(encoding="utf-8"))
+
+            self.assertEqual(payload["schema_version"], 2)
+            self.assertEqual(payload["update_counts"], {"15m": 6, "1h": 6, "4h": 2})
+            self.assertEqual(payload["processed_update_ids"], ["a", "b", "c"])
+            self.assertAlmostEqual(sum(payload["weights"].values()), 1.0)
+            self.assertAlmostEqual(payload["weights"]["15m"], 0.6 / 1.7)
+            self.assertAlmostEqual(payload["weights"]["1h"], 0.6 / 1.7)
+            self.assertAlmostEqual(payload["weights"]["4h"], 0.5 / 1.7)
+            self.assertFalse(legacy.exists())
+
+    def test_identical_timeframe_history_does_not_double_count_updates(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            state = {
+                "schema_version": 2,
+                "weights": {"15m": 0.7, "1h": 0.3},
+                "update_counts": {"15m": 5, "1h": 5},
+                "processed_update_ids": ["same"],
+            }
+            self._create_collision(root, state, state, name="timeframe_weights.json")
+
+            payload = json.loads(state_path(
+                "timeframe_weights.json", root=root
+            ).read_text(encoding="utf-8"))
+
+            self.assertEqual(payload["update_counts"], {"15m": 5, "1h": 5})
+            self.assertEqual(payload["processed_update_ids"], ["same"])
+            self.assertAlmostEqual(payload["weights"]["15m"], 0.7)
+
+    def test_incompatible_timeframe_schema_aborts_without_changing_copies(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            legacy, canonical = self._create_collision(
+                root,
+                {"schema_version": 1, "weights": {"15m": 1.0}},
+                {"schema_version": 2, "weights": {"15m": 1.0}},
+                name="timeframe_weights.json",
+            )
+            before = legacy.read_bytes(), canonical.read_bytes()
+
+            with self.assertRaisesRegex(ValueError, "incompatible timeframe weight schemas"):
+                state_path("timeframe_weights.json", root=root)
+
+            self.assertEqual((legacy.read_bytes(), canonical.read_bytes()), before)
+
     def test_merges_shadow_signal_history_collision(self):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
