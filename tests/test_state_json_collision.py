@@ -258,5 +258,34 @@ class JsonStateCollisionTests(unittest.TestCase):
             self.assertFalse(legacy.exists())
             self.assertTrue(canonical.exists())
 
+    def test_v2_timeframe_collision_accepts_legacy_missing_processed_ids(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            legacy, canonical = self._create_collision(
+                root,
+                {
+                    "schema_version": 2,
+                    "weights": {"15m": 0.6, "1h": 0.4},
+                    "update_counts": {"15m": 2, "1h": 1},
+                },
+                {
+                    "schema_version": 2,
+                    "weights": {"15m": 0.5, "1h": 0.5},
+                    "update_counts": {"15m": 1, "1h": 2},
+                    "processed_update_ids": ["new"],
+                },
+                name="timeframe_weights.json",
+            )
+
+            payload = json.loads(state_path(
+                "timeframe_weights.json", root=root
+            ).read_text(encoding="utf-8"))
+
+            self.assertEqual(payload["processed_update_ids"], ["new"])
+            self.assertEqual(payload["update_counts"], {"15m": 3, "1h": 3})
+            self.assertFalse(legacy.exists())
+            self.assertTrue(canonical.exists())
+
+
 if __name__ == "__main__":
     unittest.main()
