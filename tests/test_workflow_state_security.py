@@ -35,5 +35,18 @@ class WorkflowStateSecurityTests(unittest.TestCase):
         self.assertNotIn("sealed_holdout_vault", workflow)
 
 
+    def test_failed_agent_run_does_not_encrypt_or_save_partial_runtime_state(self):
+        workflow = Path(".github/workflows/agent.yml").read_text(encoding="utf-8")
+        self.assertIn("id: run-agent", workflow)
+        self.assertIn(
+            "if: success() && steps.run-agent.outcome == 'success'",
+            workflow,
+        )
+        self.assertEqual(
+            workflow.count("if: success() && steps.run-agent.outcome == 'success'"),
+            2,
+        )
+
+
 if __name__ == "__main__":
     unittest.main()
