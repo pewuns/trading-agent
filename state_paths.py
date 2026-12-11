@@ -189,6 +189,10 @@ def _merge_timeframe_weights_collision(legacy: Path, target: Path) -> None:
     def is_current_schema(payload):
         return payload.get("schema_version") == 2
 
+    for payload in (legacy_data, target_data):
+        version = payload.get("schema_version")
+        if version is not None and version != 2:
+            raise ValueError("unsupported timeframe weight schema")
     legacy_is_current = is_current_schema(legacy_data)
     target_is_current = is_current_schema(target_data)
     if legacy_is_current != target_is_current:
