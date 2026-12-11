@@ -5,6 +5,7 @@ as an error rather than silently overwriting either copy.
 """
 from __future__ import annotations
 
+import json
 import os
 import tempfile
 from pathlib import Path, PurePosixPath
@@ -32,13 +33,13 @@ def _merge_jsonl_collision(legacy: Path, target: Path) -> None:
     records = []
     seen = set()
     for raw_line in legacy_bytes.splitlines() + target_bytes.splitlines():
-        line = raw_line.rstrip(b"\r")
+        line = raw_line.rstrip(b"\\r")
         if not line or line in seen:
             continue
         seen.add(line)
         records.append(line)
 
-    merged = b"".join(line + b"\n" for line in records)
+    merged = b"".join(line + b"\\n" for line in records)
     temp_path = None
     try:
         with tempfile.NamedTemporaryFile(
@@ -63,6 +64,58 @@ def _merge_jsonl_collision(legacy: Path, target: Path) -> None:
                 pass
 
 
+def _merge_json_object_collision(legacy: Path, target: Path) -> None:
+    """Merge the keyed signals-history JSON store without discarding conflicts.
+
+    A key present in both files is accepted only when its complete JSON value
+    is equal. Conflicting values abort before either source is modified.
+    """
+    with legacy.open(encoding="utf-8") as handle:
+        legacy_data = json.load(handle)
+    with target.open(encoding="utf-8") as handle:
+        target_data = json.load(handle)
+
+    if not isinstance(legacy_data, dict) or not isinstance(target_data, dict):
+        raise ValueError("both JSON state files must contain objects")
+
+    conflicts = [
+        key for key in legacy_data.keys() & target_data.keys()
+        if legacy_data[key] != target_data[key]
+    ]
+    if conflicts:
+        preview = ", ".join(sorted(conflicts)[:5])
+        raise ValueError(
+            f"conflicting JSON object keys in {legacy.name}: {preview}"
+        )
+
+    merged = dict(legacy_data)
+    merged.update(target_data)
+    temp_path = None
+    try:
+        with tempfile.NamedTemporaryFile(
+            mode="w",
+            encoding="utf-8",
+            dir=target.parent,
+            prefix=f".{target.name}.",
+            suffix=".tmp",
+            delete=False,
+        ) as handle:
+            temp_path = Path(handle.name)
+            json.dump(merged, handle, ensure_ascii=False, indent=2)
+            handle.write("\\n")
+            handle.flush()
+            os.fsync(handle.fileno())
+        os.replace(temp_path, target)
+        temp_path = None
+        legacy.unlink()
+    finally:
+        if temp_path is not None:
+            try:
+                temp_path.unlink(missing_ok=True)
+            except OSError:
+                pass
+
+
 def _managed_path(name: str, *, root: Path | None, directory: str) -> Path:
     relative = _safe_relative_name(name)
     project_root = Path(root).resolve() if root is not None else Path(__file__).resolve().parent
@@ -73,6 +126,9 @@ def _managed_path(name: str, *, root: Path | None, directory: str) -> Path:
     if legacy.exists() and target.exists():
         if relative.suffix.lower() == ".jsonl" and legacy.is_file() and target.is_file():
             _merge_jsonl_collision(legacy, target)
+        elif (relative.as_posix() == "signals_history.json"
+              and legacy.is_file() and target.is_file()):
+            _merge_json_object_collision(legacy, target)
         else:
             raise FileExistsError(
                 f"both legacy and canonical paths exist: {legacy} and {target}; "
