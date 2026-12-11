@@ -97,26 +97,10 @@ jobs:
           echo "Cannot persist runtime state without STATE_ENCRYPTION_KEY."
           exit 1
         fi
+        # Managed state/report files have one canonical location. Never archive
+        # stale root-level compatibility paths alongside their canonical copies.
         tar -czf .runtime-state.tar.gz --ignore-failed-read \
-          signals_history.json signal_archive.jsonl ai_memory.json \
-          timeframe_weights.json feature_weights.json feature_store.jsonl \
-          adaptive_thresholds.json performance_stats.json circuit_breaker_state.json \
-          shadow_timeframe_weights.json shadow_feature_weights.json shadow_feature_store.jsonl \
-          shadow_adaptive_thresholds.json shadow_performance_stats.json shadow_circuit_breaker_state.json \
-          shadow_signals_history.json shadow_signal_archive.jsonl shadow_ai_memory.json \
-          shadow_scoring_log.jsonl learning_events.jsonl shadow_learning_events.jsonl \
-          log_maintenance_state.json telegram_heartbeat_state.json \
-          near_miss_pending.json shadow_near_miss_pending.json \
-          macro_data_history.jsonl macro_state.json daily_scores_cache.json \
-          shadow_daily_scores_cache.json chart_ai_state.json market_analysis_history.jsonl \
-          vision_forecasts.jsonl morning_report_state.json market_schedule_state.json \
-          api_usage.json price_request_cache.json \
-          data_fetch_errors.jsonl data_fetch_errors_summary.jsonl \
-          shadow_trades.jsonl live_trades.jsonl \
-          near_miss_log.jsonl near_miss_log_summary.jsonl \
-          shadow_near_miss_log.jsonl shadow_near_miss_log_summary.jsonl \
-          shadow_scoring_log_summary.jsonl research_experiments strategy_archive \
-          shadow_strategy_ledger state
+          state reports research_experiments strategy_archive shadow_strategy_ledger
         rm -f .runtime-state.enc .runtime-state.mac
         openssl enc -aes-256-cbc -pbkdf2 -iter 200000 -md sha256 -salt -pass env:STATE_ENCRYPTION_KEY \
           -in .runtime-state.tar.gz -out .runtime-state.enc
