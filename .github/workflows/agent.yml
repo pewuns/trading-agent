@@ -71,6 +71,7 @@ jobs:
         fi
 
     - name: Run agent
+      id: run-agent
       env:
         TELEGRAM_TOKEN: ${{ secrets.TELEGRAM_TOKEN }}
         TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
@@ -87,7 +88,7 @@ jobs:
       run: python agent.py
 
     - name: Encrypt updated runtime state
-      if: always()
+      if: success() && steps.run-agent.outcome == 'success'
       env:
         STATE_ENCRYPTION_KEY: ${{ secrets.STATE_ENCRYPTION_KEY }}
       run: |
@@ -123,7 +124,7 @@ jobs:
         rm -f .runtime-state.tar.gz
 
     - name: Save encrypted runtime state
-      if: always()
+      if: success() && steps.run-agent.outcome == 'success'
       uses: actions/cache/save@v4
       with:
         path: |
