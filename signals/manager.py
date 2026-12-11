@@ -12,6 +12,7 @@ class SignalManager:
     """Coordinates signal persistence, lifecycle evaluation and learning updates."""
 
     def __init__(self, file_path, archive_path, runtime):
+        self.runtime = runtime
         self.file_path = file_path
         self.archive_path = archive_path
         self.signals = self.load_signals()
