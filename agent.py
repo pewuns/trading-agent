@@ -658,38 +658,23 @@ class CircuitBreaker(_CircuitBreaker):
             logger=logger,
         )
 
-from types import SimpleNamespace
 from signals.manager import SignalManager as _SignalManager
+
+
+class _AgentSignalRuntime:
+    """Resolve agent globals at call time so monkeypatches remain compatible."""
+
+    _ALIASES = {"learning_ledger_factory": "LearningLedger"}
+
+    def __getattr__(self, name):
+        return globals()[self._ALIASES.get(name, name)]
 
 
 class SignalManager(_SignalManager):
     """Compatibility adapter binding the extracted manager to agent runtime."""
 
     def __init__(self, file_path=SIGNALS_FILE, archive_path=SIGNAL_ARCHIVE_FILE):
-        runtime = SimpleNamespace(
-            logger=logger,
-            SIGNAL_COOLDOWN_HOURS=SIGNAL_COOLDOWN_HOURS,
-            _as_utc_datetime=_as_utc_datetime,
-            AGENT_MODE=AGENT_MODE,
-            RunMode=RunMode,
-            SHADOW_FEATURE_STORE_FILE=SHADOW_FEATURE_STORE_FILE,
-            FEATURE_STORE_FILE=FEATURE_STORE_FILE,
-            SHADOW_LEARNING_EVENTS_FILE=SHADOW_LEARNING_EVENTS_FILE,
-            LEARNING_EVENTS_FILE=LEARNING_EVENTS_FILE,
-            learning_ledger_factory=LearningLedger,
-            append_feature_store=append_feature_store,
-            log_signal_per_mode=log_signal_per_mode,
-            MARKETS=MARKETS,
-            get_price_data=get_price_data,
-            _ohlcv_bars=_ohlcv_bars,
-            should_force_session_exit=should_force_session_exit,
-            signal_timeout_hours=SIGNAL_TIMEOUT_HOURS,
-            should_update_weights=should_update_weights,
-            should_update_threshold=should_update_threshold,
-            should_record_stats=should_record_stats,
-            log_trade_outcome=log_trade_outcome,
-        )
-        super().__init__(file_path, archive_path, runtime)
+        super().__init__(file_path, archive_path, _AgentSignalRuntime())
 
 
 # ============================================
