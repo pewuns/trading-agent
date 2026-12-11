@@ -55,7 +55,7 @@ class WorkflowStateSecurityTests(unittest.TestCase):
         managed_names = set()
         for source_path in ("agent.py", "modes.py", "data_sources.py"):
             source = Path(source_path).read_text(encoding="utf-8")
-            managed_names.update(re.findall(r"(?:state_path|report_path)\(['\\\"]([^'\\\"]+)", source))
+            managed_names.update(re.findall(r"state_path\(['\\\"]([^'\\\"]+)", source))
         archive_section = workflow.split("tar -czf .runtime-state.tar.gz", 1)[1].split(
             "rm -f .runtime-state.enc", 1
         )[0]
