@@ -7,10 +7,10 @@ from state_paths import state_path
 
 
 class JsonStateCollisionTests(unittest.TestCase):
-    def _create_collision(self, root, legacy_data, canonical_data):
-        legacy = root / "signals_history.json"
-        canonical = root / "state" / "signals_history.json"
-        canonical.parent.mkdir(parents=True)
+    def _create_collision(self, root, legacy_data, canonical_data, name="signals_history.json"):
+        legacy = root / name
+        canonical = root / "state" / name
+        canonical.parent.mkdir(parents=True, exist_ok=True)
         legacy.write_text(json.dumps(legacy_data), encoding="utf-8")
         canonical.write_text(json.dumps(canonical_data), encoding="utf-8")
         return legacy, canonical
@@ -70,6 +70,24 @@ class JsonStateCollisionTests(unittest.TestCase):
 
             self.assertEqual(legacy.read_bytes(), legacy_before)
             self.assertEqual(canonical.read_bytes(), canonical_before)
+
+    def test_merges_shadow_signal_history_collision(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            legacy, canonical = self._create_collision(
+                root, {"shadow-old": {"status": "closed"}},
+                {"shadow-new": {"status": "open"}},
+                name="shadow_signals_history.json",
+            )
+
+            resolved = state_path("shadow_signals_history.json", root=root)
+
+            self.assertEqual(json.loads(resolved.read_text(encoding="utf-8")), {
+                "shadow-old": {"status": "closed"},
+                "shadow-new": {"status": "open"},
+            })
+            self.assertFalse(legacy.exists())
+            self.assertTrue(canonical.exists())
 
 
 if __name__ == "__main__":
