@@ -1,3 +1,4 @@
+import inspect
 import unittest
 from unittest.mock import patch
 
@@ -12,6 +13,10 @@ class SignalManagerExtractionTests(unittest.TestCase):
 
     def test_extracted_manager_is_not_defined_in_agent_module(self):
         self.assertEqual(ExtractedSignalManager.__module__, "signals.manager")
+
+    def test_agent_adapter_preserves_timeout_default(self):
+        parameter = inspect.signature(agent.SignalManager.evaluate_open_signals).parameters["max_age_hours"]
+        self.assertEqual(parameter.default, agent.SIGNAL_TIMEOUT_HOURS)
 
     def test_agent_runtime_dependencies_remain_dynamic_after_construction(self):
         manager = agent.SignalManager(file_path=":memory:", archive_path=":memory:")
