@@ -48,5 +48,23 @@ class WorkflowStateSecurityTests(unittest.TestCase):
         )
 
 
+    def test_workflow_persists_every_managed_agent_state_file(self):
+        import re
+
+        workflow = Path(".github/workflows/agent.yml").read_text(encoding="utf-8")
+        managed_names = set()
+        for source_path in ("agent.py", "modes.py", "data_sources.py"):
+            source = Path(source_path).read_text(encoding="utf-8")
+            managed_names.update(re.findall(r"(?:state_path|report_path)\(['\\\"]([^'\\\"]+)", source))
+        archive_section = workflow.split("tar -czf .runtime-state.tar.gz", 1)[1].split(
+            "rm -f .runtime-state.enc", 1
+        )[0]
+        for name in sorted(managed_names):
+            if "/" in name:
+                continue
+            with self.subTest(state_file=name):
+                self.assertIn(name, archive_section)
+
+
 if __name__ == "__main__":
     unittest.main()
