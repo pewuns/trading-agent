@@ -210,8 +210,8 @@ class JsonStateCollisionTests(unittest.TestCase):
                 "update_counts": {"5m": 1, "15m": 1},
             }
             canonical_payload = {
-                "weights": {"5m": 0.13, "15m": 0.19},
-                "update_counts": {"5m": 1, "15m": 1},
+                "weights": {"5m": 0.14, "15m": 0.19},
+                "update_counts": {"5m": 2, "15m": 1},
             }
             legacy, canonical = self._create_collision(
                 root, legacy_payload, canonical_payload,
