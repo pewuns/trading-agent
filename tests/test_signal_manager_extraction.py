@@ -1,4 +1,5 @@
 import unittest
+from unittest.mock import patch
 
 import agent
 from signals.manager import SignalManager as ExtractedSignalManager
@@ -11,6 +12,12 @@ class SignalManagerExtractionTests(unittest.TestCase):
 
     def test_extracted_manager_is_not_defined_in_agent_module(self):
         self.assertEqual(ExtractedSignalManager.__module__, "signals.manager")
+
+    def test_agent_runtime_dependencies_remain_dynamic_after_construction(self):
+        manager = agent.SignalManager(file_path=":memory:", archive_path=":memory:")
+        replacement = object()
+        with patch.object(agent, "get_price_data", replacement):
+            self.assertIs(manager.runtime.get_price_data, replacement)
 
 
 if __name__ == "__main__":
