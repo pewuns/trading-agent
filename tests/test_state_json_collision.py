@@ -71,6 +71,50 @@ class JsonStateCollisionTests(unittest.TestCase):
             self.assertEqual(legacy.read_bytes(), legacy_before)
             self.assertEqual(canonical.read_bytes(), canonical_before)
 
+    def test_merges_ai_memory_lessons_and_deduplicates_shared_entries(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            shared = {"timestamp": "2026-12-10T12:00:00+00:00", "lesson": "shared"}
+            legacy, canonical = self._create_collision(
+                root,
+                {"lessons": [
+                    {"timestamp": "2026-12-10T11:00:00+00:00", "lesson": "legacy"},
+                    shared,
+                ]},
+                {"lessons": [
+                    shared,
+                    {"timestamp": "2026-12-10T13:00:00+00:00", "lesson": "canonical"},
+                ]},
+                name="ai_memory.json",
+            )
+
+            resolved = state_path("ai_memory.json", root=root)
+
+            self.assertEqual(json.loads(resolved.read_text(encoding="utf-8")), {
+                "lessons": [
+                    {"timestamp": "2026-12-10T11:00:00+00:00", "lesson": "legacy"},
+                    shared,
+                    {"timestamp": "2026-12-10T13:00:00+00:00", "lesson": "canonical"},
+                ]
+            })
+            self.assertFalse(legacy.exists())
+            self.assertTrue(canonical.exists())
+
+    def test_invalid_ai_memory_lessons_abort_without_changing_either_copy(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            legacy, canonical = self._create_collision(
+                root, {"lessons": {"not": "a list"}}, {"lessons": []},
+                name="ai_memory.json",
+            )
+            legacy_before, canonical_before = legacy.read_bytes(), canonical.read_bytes()
+
+            with self.assertRaisesRegex(ValueError, "lessons must be a list"):
+                state_path("ai_memory.json", root=root)
+
+            self.assertEqual(legacy.read_bytes(), legacy_before)
+            self.assertEqual(canonical.read_bytes(), canonical_before)
+
     def test_merges_shadow_signal_history_collision(self):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)

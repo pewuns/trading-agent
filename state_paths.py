@@ -15,6 +15,7 @@ _MERGEABLE_JSON_OBJECTS = frozenset({
     "signals_history.json",
     "shadow_signals_history.json",
 })
+_MERGEABLE_AI_MEMORY_FILES = frozenset({"ai_memory.json"})
 
 
 def _safe_relative_name(name: str) -> Path:
@@ -116,6 +117,56 @@ def _merge_json_object_collision(legacy: Path, target: Path) -> None:
                 pass
 
 
+
+def _merge_ai_memory_collision(legacy: Path, target: Path) -> None:
+    """Merge append-only AIMemory lessons, preserving order and unique entries."""
+    with legacy.open(encoding="utf-8") as handle:
+        legacy_data = json.load(handle)
+    with target.open(encoding="utf-8") as handle:
+        target_data = json.load(handle)
+
+    if not isinstance(legacy_data, dict) or not isinstance(target_data, dict):
+        raise ValueError("both AI memory files must contain objects")
+    legacy_lessons = legacy_data.get("lessons")
+    target_lessons = target_data.get("lessons")
+    if not isinstance(legacy_lessons, list) or not isinstance(target_lessons, list):
+        raise ValueError("AI memory lessons must be a list")
+    if not all(isinstance(item, dict) for item in legacy_lessons + target_lessons):
+        raise ValueError("AI memory lessons must contain objects")
+
+    merged_lessons = []
+    for lesson in legacy_lessons + target_lessons:
+        if lesson not in merged_lessons:
+            merged_lessons.append(lesson)
+    merged = dict(legacy_data)
+    merged.update(target_data)
+    merged["lessons"] = merged_lessons
+
+    temp_path = None
+    try:
+        with tempfile.NamedTemporaryFile(
+            mode="w",
+            encoding="utf-8",
+            dir=target.parent,
+            prefix=f".{target.name}.",
+            suffix=".tmp",
+            delete=False,
+        ) as handle:
+            temp_path = Path(handle.name)
+            json.dump(merged, handle, ensure_ascii=False, indent=2)
+            handle.write(chr(10))
+            handle.flush()
+            os.fsync(handle.fileno())
+        os.replace(temp_path, target)
+        temp_path = None
+        legacy.unlink()
+    finally:
+        if temp_path is not None:
+            try:
+                temp_path.unlink(missing_ok=True)
+            except OSError:
+                pass
+
 def _managed_path(name: str, *, root: Path | None, directory: str) -> Path:
     relative = _safe_relative_name(name)
     project_root = Path(root).resolve() if root is not None else Path(__file__).resolve().parent
@@ -129,6 +180,9 @@ def _managed_path(name: str, *, root: Path | None, directory: str) -> Path:
         elif (relative.as_posix() in _MERGEABLE_JSON_OBJECTS
               and legacy.is_file() and target.is_file()):
             _merge_json_object_collision(legacy, target)
+        elif (relative.as_posix() in _MERGEABLE_AI_MEMORY_FILES
+              and legacy.is_file() and target.is_file()):
+            _merge_ai_memory_collision(legacy, target)
         else:
             raise FileExistsError(
                 f"both legacy and canonical paths exist: {legacy} and {target}; "
