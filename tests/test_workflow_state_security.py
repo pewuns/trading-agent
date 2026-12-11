@@ -38,13 +38,17 @@ class WorkflowStateSecurityTests(unittest.TestCase):
 
     def test_workflow_persists_all_managed_state_in_canonical_directories_only(self):
         import re
+        import subprocess
 
         workflow = Path(".github/workflows/agent.yml").read_text(encoding="utf-8")
+        tracked_sources = subprocess.check_output(
+            ["git", "ls-files", "*.py"], text=True
+        ).splitlines()
         managed_names = set()
-        for source_path in Path(".").rglob("*.py"):
-            if "tests" in source_path.parts:
+        for source_name in tracked_sources:
+            if source_name.startswith("tests/"):
                 continue
-            source = source_path.read_text(encoding="utf-8")
+            source = Path(source_name).read_text(encoding="utf-8")
             managed_names.update(
                 re.findall(r"(?:state_path|report_path)\('([^']+)'", source)
             )
