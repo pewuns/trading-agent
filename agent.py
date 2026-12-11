@@ -510,35 +510,27 @@ def http_post_with_retry(url, json_payload=None, headers=None, timeout=25, retri
     return None
 
 
+from data.errors import (
+    append_data_error as _append_data_error,
+    log_missing_api_key_once as _log_missing_api_key_once_impl,
+)
+
+
 def log_data_error(source, name, symbol, reason):
-    """Zapisuje błąd pobierania danych do OSOBNEGO pliku (punkt: priorytet
-    źródeł danych). Każde nieudane pobranie z CryptoCompare, Twelve Data lub
-    Yahoo trafia tutaj z nazwą źródła, rynkiem, symbolem i powodem - żeby
-    dało się później ocenić, które źródło faktycznie zawodzi i jak często,
-    zamiast zgadywać na podstawie samych logów tekstowych."""
-    try:
-        with open(DATA_FETCH_ERRORS_FILE, 'a', encoding='utf-8') as f:
-            f.write(json.dumps({
-                'timestamp': datetime.now(pytz.utc).isoformat(),
-                'source': source,
-                'name': name,
-                'symbol': symbol,
-                'reason': str(reason)[:300],
-            }, ensure_ascii=False) + "\n")
-    except Exception as e:
-        logger.error(f"Nie udało się zapisać do {DATA_FETCH_ERRORS_FILE}: {e}")
-    logger.warning(f"[{source}] Błąd danych dla {name} ({symbol}): {reason}")
+    """Kompatybilny punkt wejścia do strukturalnego logowania błędów danych."""
+    return _append_data_error(
+        DATA_FETCH_ERRORS_FILE, source, name, symbol, reason, logger,
+    )
 
 
 _MISSING_API_KEYS_LOGGED = set()
 
 
 def _log_missing_api_key_once(source, name, symbol, key_name):
-    if key_name in _MISSING_API_KEYS_LOGGED:
-        return
-    logger.warning(f"Brak {key_name}; używam świeżego cache lub fallbacku.")
-    log_data_error(source, name, symbol, f'brak {key_name}')
-    _MISSING_API_KEYS_LOGGED.add(key_name)
+    return _log_missing_api_key_once_impl(
+        _MISSING_API_KEYS_LOGGED, source, name, symbol, key_name,
+        DATA_FETCH_ERRORS_FILE, logger, log_error=log_data_error,
+    )
 
 
 # ============================================
