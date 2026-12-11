@@ -638,41 +638,18 @@ def log_shadow_comparison(name, production_confidence, production_direction, sha
 
 
 def compute_signal_engine_shadow(main_data):
-    """Model-cień (opcja C z rozmowy): niezależny sygnał z proponowanego
-    Signal Engine (Kalman-filtered Supertrend + Smart Trail + RSI/Volume -
-    patrz signal_engine.py) liczony na tych samych świecach 1h co
-    produkcyjny scoring, żeby porównanie było miarodajne. Logowany obok
-    compute_shadow_score w log_shadow_comparison - NIE wpływa na to, co
-    faktycznie jest wysyłane na Telegram.
-
-    Wymaga pandas (patrz requirements.txt) i signal_engine.py w repo. Jeśli
-    któregoś brakuje, zwraca None po zalogowaniu tego RAZ (SIGNAL_ENGINE_AVAILABLE),
-    nie za każdy rynek/cykl - nie chcemy zaśmiecać logów tym samym błędem
-    setki razy dziennie."""
+    """Kompatybilny adapter do niezależnego, obserwacyjnego Signal Engine."""
     if not SIGNAL_ENGINE_AVAILABLE:
         return None
-    prices = main_data.get('prices') or []
-    # Za mało świec na sensowną konwergencję Kalmana/ATR(10)/Supertrend/
-    # RSI(14)/średniej wolumenu(20) - poniżej tego zwracalibyśmy szum, nie sygnał.
-    if len(prices) < 30:
-        return None
-    try:
-        df = pd.DataFrame({
-            'close': prices,
-            'high': main_data.get('highs') or prices,
-            'low': main_data.get('lows') or prices,
-            'volume': main_data.get('volumes') or [0] * len(prices),
-        })
-        sig_df = signal_engine.generate_signals(df)
-        last_sig = sig_df['signal'].iloc[-1]
-        if not isinstance(last_sig, str):
-            return {'direction': None, 'tier': None}
-        direction = 'LONG' if last_sig.startswith('BUY') else 'SHORT'
-        tier = 'strong' if last_sig.endswith('+') else 'normal'
-        return {'direction': direction, 'tier': tier}
-    except Exception as e:
-        logger.warning(f"Signal Engine (model-cień) zwrócił błąd: {e}")
-        return None
+    from ai.signal_engine_shadow import (
+        compute_signal_engine_shadow as _compute_signal_engine_shadow,
+    )
+    return _compute_signal_engine_shadow(
+        main_data,
+        pandas_module=pd,
+        signal_engine_module=signal_engine,
+        logger=logger,
+    )
 
 
 def log_near_miss(name, stage, reason, long_conf=None, short_conf=None, direction=None,
