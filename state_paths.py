@@ -154,7 +154,7 @@ def _merge_ai_memory_collision(legacy: Path, target: Path) -> None:
         ) as handle:
             temp_path = Path(handle.name)
             json.dump(merged, handle, ensure_ascii=False, indent=2)
-            handle.write("\\n")
+            handle.write(chr(10))
             handle.flush()
             os.fsync(handle.fileno())
         os.replace(temp_path, target)
