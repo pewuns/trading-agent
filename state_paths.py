@@ -6,6 +6,7 @@ as an error rather than silently overwriting either copy.
 from __future__ import annotations
 
 import json
+import math
 import os
 import tempfile
 from pathlib import Path, PurePosixPath
@@ -201,7 +202,6 @@ def _merge_timeframe_weights_collision(legacy: Path, target: Path) -> None:
                 raise ValueError("timeframe update counts must be non-negative")
         return value
 
-    import math
     legacy_weights = validate_map(legacy_data, "weights", (int, float))
     target_weights = validate_map(target_data, "weights", (int, float))
     legacy_counts = validate_map(legacy_data, "update_counts", int)
@@ -270,7 +270,7 @@ def _merge_timeframe_weights_collision(legacy: Path, target: Path) -> None:
         ) as handle:
             temp_path = Path(handle.name)
             json.dump(merged, handle, ensure_ascii=False, indent=2)
-            handle.write("\\n")
+            handle.write(chr(10))
             handle.flush()
             os.fsync(handle.fileno())
         os.replace(temp_path, target)
