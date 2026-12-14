@@ -7,7 +7,13 @@ strategy interface migration is complete.
 
 from __future__ import annotations
 
+from dataclasses import dataclass
 from typing import Any, Mapping
+
+from strategies.interface import (
+    Direction, ExitAction, ExitDecision, MarketSnapshot, PositionPlan,
+    PositionState, StrategyContext, StrategySignal,
+)
 
 
 def patterns_directional_bias(patterns):
@@ -134,3 +140,149 @@ def calculate_current_strategy_scores(
         'chart_ai_sentiment': chart_ai_sentiment,
         'chart_ai_impact': chart_ai_impact,
     }
+
+
+
+@dataclass(frozen=True)
+class CurrentStrategyEvaluation:
+    """Inspectable result of the legacy strategy's deterministic decision stage."""
+
+    signal: StrategySignal | None
+    score_result: Mapping[str, Any]
+    rejection_stage: str | None = None
+    rejection_reason: str | None = None
+    threshold: float = 0.0
+    stop_distance: float | None = None
+    target_distance: float | None = None
+    spread_abs: float | None = None
+
+
+class CurrentStrategy:
+    """Adapter for the existing MTF strategy behind the shared strategy contract.
+
+    Market data, AI calls, learning-state persistence, notifications and
+    portfolio sizing remain outside this class. Its evaluation is deterministic
+    for a supplied snapshot/context and preserves the legacy score and entry
+    gates. The live agent can inspect rejection details for its near-miss log.
+    """
+
+    strategy_id = "current_mtf_v1"
+
+    def __init__(self, *, entry_validator, spread_filter):
+        self._entry_validator = entry_validator
+        self._spread_filter = spread_filter
+
+    def evaluate(
+        self, snapshot: MarketSnapshot, context: StrategyContext
+    ) -> CurrentStrategyEvaluation:
+        inputs = snapshot.context
+        parameters = context.parameters
+        indicators = dict(snapshot.indicators)
+        score_result = calculate_current_strategy_scores(
+            indicators=indicators,
+            combined=inputs["combined"],
+            regime=inputs["regime"],
+            divergences=inputs.get("divergences", ()),
+            news_analysis=inputs.get("news_analysis"),
+            macro_analysis=inputs.get("macro_analysis"),
+            chart_ai_analysis=inputs.get("chart_ai_analysis"),
+            features=inputs.get("features", {}),
+            feature_weights=inputs.get("feature_weights"),
+            support_resistance_direction=inputs.get("support_resistance_direction"),
+            total_score_points=parameters.get("total_score_points", 10.0),
+            mtf_bullish_threshold=parameters.get("mtf_bullish_threshold", 0.55),
+            mtf_bearish_threshold=parameters.get("mtf_bearish_threshold", 0.45),
+            chart_ai_min_confidence=parameters.get("chart_ai_min_confidence", 0.5),
+        )
+        threshold = float(parameters["confidence_threshold"])
+        confidence = float(score_result["confidence"])
+        if confidence < threshold:
+            return CurrentStrategyEvaluation(
+                None, score_result, "scored", "ponizej progu", threshold
+            )
+
+        direction = (
+            Direction.LONG if score_result["direction"] == "LONG" else Direction.SHORT
+        )
+        if not self._entry_validator(
+            score_result["direction"], snapshot.price,
+            indicators.get("sma20"), indicators.get("atr"), indicators.get("rsi"),
+            inputs.get("entry_opens", ()), inputs.get("entry_closes", ()),
+        ):
+            return CurrentStrategyEvaluation(
+                None, score_result, "filtered_entry",
+                "brak potwierdzonego retestu/korekty lub cena zbyt daleko od SMA20",
+                threshold,
+            )
+
+        atr = float(indicators["atr"])
+        stop_distance = float(parameters.get("stop_atr_multiplier", 1.5)) * atr
+        target_distance = float(parameters.get("take_profit_atr_multiplier", 2.5)) * atr
+        spread_fraction = parameters.get("spread_fraction")
+        spread_abs = (
+            float(spread_fraction) * snapshot.price
+            if spread_fraction is not None else None
+        )
+        if spread_abs is not None and not self._spread_filter(
+            stop_distance, target_distance, spread_abs
+        ):
+            reason = (
+                f"stop {stop_distance:.6g} / TP {target_distance:.6g} "
+                f"nie spełnia limitów spreadu {spread_abs!r}"
+            )
+            return CurrentStrategyEvaluation(
+                None, score_result, "filtered_cost", reason, threshold,
+                stop_distance, target_distance, spread_abs,
+            )
+
+        if direction == Direction.LONG:
+            stop_loss = snapshot.price - stop_distance
+            take_profit = snapshot.price + target_distance
+        else:
+            stop_loss = snapshot.price + stop_distance
+            take_profit = snapshot.price - target_distance
+
+        signal = StrategySignal(
+            instrument=snapshot.instrument,
+            strategy_id=self.strategy_id,
+            timestamp=snapshot.timestamp,
+            direction=direction,
+            confidence=confidence,
+            entry=snapshot.price,
+            position_plan=PositionPlan(
+                stop_loss=stop_loss,
+                take_profit=take_profit,
+                risk_fraction=context.risk_fraction,
+            ),
+            metadata={
+                "long_score": score_result["long_score"],
+                "short_score": score_result["short_score"],
+                "long_confidence": score_result["long_confidence"],
+                "short_confidence": score_result["short_confidence"],
+                "model_used": score_result["model_used"],
+                "macro_sentiment": score_result["macro_sentiment"],
+                "chart_ai_sentiment": score_result["chart_ai_sentiment"],
+                "chart_ai_impact": score_result["chart_ai_impact"],
+                "regime": inputs["regime"],
+                "features": inputs.get("features", {}),
+                "threshold_used": threshold,
+            },
+        )
+        return CurrentStrategyEvaluation(
+            signal, score_result, None, None, threshold,
+            stop_distance, target_distance, spread_abs,
+        )
+
+    def generate_signal(
+        self, snapshot: MarketSnapshot, context: StrategyContext
+    ) -> StrategySignal | None:
+        return self.evaluate(snapshot, context).signal
+
+    def manage_position(
+        self, position: PositionState, snapshot: MarketSnapshot,
+        context: StrategyContext,
+    ) -> ExitDecision:
+        # Legacy open-position lifecycle remains in the agent's shared manager.
+        return ExitDecision(
+            ExitAction.HOLD, "legacy_position_lifecycle_managed_externally"
+        )

@@ -17,7 +17,8 @@ from market_intelligence import (is_market_open, should_run_hourly, score_trend_
                                  should_run_morning_report, should_send_alert,
                                  should_force_session_exit, warsaw_day_bounds)
 from strategy_rules import classify_support_resistance_reaction, validate_pullback_entry
-from strategies.current import calculate_current_strategy_scores
+from strategies.current import CurrentStrategy
+from strategies.interface import MarketSnapshot, StrategyContext
 
 from config import (
     AGENT_MODE, RunMode, is_feature_enabled, get_mode_prefix,
@@ -497,6 +498,12 @@ def passes_spread_cost_filters(stop_distance, target_distance, spread_abs):
         stop_distance >= MIN_STOP_SPREAD_MULTIPLE * spread_abs
         and target_distance >= MIN_TP_SPREAD_MULTIPLE * spread_abs
     )
+
+
+CURRENT_STRATEGY = CurrentStrategy(
+    entry_validator=validate_pullback_entry,
+    spread_filter=passes_spread_cost_filters,
+)
 
 
 class AdaptiveThreshold(_AdaptiveThreshold):
@@ -1716,87 +1723,90 @@ def analyze_market(name, market_info, ai_memory, timeframe_weights,
         mtf_sr_frames, datetime.now(pytz.utc).timestamp(), p
     )
 
-    # Legacy strategy scoring is isolated in strategies/current.py. The data
-    # acquisition, filters, logging, learning, sizing and lifecycle remain in
-    # this orchestration function for this behavior-preserving extraction.
+    # Strategy decision logic is delegated to the independent legacy MTF
+    # implementation. Data acquisition, observability, learning and portfolio
+    # sizing remain in this orchestration layer.
     ind['active_sr_direction'] = classify_support_resistance_reaction(ind)
     features = build_feature_vector(
         ind, combined, news_analysis, divergences, macro_analysis, chart_ai_analysis
     )
-    score_result = calculate_current_strategy_scores(
-        indicators=ind, combined=combined, regime=regime, divergences=divergences,
-        news_analysis=news_analysis, macro_analysis=macro_analysis,
-        chart_ai_analysis=chart_ai_analysis, features=features,
-        feature_weights=feature_weights,
-        support_resistance_direction=ind['active_sr_direction'],
-        total_score_points=TOTAL_SCORE_POINTS,
-        mtf_bullish_threshold=MTF_BULLISH_THRESHOLD,
-        mtf_bearish_threshold=MTF_BEARISH_THRESHOLD,
-        chart_ai_min_confidence=CHART_AI_MIN_SCORING_CONFIDENCE,
+    threshold = adaptive_threshold.get_threshold(name) if adaptive_threshold else AdaptiveThreshold.DEFAULT
+    entry_opens = entry_data.get('opens', []) if entry_data else []
+    entry_closes = entry_data.get('prices', []) if entry_data else []
+    strategy_snapshot = MarketSnapshot(
+        instrument=name,
+        timestamp=decision_at,
+        timeframe='15m' if entry_data else '1h',
+        price=p,
+        indicators=ind,
+        context={
+            'combined': combined,
+            'regime': regime,
+            'divergences': divergences,
+            'news_analysis': news_analysis,
+            'macro_analysis': macro_analysis,
+            'chart_ai_analysis': chart_ai_analysis,
+            'features': features,
+            'feature_weights': feature_weights,
+            'support_resistance_direction': ind['active_sr_direction'],
+            'entry_opens': entry_opens,
+            'entry_closes': entry_closes,
+        },
     )
+    strategy_context = StrategyContext(
+        parameters={
+            'confidence_threshold': threshold,
+            'total_score_points': TOTAL_SCORE_POINTS,
+            'mtf_bullish_threshold': MTF_BULLISH_THRESHOLD,
+            'mtf_bearish_threshold': MTF_BEARISH_THRESHOLD,
+            'chart_ai_min_confidence': CHART_AI_MIN_SCORING_CONFIDENCE,
+            'stop_atr_multiplier': STOP_ATR_MULTIPLIER,
+            'take_profit_atr_multiplier': TAKE_PROFIT_ATR_MULTIPLIER,
+            'spread_fraction': spread_value,
+        },
+        risk_fraction=RISK_PER_TRADE_PERCENT / 100.0,
+    )
+    evaluation = CURRENT_STRATEGY.evaluate(strategy_snapshot, strategy_context)
+    score_result = evaluation.score_result
     long_conf = score_result['long_confidence']
     short_conf = score_result['short_confidence']
     model_used = score_result['model_used']
     macro_sentiment = score_result['macro_sentiment']
     chart_ai_sentiment = score_result['chart_ai_sentiment']
     chart_ai_impact = score_result['chart_ai_impact']
+    confidence = max(long_conf, short_conf)
+    direction = score_result['direction']
 
     # --- Punkt C: shadow scoring - logowane zawsze, nigdy nie wpływa na decyzję ---
     shadow_score = compute_shadow_score(ind, combined)
     signal_engine_result = compute_signal_engine_shadow(main_data)
-    log_shadow_comparison(name, max(long_conf, short_conf),
-                           'LONG' if long_conf >= short_conf else 'SHORT', shadow_score,
-                           signal_engine_result)
+    log_shadow_comparison(name, confidence, direction, shadow_score, signal_engine_result)
 
-    # --- Punkt B: próg pewności skalibrowany per rynek (domyślnie AdaptiveThreshold.DEFAULT) ---
-    threshold = adaptive_threshold.get_threshold(name) if adaptive_threshold else AdaptiveThreshold.DEFAULT
-    confidence_for_log = max(long_conf, short_conf)
-    direction_for_log = 'LONG' if long_conf >= short_conf else 'SHORT'
-
-    if confidence_for_log < threshold:
+    if evaluation.signal is None:
         log_near_miss(
-            name, stage='scored', reason='ponizej progu',
-            long_conf=long_conf, short_conf=short_conf, direction=direction_for_log,
-            confidence=confidence_for_log, threshold=threshold, entry=p, atr=ind['atr'],
-            features=features, price_source=price_source, regime=regime,
+            name,
+            stage=evaluation.rejection_stage,
+            reason=evaluation.rejection_reason,
+            long_conf=long_conf,
+            short_conf=short_conf,
+            direction=direction,
+            confidence=confidence,
+            threshold=threshold,
+            entry=p,
+            atr=ind['atr'],
+            features=features,
+            price_source=price_source,
+            regime=regime,
             tracker=near_miss_tracker,
         )
         return None
 
-    direction = 'LONG' if long_conf >= short_conf else 'SHORT'
-    confidence = max(long_conf, short_conf)
-    entry_opens = entry_data.get('opens', []) if entry_data else []
-    entry_closes = entry_data.get('prices', []) if entry_data else []
-    if not validate_pullback_entry(
-        direction, p, ind.get('sma20'), ind.get('atr'), ind.get('rsi'),
-        entry_opens, entry_closes,
-    ):
-        log_near_miss(
-            name, stage='filtered_entry',
-            reason='brak potwierdzonego retestu/korekty lub cena zbyt daleko od SMA20',
-            direction=direction, confidence=confidence, threshold=threshold,
-            entry=p, atr=ind['atr'], features=features,
-            price_source=price_source, regime=regime,
-            tracker=near_miss_tracker,
-        )
-        return None
-
-    stop_distance = STOP_ATR_MULTIPLIER * ind['atr']
-    target_distance = TAKE_PROFIT_ATR_MULTIPLIER * ind['atr']
-    spread_abs = spread_value * p if spread_value is not None else None
-    if spread_abs is not None and not passes_spread_cost_filters(stop_distance, target_distance, spread_abs):
-        log_near_miss(
-            name, stage='filtered_cost',
-            reason=(
-                f"stop {stop_distance:.6g} / TP {target_distance:.6g} "
-                f"nie spełnia limitów spreadu {spread_abs!r}"
-            ),
-            direction=direction, confidence=confidence, threshold=threshold,
-            entry=p, atr=ind['atr'], features=features,
-            price_source=price_source, regime=regime,
-            tracker=near_miss_tracker,
-        )
-        return None
+    strategy_signal = evaluation.signal
+    direction = strategy_signal.direction.value
+    confidence = strategy_signal.confidence
+    stop_distance = evaluation.stop_distance
+    target_distance = evaluation.target_distance
+    spread_abs = evaluation.spread_abs
 
     log_near_miss(
         name, stage='scored', reason='kwalifikuje_sie',
@@ -1806,8 +1816,8 @@ def analyze_market(name, market_info, ai_memory, timeframe_weights,
         tracker=near_miss_tracker,
     )
 
-    stop_loss = p - stop_distance if direction == 'LONG' else p + stop_distance
-    take_profit = p + target_distance if direction == 'LONG' else p - target_distance
+    stop_loss = strategy_signal.position_plan.stop_loss
+    take_profit = strategy_signal.position_plan.take_profit
 
     position_size, risk_amount, sizing_method = calculate_position_size_kelly(
         confidence, performance_stats, p, stop_loss, market=name
