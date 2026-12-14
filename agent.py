@@ -1763,20 +1763,19 @@ def analyze_market(name, market_info, ai_memory, timeframe_weights,
         entry_closes=entry_closes,
     )
     features = strategy_snapshot.features
-    strategy_context = StrategyContext(
-        parameters={
-            'confidence_threshold': threshold,
-            'total_score_points': TOTAL_SCORE_POINTS,
-            'mtf_bullish_threshold': MTF_BULLISH_THRESHOLD,
-            'mtf_bearish_threshold': MTF_BEARISH_THRESHOLD,
-            'chart_ai_min_confidence': CHART_AI_MIN_SCORING_CONFIDENCE,
-            'stop_atr_multiplier': STOP_ATR_MULTIPLIER,
-            'take_profit_atr_multiplier': TAKE_PROFIT_ATR_MULTIPLIER,
-            'spread_fraction': spread_value,
-        },
+    strategy = STRATEGY_REGISTRY.resolve(name)
+    strategy_context = strategy.build_context(
+        confidence_threshold=threshold,
+        total_score_points=TOTAL_SCORE_POINTS,
+        mtf_bullish_threshold=MTF_BULLISH_THRESHOLD,
+        mtf_bearish_threshold=MTF_BEARISH_THRESHOLD,
+        chart_ai_min_confidence=CHART_AI_MIN_SCORING_CONFIDENCE,
+        stop_atr_multiplier=STOP_ATR_MULTIPLIER,
+        take_profit_atr_multiplier=TAKE_PROFIT_ATR_MULTIPLIER,
+        spread_fraction=spread_value,
         risk_fraction=RISK_PER_TRADE_PERCENT / 100.0,
     )
-    evaluation = STRATEGY_REGISTRY.resolve(name).evaluate(strategy_snapshot, strategy_context)
+    evaluation = strategy.evaluate(strategy_snapshot, strategy_context)
     score_result = evaluation.score_result
     long_conf = score_result['long_confidence']
     short_conf = score_result['short_confidence']
