@@ -17,6 +17,19 @@ from strategies.interface import (
 from signals.lifecycle import evaluate_bar
 
 
+def passes_spread_cost_filters(
+    stop_distance, target_distance, spread_abs, *,
+    min_stop_spread_multiple=4.0, min_tp_spread_multiple=3.0,
+):
+    """Apply the incumbent MTF stop/target distance checks against spread."""
+    if spread_abs is None or spread_abs <= 0:
+        return False
+    return (
+        stop_distance >= min_stop_spread_multiple * spread_abs
+        and target_distance >= min_tp_spread_multiple * spread_abs
+    )
+
+
 def patterns_directional_bias(patterns):
     """Return bull/bear/None, counting pattern direction once per candle."""
     has_bull = any('bycz' in p.lower() or 'hossy' in p.lower() for p in patterns)

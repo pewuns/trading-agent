@@ -17,7 +17,7 @@ from market_intelligence import (is_market_open, should_run_hourly, score_trend_
                                  should_run_morning_report, should_send_alert,
                                  should_force_session_exit, warsaw_day_bounds)
 from strategy_rules import classify_support_resistance_reaction, validate_pullback_entry
-from strategies.current import CurrentStrategy
+from strategies.current import CurrentStrategy, passes_spread_cost_filters as _passes_spread_cost_filters
 from strategies.interface import MarketSnapshot, StrategyContext
 from strategies.registry import StrategyRegistry
 
@@ -493,11 +493,13 @@ class FeatureWeights(_FeatureWeights):
 
 
 def passes_spread_cost_filters(stop_distance, target_distance, spread_abs):
-    if spread_abs is None or spread_abs <= 0:
-        return False
-    return (
-        stop_distance >= MIN_STOP_SPREAD_MULTIPLE * spread_abs
-        and target_distance >= MIN_TP_SPREAD_MULTIPLE * spread_abs
+    """Backward-compatible adapter for the strategy-owned spread gate."""
+    return _passes_spread_cost_filters(
+        stop_distance,
+        target_distance,
+        spread_abs,
+        min_stop_spread_multiple=MIN_STOP_SPREAD_MULTIPLE,
+        min_tp_spread_multiple=MIN_TP_SPREAD_MULTIPLE,
     )
 
 
