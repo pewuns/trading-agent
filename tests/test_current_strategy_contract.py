@@ -25,7 +25,7 @@ class CurrentStrategyTests(unittest.TestCase):
         )
         self.context = StrategyContext(parameters={
             "confidence_threshold": 0.60, "total_score_points": 10.0,
-            "stop_atr_multiplier": 1.5, "take_profit_atr_multiplier": 3.0,
+            "stop_atr_multiplier": 1.5, "take_profit_atr_multiplier": 2.5,
         })
         self.strategy = CurrentStrategy(
             entry_validator=lambda *args: True,
