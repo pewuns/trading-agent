@@ -169,9 +169,56 @@ class CurrentStrategy:
 
     strategy_id = "current_mtf_v1"
 
-    def __init__(self, *, entry_validator, spread_filter):
+    def __init__(
+        self, *, entry_validator, spread_filter,
+        feature_builder=None, support_resistance_classifier=None,
+    ):
         self._entry_validator = entry_validator
         self._spread_filter = spread_filter
+        self._feature_builder = feature_builder
+        self._support_resistance_classifier = support_resistance_classifier
+
+    def prepare_snapshot(
+        self, *, instrument, timestamp, timeframe, price, indicators,
+        combined, regime, divergences, news_analysis, macro_analysis,
+        chart_ai_analysis, feature_weights, entry_opens, entry_closes,
+    ) -> MarketSnapshot:
+        """Build the incumbent MTF strategy's derived inputs without I/O.
+
+        Data retrieval and AI analysis are performed by the agent. This method
+        owns only the MTF-specific feature/SR preparation and packages the
+        already acquired entry bars into the shared snapshot contract.
+        """
+        if self._feature_builder is None or self._support_resistance_classifier is None:
+            raise RuntimeError("MTF snapshot preparation dependencies are not configured")
+        indicators["active_sr_direction"] = self._support_resistance_classifier(
+            indicators
+        )
+        features = self._feature_builder(
+            indicators, combined, news_analysis, divergences,
+            macro_analysis, chart_ai_analysis,
+        )
+        return MarketSnapshot(
+            instrument=instrument,
+            timestamp=timestamp,
+            timeframe=timeframe,
+            price=price,
+            indicators=indicators,
+            features=features,
+            context={
+                "combined": combined,
+                "regime": regime,
+                "divergences": divergences,
+                "news_analysis": news_analysis,
+                "macro_analysis": macro_analysis,
+                "chart_ai_analysis": chart_ai_analysis,
+                "features": features,
+                "feature_weights": feature_weights,
+                "support_resistance_direction": indicators["active_sr_direction"],
+                "entry_opens": entry_opens,
+                "entry_closes": entry_closes,
+            },
+        )
 
     def evaluate(
         self, snapshot: MarketSnapshot, context: StrategyContext
