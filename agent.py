@@ -16,7 +16,7 @@ from support_resistance import analyze_mtf_support_resistance
 from market_intelligence import (is_market_open, should_run_hourly, score_trend_candidates,
                                  should_run_morning_report, should_send_alert,
                                  should_force_session_exit, warsaw_day_bounds)
-from strategy_rules import validate_pullback_entry
+from strategy_rules import classify_support_resistance_reaction, validate_pullback_entry
 from strategies.current import CurrentStrategy
 from strategies.interface import MarketSnapshot, StrategyContext
 from strategies.registry import StrategyRegistry
@@ -47,6 +47,7 @@ from data.rate_limits import RateLimitManager, TokenBudgetManager
 from provider_router import ProviderRouter
 from data.request_controls import interval_slot, interval_cache_is_fresh, request_slot_due
 from scoring import determine_trend
+from scoring.features import build_feature_vector
 from data.ohlcv import align_yahoo_ohlcv, resample_ohlcv
 from data.price_cache import load_price_request_cache, save_price_request_cache, cached_price_result
 from data.fetchers import fetch_price_with_fallback
