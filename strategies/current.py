@@ -14,6 +14,7 @@ from strategies.interface import (
     Direction, ExitAction, ExitDecision, MarketSnapshot, PositionPlan,
     PositionState, StrategyContext, StrategySignal,
 )
+from signals.lifecycle import evaluate_bar
 
 
 def patterns_directional_bias(patterns):
@@ -282,7 +283,37 @@ class CurrentStrategy:
         self, position: PositionState, snapshot: MarketSnapshot,
         context: StrategyContext,
     ) -> ExitDecision:
-        # Legacy open-position lifecycle remains in the agent's shared manager.
+        """Apply the legacy per-bar SL/TP rules; forced exits remain external."""
+        indicators = snapshot.indicators
+        bar = {
+            "open": indicators.get("open", snapshot.price),
+            "high": indicators.get("high", snapshot.price),
+            "low": indicators.get("low", snapshot.price),
+        }
+        result = evaluate_bar(
+            {
+                "direction": position.direction.value,
+                "entry": position.entry,
+                "stop_loss": position.stop_loss,
+                "take_profit": position.take_profit,
+            },
+            bar,
+        )
+        if result["outcome"] is None:
+            return ExitDecision(
+                ExitAction.HOLD, "strategy_conditions_intact",
+                metadata={
+                    "adverse_move": result["adverse_move"],
+                    "favorable_move": result["favorable_move"],
+                },
+            )
         return ExitDecision(
-            ExitAction.HOLD, "legacy_position_lifecycle_managed_externally"
+            ExitAction.CLOSE,
+            result["exit_reason"],
+            reference_price=result["exit_price"],
+            metadata={
+                "outcome": result["outcome"],
+                "adverse_move": result["adverse_move"],
+                "favorable_move": result["favorable_move"],
+            },
         )
