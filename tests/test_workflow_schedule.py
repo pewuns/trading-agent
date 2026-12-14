@@ -4,11 +4,11 @@ import unittest
 
 
 class AgentWorkflowScheduleTests(unittest.TestCase):
-    def test_schedule_uses_quarter_hour_cadence_away_from_hour_boundary(self):
+    def test_schedule_uses_standard_quarter_hour_cadence(self):
         workflow = pathlib.Path(".github/workflows/agent.yml").read_text(encoding="utf-8")
         match = re.search(r"^\s*- cron:\s*['\"]([^'\"]+)['\"]", workflow, re.MULTILINE)
         self.assertIsNotNone(match, "agent workflow must define a schedule")
-        self.assertEqual(match.group(1), "7,22,37,52 * * * *")
+        self.assertEqual(match.group(1), "*/15 * * * *")
 
     def test_manual_dispatch_remains_available(self):
         workflow = pathlib.Path(".github/workflows/agent.yml").read_text(encoding="utf-8")
