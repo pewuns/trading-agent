@@ -16,7 +16,7 @@ from support_resistance import analyze_mtf_support_resistance
 from market_intelligence import (is_market_open, should_run_hourly, score_trend_candidates,
                                  should_run_morning_report, should_send_alert,
                                  should_force_session_exit, warsaw_day_bounds)
-from strategy_rules import classify_support_resistance_reaction, validate_pullback_entry
+from strategy_rules import validate_pullback_entry
 from strategies.current import CurrentStrategy
 from strategies.interface import MarketSnapshot, StrategyContext
 from strategies.registry import StrategyRegistry
@@ -47,7 +47,6 @@ from data.rate_limits import RateLimitManager, TokenBudgetManager
 from provider_router import ProviderRouter
 from data.request_controls import interval_slot, interval_cache_is_fresh, request_slot_due
 from scoring import determine_trend
-from scoring.features import build_feature_vector
 from data.ohlcv import align_yahoo_ohlcv, resample_ohlcv
 from data.price_cache import load_price_request_cache, save_price_request_cache, cached_price_result
 from data.fetchers import fetch_price_with_fallback
@@ -505,6 +504,8 @@ def _new_current_strategy():
     return CurrentStrategy(
         entry_validator=validate_pullback_entry,
         spread_filter=passes_spread_cost_filters,
+        feature_builder=build_feature_vector,
+        support_resistance_classifier=classify_support_resistance_reaction,
     )
 
 
@@ -1740,33 +1741,27 @@ def analyze_market(name, market_info, ai_memory, timeframe_weights,
     # Strategy decision logic is delegated to the independent legacy MTF
     # implementation. Data acquisition, observability, learning and portfolio
     # sizing remain in this orchestration layer.
-    ind['active_sr_direction'] = classify_support_resistance_reaction(ind)
-    features = build_feature_vector(
-        ind, combined, news_analysis, divergences, macro_analysis, chart_ai_analysis
-    )
+    features = None
     threshold = adaptive_threshold.get_threshold(name) if adaptive_threshold else AdaptiveThreshold.DEFAULT
     entry_opens = entry_data.get('opens', []) if entry_data else []
     entry_closes = entry_data.get('prices', []) if entry_data else []
-    strategy_snapshot = MarketSnapshot(
+    strategy_snapshot = STRATEGY_REGISTRY.resolve(name).prepare_snapshot(
         instrument=name,
         timestamp=decision_at,
         timeframe='15m' if entry_data else '1h',
         price=p,
         indicators=ind,
-        context={
-            'combined': combined,
-            'regime': regime,
-            'divergences': divergences,
-            'news_analysis': news_analysis,
-            'macro_analysis': macro_analysis,
-            'chart_ai_analysis': chart_ai_analysis,
-            'features': features,
-            'feature_weights': feature_weights,
-            'support_resistance_direction': ind['active_sr_direction'],
-            'entry_opens': entry_opens,
-            'entry_closes': entry_closes,
-        },
+        combined=combined,
+        regime=regime,
+        divergences=divergences,
+        news_analysis=news_analysis,
+        macro_analysis=macro_analysis,
+        chart_ai_analysis=chart_ai_analysis,
+        feature_weights=feature_weights,
+        entry_opens=entry_opens,
+        entry_closes=entry_closes,
     )
+    features = strategy_snapshot.features
     strategy_context = StrategyContext(
         parameters={
             'confidence_threshold': threshold,
