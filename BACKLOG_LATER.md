@@ -184,3 +184,17 @@ Lista kontrolna rzeczy celowo odłożonych na późniejszy etap. Nie traktować 
 - [x] Run and inspect the complete refreshed six-market H1 and M15 regime-selector reports before any promotion (Stage 5 run #41; findings recorded below).
 - [ ] Calibrate execution costs from broker fills; current spread/slippage assumptions prevent research selection from being deployment eligible.
 - [ ] Stage 6 Shadow Mode promotion remains blocked until a stable frozen selection and reliable broker cost data are available; Stage 5 report review is complete, but these prerequisites are not met.
+
+
+## Reliability follow-up — API quotas and scheduled runs (2026-12-14)
+
+Poniższe prace są celowo odłożone; nie zmieniać strategii, selektora, progów Stage 5, routingu AI ani trybu kosztów przy ich realizacji.
+
+- [ ] **Twelve Data retry pacing:** przenieść limitowanie do poziomu każdej próby HTTP, nie tylko przed całym wywołaniem; dobrać bezpieczny odstęp dla limitu Basic 8 credits/min, usunąć podwójny pacing i zachować kompatybilność pozostałych providerów.
+- [ ] **Twelve Data telemetry:** konserwatywnie rejestrować timeouty/RequestException jako potencjalnie zużyte próby; dodać testy regresyjne dla odstępów między retry, aktualizacji last_request_at, limitu 8/min i zachowania HTTP 429.
+- [ ] **GitHub Actions schedule watchdog:** zbadać niezależne monitorowanie brakujących slotów schedule (obecny cron 7,22,37,52 * * * * jest aktywny, ale runy pojawiają się sporadycznie); ewentualny zewnętrzny scheduler/workflow_dispatch rozważyć dopiero po analizie uprawnień, kosztów i ochrony przed równoległymi uruchomieniami.
+- [ ] **CryptoCompare quota:** ustalić rzeczywisty plan i źródło limitu 100 wywołań/miesiąc; zweryfikować, czy klucz jest współdzielony z innym klientem, i dopiero potem zdecydować o limicie lub alternatywnym dostawcy.
+- [ ] **Mistral API availability:** zweryfikować w panelu Mistral tryb subskrypcji/prepaid oraz request rate limit; logi wskazywały x-ratelimit-limit-req-minute: 0, więc sama rotacja klucza nie potwierdza dostępności API.
+- [ ] **Groq fallback:** prześledzić, dlaczego po błędach Mistral nie widać requestów Groq; potwierdzić działanie fallbacku testami i benchmarkiem, bez zmiany Mistral-primary/Groq-fallback przed zebraniem wyników.
+- [ ] **Functional run status:** rozdzielić techniczny status workflow (success) od kompletności funkcjonalnej cyklu; raportować stan degraded przy niedostępności krytycznych providerów lub niekompletnych danych.
+
