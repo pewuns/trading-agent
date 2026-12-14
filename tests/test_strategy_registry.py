@@ -3,6 +3,7 @@ import unittest
 from strategies.current import CurrentStrategy
 from strategies.registry import StrategyRegistry
 from strategies.trend_pullback import TrendPullbackStrategy
+import agent
 
 
 def current_factory():
@@ -50,6 +51,25 @@ class StrategyRegistryTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "unknown strategy"):
             self.registry.with_assignment("DAX", "missing_strategy")
 
+
+
+class LiveInstrumentAssignmentTests(unittest.TestCase):
+    def test_every_configured_live_instrument_remains_on_current_mtf_strategy(self):
+        self.assertEqual(set(agent.STRATEGY_ASSIGNMENTS), set(agent.MARKETS))
+        self.assertTrue(all(
+            strategy_id == "current_mtf_v1"
+            for strategy_id in agent.STRATEGY_ASSIGNMENTS.values()
+        ))
+        self.assertTrue(all(
+            agent.STRATEGY_REGISTRY.strategy_id_for(name) == "current_mtf_v1"
+            for name in agent.MARKETS
+        ))
+
+    def test_live_strategy_instances_are_independent_per_instrument(self):
+        self.assertIsNot(
+            agent.STRATEGY_REGISTRY.resolve("DAX"),
+            agent.STRATEGY_REGISTRY.resolve("EUR/USD"),
+        )
 
 if __name__ == "__main__":
     unittest.main()
