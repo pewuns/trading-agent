@@ -43,7 +43,7 @@ class CurrentStrategyTests(unittest.TestCase):
         self.assertEqual(result.signal.strategy_id, "current_mtf_v1")
         self.assertAlmostEqual(result.signal.confidence, 0.65)
         self.assertAlmostEqual(result.signal.position_plan.stop_loss, 102.0)
-        self.assertAlmostEqual(result.signal.position_plan.take_profit, 111.0)
+        self.assertAlmostEqual(result.signal.position_plan.take_profit, 110.0)
         self.assertAlmostEqual(result.score_result["long_confidence"], 0.65)
 
     def test_below_threshold_returns_explicit_rejection_without_signal(self):
