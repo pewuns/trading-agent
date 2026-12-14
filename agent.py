@@ -109,6 +109,7 @@ from reporting.log_rotation import (
     write_rotation_summaries,
     rotate_jsonl_log as _rotate_jsonl_log,
 )
+from reporting.log_maintenance import maintain_runtime_logs as _maintain_runtime_logs
 from scoring.filters import check_extreme_volatility, check_liquidity
 from signals.portfolio import (
     apply_cluster_limits as _apply_signal_cluster_limits,
@@ -777,46 +778,20 @@ def rotate_jsonl_log(file_path, days_to_keep=30, max_summary_days=365):
 
 
 def maintain_runtime_logs():
-    """Run log retention once daily, independent of market hours or weekends."""
-    today = datetime.now(pytz.utc).date().isoformat()
-    try:
-        with open(LOG_MAINTENANCE_STATE_FILE, 'r', encoding='utf-8') as f:
-            if json.load(f).get('last_maintenance_date') == today:
-                return
-    except FileNotFoundError:
-        pass
-    except (OSError, json.JSONDecodeError, AttributeError) as e:
-        logger.warning(f"Nie udało się odczytać {LOG_MAINTENANCE_STATE_FILE}: {e}")
-
-    log_files = (
-        NEAR_MISS_LOG_FILE,
-        SHADOW_NEAR_MISS_LOG_FILE,
-        DATA_FETCH_ERRORS_FILE,
-        SHADOW_LOG_FILE,
-        MARKET_ANALYSIS_HISTORY_FILE,
-        VISION_FORECASTS_FILE,
+    """Compatibility adapter for daily runtime log retention."""
+    return _maintain_runtime_logs(
+        state_file=LOG_MAINTENANCE_STATE_FILE,
+        log_files=(
+            NEAR_MISS_LOG_FILE,
+            SHADOW_NEAR_MISS_LOG_FILE,
+            DATA_FETCH_ERRORS_FILE,
+            SHADOW_LOG_FILE,
+            MARKET_ANALYSIS_HISTORY_FILE,
+            VISION_FORECASTS_FILE,
+        ),
+        rotate_log=rotate_jsonl_log,
+        logger=logger,
     )
-    if not all(rotate_jsonl_log(path, days_to_keep=30, max_summary_days=365)
-               for path in log_files):
-        return
-
-    temp_path = None
-    try:
-        with tempfile.NamedTemporaryFile(
-            mode='w', encoding='utf-8', dir=os.path.dirname(os.path.abspath(LOG_MAINTENANCE_STATE_FILE)),
-            prefix='.log-maintenance-', suffix='.tmp', delete=False,
-        ) as f:
-            temp_path = f.name
-            json.dump({'last_maintenance_date': today}, f, separators=(',', ':'))
-            f.flush()
-            os.fsync(f.fileno())
-        os.replace(temp_path, LOG_MAINTENANCE_STATE_FILE)
-    except OSError as e:
-        logger.error(f"Nie udało się zapisać {LOG_MAINTENANCE_STATE_FILE}: {e}")
-        if temp_path and os.path.exists(temp_path):
-            os.unlink(temp_path)
-
-
 
 
 def is_weekend():
