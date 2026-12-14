@@ -19,6 +19,7 @@ from market_intelligence import (is_market_open, should_run_hourly, score_trend_
 from strategy_rules import classify_support_resistance_reaction, validate_pullback_entry
 from strategies.current import CurrentStrategy
 from strategies.interface import MarketSnapshot, StrategyContext
+from strategies.registry import StrategyRegistry
 
 from config import (
     AGENT_MODE, RunMode, is_feature_enabled, get_mode_prefix,
@@ -500,9 +501,22 @@ def passes_spread_cost_filters(stop_distance, target_distance, spread_abs):
     )
 
 
-CURRENT_STRATEGY = CurrentStrategy(
-    entry_validator=validate_pullback_entry,
-    spread_filter=passes_spread_cost_filters,
+def _new_current_strategy():
+    return CurrentStrategy(
+        entry_validator=validate_pullback_entry,
+        spread_filter=passes_spread_cost_filters,
+    )
+
+
+# Explicit per-instrument assignments. They all remain on the incumbent MTF
+# strategy for now; future research can change one instrument without changing
+# any other instrument's assignment or strategy instance.
+STRATEGY_ASSIGNMENTS = {
+    instrument: 'current_mtf_v1' for instrument in MARKETS
+}
+STRATEGY_REGISTRY = StrategyRegistry(
+    strategy_factories={'current_mtf_v1': _new_current_strategy},
+    assignments=STRATEGY_ASSIGNMENTS,
 )
 
 
@@ -1766,7 +1780,7 @@ def analyze_market(name, market_info, ai_memory, timeframe_weights,
         },
         risk_fraction=RISK_PER_TRADE_PERCENT / 100.0,
     )
-    evaluation = CURRENT_STRATEGY.evaluate(strategy_snapshot, strategy_context)
+    evaluation = STRATEGY_REGISTRY.resolve(name).evaluate(strategy_snapshot, strategy_context)
     score_result = evaluation.score_result
     long_conf = score_result['long_confidence']
     short_conf = score_result['short_confidence']
