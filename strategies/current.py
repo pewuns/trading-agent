@@ -171,7 +171,7 @@ class CurrentStrategy:
 
     def __init__(
         self, *, entry_validator, spread_filter,
-        feature_builder, support_resistance_classifier,
+        feature_builder=None, support_resistance_classifier=None,
     ):
         self._entry_validator = entry_validator
         self._spread_filter = spread_filter
@@ -189,6 +189,8 @@ class CurrentStrategy:
         owns only the MTF-specific feature/SR preparation and packages the
         already acquired entry bars into the shared snapshot contract.
         """
+        if self._feature_builder is None or self._support_resistance_classifier is None:
+            raise RuntimeError("MTF snapshot preparation dependencies are not configured")
         indicators["active_sr_direction"] = self._support_resistance_classifier(
             indicators
         )
