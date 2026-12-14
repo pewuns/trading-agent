@@ -220,6 +220,31 @@ class CurrentStrategy:
             },
         )
 
+    def build_context(
+        self, *, confidence_threshold, total_score_points,
+        mtf_bullish_threshold, mtf_bearish_threshold,
+        chart_ai_min_confidence, stop_atr_multiplier,
+        take_profit_atr_multiplier, spread_fraction, risk_fraction,
+    ) -> StrategyContext:
+        """Package incumbent MTF policy inputs without changing their values.
+
+        The agent remains responsible for obtaining adaptive thresholds,
+        observed spread and the shared portfolio risk fraction.
+        """
+        return StrategyContext(
+            parameters={
+                "confidence_threshold": confidence_threshold,
+                "total_score_points": total_score_points,
+                "mtf_bullish_threshold": mtf_bullish_threshold,
+                "mtf_bearish_threshold": mtf_bearish_threshold,
+                "chart_ai_min_confidence": chart_ai_min_confidence,
+                "stop_atr_multiplier": stop_atr_multiplier,
+                "take_profit_atr_multiplier": take_profit_atr_multiplier,
+                "spread_fraction": spread_fraction,
+            },
+            risk_fraction=risk_fraction,
+        )
+
     def evaluate(
         self, snapshot: MarketSnapshot, context: StrategyContext
     ) -> CurrentStrategyEvaluation:
