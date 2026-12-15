@@ -9,7 +9,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 from math import isfinite
-from typing import Any, Mapping
+from typing import Any, Mapping, Protocol, runtime_checkable
 
 from strategies.interface import (
     Direction, ExitAction, ExitDecision, MarketSnapshot, PositionPlan,
@@ -225,6 +225,26 @@ class CurrentStrategyEvaluation:
     stop_distance: float | None = None
     target_distance: float | None = None
     spread_abs: float | None = None
+
+
+@runtime_checkable
+class CurrentStrategyRuntime(Protocol):
+    """Live-agent adapter contract layered on top of the shared Strategy API.
+
+    These preparation/evaluation methods are intentionally specific to the
+    incumbent MTF orchestration. Candidate strategies implement only the
+    portable generate_signal/manage_position contract.
+    """
+
+    strategy_id: str
+
+    def prepare_snapshot(self, **kwargs: Any) -> MarketSnapshot: ...
+
+    def build_context(self, **kwargs: Any) -> StrategyContext: ...
+
+    def evaluate(
+        self, snapshot: MarketSnapshot, context: StrategyContext
+    ) -> CurrentStrategyEvaluation: ...
 
 
 class CurrentStrategy:
