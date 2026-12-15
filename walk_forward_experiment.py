@@ -15,7 +15,7 @@ from pathlib import Path
 import agent as tb
 from support_resistance import analyze_support_resistance, analyze_mtf_support_resistance
 from backtest_engine import chronological_walk_forward_splits, align_timeframes_at
-from strategy_rules import validate_pullback_entry
+from strategies.current import validate_pullback_entry
 
 DEFAULT_MARKETS = ['EUR/USD', 'S&P500', 'DAX', 'GOLD', 'BITCOIN', 'ETHEREUM']
 DEFAULT_THRESHOLDS = [0.52, 0.55, 0.58, 0.62, 0.66]
