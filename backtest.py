@@ -376,7 +376,7 @@ def run_portfolio_backtest(quote_bars, market, *, threshold=0.60, lookback=60,
     costs. The legacy XTB cost snapshot is available only with cost_mode='included'.
     """
     from backtest_engine import simulate_portfolio
-    from strategy_rules import validate_pullback_entry
+    from strategies.current import validate_pullback_entry
 
     if not quote_bars:
         raise ValueError('quote_bars must not be empty')
