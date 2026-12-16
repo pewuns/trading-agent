@@ -145,6 +145,7 @@ class SignalManager:
                 last_evaluated = bar_close_time
                 any_update = True
 
+                strategy_decision_event = None
                 if bar_result['outcome'] is not None:
                     # The execution guard remains authoritative: SL wins ties,
                     # and gap fills continue to use the established OHLC rules.
@@ -203,6 +204,12 @@ class SignalManager:
                             risk_fraction=float(sig.get('risk_fraction') or 0.01),
                         )
                         decision = strategy.manage_position(position, snapshot, context)
+                        strategy_decision_event = {
+                            'action': decision.action,
+                            'reason': decision.reason,
+                            'reference_price': decision.reference_price,
+                            'metadata': decision.metadata,
+                        }
                         if 'strategy_number' not in sig:
                             sig['strategy_number'] = getattr(strategy, 'strategy_number', None)
                         if decision.action == ExitAction.CLOSE:
@@ -221,6 +228,22 @@ class SignalManager:
                             exit_bar_timestamp = bar['timestamp'].isoformat()
                             exit_at = bar_close_time
 
+                from signals.strategy_telemetry import (
+                    append_strategy_event, build_position_bar_event,
+                )
+                bar_event = build_position_bar_event(
+                    signal=sig,
+                    bar=bar,
+                    bar_close_time=bar_close_time,
+                    bracket_result=bar_result,
+                    strategy_decision=strategy_decision_event,
+                    bars_held=bars_held + 1,
+                    mae_percent=sig.get('mae_percent', 0.0),
+                    mfe_percent=sig.get('mfe_percent', 0.0),
+                )
+                append_strategy_event(
+                    self.runtime.strategy_telemetry_file, bar_event, self.runtime.logger
+                )
                 bars_held += 1
                 sig['bars_held'] = bars_held
                 if outcome is not None:
@@ -259,6 +282,25 @@ class SignalManager:
             if exit_bar_timestamp:
                 sig['exit_bar_timestamp'] = exit_bar_timestamp
             sig.update(trade_result)
+            from signals.strategy_telemetry import (
+                append_strategy_event, build_position_closed_event,
+            )
+            close_source = (
+                'forced' if sig.get('exit_reason') in ('session_end', 'max_age')
+                else 'strategy' if sig.get('strategy_exit_metadata') is not None
+                else 'bracket'
+            )
+            closed_event = build_position_closed_event(
+                signal=sig,
+                outcome=outcome,
+                exit_price=exit_price,
+                exit_at=exit_at,
+                trade_result=trade_result,
+                close_source=close_source,
+            )
+            append_strategy_event(
+                self.runtime.strategy_telemetry_file, closed_event, self.runtime.logger
+            )
 
             ledger_path = self.runtime.SHADOW_LEARNING_EVENTS_FILE if self.runtime.AGENT_MODE == self.runtime.RunMode.SHADOW else self.runtime.LEARNING_EVENTS_FILE
             ledger = self.runtime.learning_ledger_factory(ledger_path)
