@@ -49,7 +49,7 @@ class StrategyPositionManagementTests(unittest.TestCase):
         created = self.now - timedelta(minutes=30)
         return {
             "signal_id": "position-1",
-            "name": "DAX",
+            "name": "BITCOIN",
             "direction": "LONG",
             "entry": 100.0,
             "stop_loss": 98.5,
@@ -78,7 +78,7 @@ class StrategyPositionManagementTests(unittest.TestCase):
         strategy = RecordingExitStrategy()
         registry = StrategyRegistry(
             strategy_factories={"test_exit_strategy": lambda: strategy},
-            assignments={"DAX": "test_exit_strategy"},
+            assignments={"BITCOIN": "test_exit_strategy"},
         )
         self.manager.signals = {signal["signal_id"]: signal}
         telemetry_path = str(Path(self.temp_dir.name) / "strategy_telemetry.jsonl")
@@ -134,11 +134,11 @@ class StrategyPositionManagementTests(unittest.TestCase):
                 "current_mtf_v1": lambda: RecordingExitStrategy(),
                 "test_exit_strategy": lambda: historical,
             },
-            assignments={"DAX": "current_mtf_v1"},
+            assignments={"BITCOIN": "current_mtf_v1"},
         )
-        resolved = registry.resolve_by_id("DAX", "test_exit_strategy")
+        resolved = registry.resolve_by_id("BITCOIN", "test_exit_strategy")
         self.assertIs(resolved, historical)
-        self.assertIs(registry.resolve_by_id("DAX", "test_exit_strategy"), historical)
+        self.assertIs(registry.resolve_by_id("BITCOIN", "test_exit_strategy"), historical)
 
 
 if __name__ == "__main__":
