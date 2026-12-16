@@ -1,7 +1,7 @@
 # Strategy 1 — replay and event telemetry specification
 
 **Schema:** 1  
-**Status:** implementation in PR #131; evaluation replay and first lifecycle events implemented, extended lifecycle replay remains in validation.  
+**Status:** PR #131 merged; evaluation replay and first lifecycle events are implemented, extended lifecycle replay remains in validation.  
 **Scope:** incumbent strategy 1, current_mtf_v1. This is an observability/research contract, not a trading or execution change.
 
 ## Goals
