@@ -26,6 +26,10 @@ def build_market_snapshot(
     entry_closes,
     feature_builder: Callable,
     support_resistance_classifier: Callable,
+    entry_highs=(),
+    entry_lows=(),
+    timeframe_indicators: Mapping[str, Mapping[str, Any]] | None = None,
+    regime_strength: float | None = None,
 ) -> MarketSnapshot:
     """Package acquired data and derived features; performs no I/O or mutation of strategy state."""
     indicators["active_sr_direction"] = support_resistance_classifier(indicators)
@@ -52,5 +56,12 @@ def build_market_snapshot(
             "support_resistance_direction": indicators["active_sr_direction"],
             "entry_opens": entry_opens,
             "entry_closes": entry_closes,
+            "entry_highs": entry_highs,
+            "entry_lows": entry_lows,
+            "timeframes": {
+                str(name): dict(values)
+                for name, values in (timeframe_indicators or {}).items()
+            },
+            "regime_strength": regime_strength,
         },
     )
