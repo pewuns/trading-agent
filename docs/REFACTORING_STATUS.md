@@ -2,7 +2,7 @@
 
 **Stan na:** 2026-12-16  
 **Repozytorium:** pewuns/trading-agent  
-**Main:** 2e2e51b675645034ba1bfae1c663d51c8753e824  
+**Main przed aktualizacją statusu:** 1d8e250162eecbcd1ce5100973a3bac9345609a4  
 **Aktualny PR:** #131 — deterministyczny replay i telemetry V1.  
 **Zasada:** każda zmiana zachowania wymaga osobnego testu i pełnego CI; refaktoryzacja nie może zmieniać aktywnej strategii nr 1.
 
@@ -24,6 +24,13 @@
    - StrategyRegistry.resolve_by_id() rozwiązuje strategię zapisaną na sygnale, a nie aktualne przypisanie instrumentu. Chroni to już otwarte pozycje przed zmianą mapowania w przyszłości.
    - Nowe sygnały zapisują strategy_id, strategy_number, parametry i metadane strategii; starsze sygnały bez ID używają bieżącego przypisania jako zgodności wstecznej.
    - Forced exits i księgowanie outcome pozostają w SignalManager. Nie przeniesiono I/O ani uczenia do klas strategii.
+
+5. **PR #131 — replay i telemetry strategii nr 1:** MERGED jako 1d8e250162eecbcd1ce5100973a3bac9345609a4. PR CI #793 i post-merge #794 SUCCESS; pełny zestaw 767 testów przeszedł.
+   - Score ma addytywny breakdown wkładów long/short; suma wkładów odtwarza raw score, bez zmiany logiki.
+   - Dodano schema v1 i append-only JSONL: strategy_evaluation, position_bar, position_closed.
+   - Rejestrowane są wejściowe snapshoty, kontekst, parametry, score diagnostics, rejection, strategia nr/ID, source revision, źródło danych i pochodzenie spreadu.
+   - Replay V1 używa zapisanego FeatureWeights prediction oraz weryfikuje strategy ID/number, config hash i source revision.
+   - Telemetry ma osobne pliki dla live i shadow; błędy zapisu nie mogą zmienić decyzji ani lifecycle.
 
 ## Numeracja strategii
 
@@ -50,7 +57,7 @@ Numery są trwałe i chronologiczne według pierwszego pojawienia się niezależ
 - [x] Testy strategii, priorytetu SL, resolve_by_id i parytetu lifecycle.
 - [ ] Wzbogacić snapshot zarządzania pozycji o wymagane wskaźniki dla strategii kandydackich, zanim jakakolwiek strategia nr 2/3 zostanie przypisana produkcyjnie. Obecne wszystkie instrumenty pozostają na nr 1.
 
-## Etap 4 — replay i telemetry V1 (w trakcie PR #131)
+## Etap 4 — replay i telemetry V1 (częściowo zakończony)
 
 Bieżąca implementacja w PR #131:
 - [x] Dodano komponentowy breakdown score (long/short contribution) bez zmiany sumy, confidence, wag ani progów.
@@ -58,7 +65,7 @@ Bieżąca implementacja w PR #131:
 - [x] Zapis wejściowego snapshotu, kontekstu, parametrów, diagnostics, rejection stage/reason, strategii nr/ID, source revision, data source, spread provenance i costs_verified.
 - [x] Zapis per-bar OHLC, bracket evaluation, strategy decision, bars_held, MAE/MFE oraz zamknięcia i R.
 - [x] Replay strategii nr 1 odtwarza zapisany FeatureWeights prediction, nie aktualny, potencjalnie zmieniony stan modelu.
-- [ ] Potwierdzić CI PR #131 i post-merge.
+- [x] Potwierdzono CI PR #131 i post-merge (#793 / #794; 767 testów).
 - [ ] Dodać replay testów pełnego lifecycle z sekwencją wielu świec, SL/TP, forced exit i porównaniem identycznych eventów.
 - [ ] Dodać wersjonowany fingerprint źródeł OHLCV i walidację kompletności danych historycznych; nie oznaczać proxy jako exact_live_v1.
 - [ ] Zweryfikować rozmiar, retencję i koszt zapisu telemetry w długim okresie.
