@@ -588,6 +588,7 @@ class _AgentSignalRuntime:
     _ALIASES = {
         "learning_ledger_factory": "LearningLedger",
         "signal_timeout_hours": "SIGNAL_TIMEOUT_HOURS",
+        "strategy_registry": "STRATEGY_REGISTRY",
     }
 
     def __getattr__(self, name):
@@ -1852,6 +1853,12 @@ def analyze_market(name, market_info, ai_memory, timeframe_weights,
 
     return {
         'name': name,
+        'strategy_id': strategy_signal.strategy_id,
+        'strategy_number': strategy.strategy_number,
+        'strategy_metadata': dict(strategy_signal.metadata),
+        'strategy_parameters': dict(strategy_context.parameters),
+        'risk_fraction': strategy_signal.position_plan.risk_fraction,
+        'timeframe': strategy_snapshot.timeframe,
         'direction': direction,
         'entry': p,
         'stop_loss': stop_loss,
