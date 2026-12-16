@@ -218,15 +218,35 @@ def build_position_closed_event(
         "actual_broker_fill": False,
     })
 
-def replay_current_strategy_event(event: Mapping[str, Any], *, strategy):
+def replay_current_strategy_event(
+    event: Mapping[str, Any], *, strategy, expected_source_revision: str | None = None,
+):
     """Rebuild the V1 snapshot/context and replay using the recorded model prediction."""
     if event.get("schema_version") != SCHEMA_VERSION:
         raise ValueError("unsupported strategy telemetry schema version")
     strategy_meta = event.get("strategy") or {}
     if strategy_meta.get("id") != "current_mtf_v1":
         raise ValueError("exact replay currently supports strategy 1 only")
+    if getattr(strategy, "strategy_id", None) != strategy_meta.get("id"):
+        raise ValueError("replay strategy_id does not match the recorded event")
+    if getattr(strategy, "strategy_number", None) != strategy_meta.get("number"):
+        raise ValueError("replay strategy_number does not match the recorded event")
+    recorded_revision = strategy_meta.get("source_revision")
+    if recorded_revision is not None and expected_source_revision != recorded_revision:
+        raise ValueError("replay source revision does not match the recorded event")
     if event.get("replay_fidelity") != "exact_live_v1":
         raise ValueError("event is incomplete or proxy data; exact replay is not permitted")
+    context_payload = event["strategy_context"]
+    config_payload = {
+        "strategy_id": strategy_meta["id"],
+        "strategy_number": strategy_meta["number"],
+        "strategy_context": context_payload,
+    }
+    config_hash = hashlib.sha256(
+        json.dumps(config_payload, sort_keys=True, separators=(",", ":")).encode("utf-8")
+    ).hexdigest()
+    if config_hash != strategy_meta.get("config_hash"):
+        raise ValueError("recorded strategy configuration fingerprint is invalid")
     snapshot_data = event["snapshot"]
     snapshot = MarketSnapshot(
         instrument=snapshot_data["instrument"],
@@ -237,7 +257,7 @@ def replay_current_strategy_event(event: Mapping[str, Any], *, strategy):
         features=snapshot_data["features"],
         context=snapshot_data["context"],
     )
-    context_data = event["strategy_context"]
+    context_data = context_payload
     context = StrategyContext(
         parameters=context_data["parameters"],
         account_equity=context_data.get("account_equity"),
