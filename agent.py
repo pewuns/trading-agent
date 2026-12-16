@@ -512,8 +512,6 @@ def _new_current_strategy():
     return CurrentStrategy(
         entry_validator=validate_pullback_entry,
         spread_filter=passes_spread_cost_filters,
-        feature_builder=build_feature_vector,
-        support_resistance_classifier=classify_support_resistance_reaction,
     )
 
 
@@ -1761,6 +1759,26 @@ def analyze_market(name, market_info, ai_memory, timeframe_weights,
     threshold = adaptive_threshold.get_threshold(name) if adaptive_threshold else AdaptiveThreshold.DEFAULT
     entry_opens = entry_data.get('opens', []) if entry_data else []
     entry_closes = entry_data.get('prices', []) if entry_data else []
+    # Build compact point-in-time indicators for each closed timeframe.
+    # Raw OHLC frames are intentionally excluded from the strategy contract.
+    timeframe_fields = (
+        'trend', 'price', 'sma20', 'sma50', 'ema20', 'ema50', 'ema200',
+        'rsi', 'atr', 'atr_percent', 'macd_histogram',
+    )
+    timeframe_indicators = {
+        tf_name: {key: frame.get(key) for key in timeframe_fields}
+        for tf_name, frame in timeframe_results.items()
+    }
+    if entry_data:
+        m15_indicators = calculate_base_indicators(entry_data)
+        if m15_indicators:
+            m15_indicators['trend'] = determine_trend(m15_indicators)
+            timeframe_indicators['15m'] = {
+                **{key: m15_indicators.get(key) for key in timeframe_fields},
+                'highs': list(entry_data.get('highs', [])[-5:]),
+                'lows': list(entry_data.get('lows', [])[-5:]),
+            }
+
     # The agent prepares a strategy-neutral snapshot and policy context.
     # Strategy-specific decision logic is invoked only through the shared contract.
     strategy_snapshot = build_market_snapshot(
@@ -1778,6 +1796,10 @@ def analyze_market(name, market_info, ai_memory, timeframe_weights,
         feature_weights=feature_weights,
         entry_opens=entry_opens,
         entry_closes=entry_closes,
+        entry_highs=entry_data.get('highs', [])[-5:] if entry_data else (),
+        entry_lows=entry_data.get('lows', [])[-5:] if entry_data else (),
+        timeframe_indicators=timeframe_indicators,
+        regime_strength=adx_value,
         feature_builder=build_feature_vector,
         support_resistance_classifier=classify_support_resistance_reaction,
     )
