@@ -46,7 +46,19 @@ class StrategyRegistry:
             raise KeyError(f"unknown instrument assignment: {instrument}") from error
 
     def resolve(self, instrument: str) -> Strategy:
-        strategy_id = self.strategy_id_for(instrument)
+        """Resolve the strategy currently assigned to an instrument."""
+        return self.resolve_by_id(instrument, self.strategy_id_for(instrument))
+
+    def resolve_by_id(self, instrument: str, strategy_id: str) -> Strategy:
+        """Resolve a persisted strategy version independently of current assignment.
+
+        Open positions must continue to use the strategy that created them even
+        if a future, explicitly approved registry changes an instrument mapping.
+        """
+        if not instrument:
+            raise ValueError("instrument is required")
+        if strategy_id not in self._factories:
+            raise KeyError(f"unknown strategy: {strategy_id}")
         key = (instrument, strategy_id)
         if key not in self._instances:
             strategy = self._factories[strategy_id]()
