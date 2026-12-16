@@ -39,6 +39,15 @@
    - Wolumen jest przenoszony do aligned bars i telemetry; brak wolumenu pozostaje jawny i oznacza niekompletne dane.
    - Replay pozostaje symulacją lifecycle sygnału, nie odtworzeniem filli brokera; pełne koszty i źródła danych muszą być zweryfikowane osobno.
 
+## Etap 5 — model kosztów strategii nr 4
+
+- [x] Audyt potwierdził, że agent nie wykonuje zleceń i nie pobiera wykonywalnych BID/ASK brokera.
+- [x] Dodano inwentarz `risk/cost_model_v1.json` dla wszystkich 21 instrumentów; nieznane wartości pozostają null, status każdego rynku to `blocked`.
+- [x] Zdefiniowano jednostki round-trip i wymagane źródła spreadu, prowizji, slippage, finansowania oraz FX w `docs/COST_MODEL_V1.md`.
+- [ ] Ustalić brokera/venue, dokładne produkty wykonywane i walutę rachunku.
+- [ ] Zebrać specyfikacje kontraktów i taryfy, następnie dane BID/ASK oraz demo/paper fills dla walidacji poślizgu.
+- [ ] Dopiero po ręcznym zatwierdzeniu per instrument zaimplementować adapter runtime i odblokować shadow-forward. Do tego czasu strategia nr 4 pozostaje fail-closed.
+
 ## Numeracja strategii
 
 | Numer | Kanoniczny plik implementacji | Kod / techniczne ID | Status |
@@ -49,7 +58,7 @@
 | 3 | strategies/strategy_03_mean_reversion_trend.py | MeanReversionTrendM15Strategy.strategy_number = 3; mean_reversion_trend_m15_v1 | Kandydat |
 | 4 | strategies/strategy_04_mtf_confluence_v2.py | MTFConfluenceV2Strategy.strategy_number = 4; mtf_confluence_v2 | Kandydat, factory zarejestrowana, brak przypisań produkcyjnych |
 
-Numery są trwałe i chronologiczne według pierwszego pojawienia się niezależnej logiki. Kolejna nowa strategia otrzyma nr 4; adaptery i interwały nie otrzymują nowych numerów. Nie zmieniać technicznych strategy_id, aby zachować kompatybilność historycznych ledgerów i raportów.
+Numery są trwałe i chronologiczne według pierwszego pojawienia się niezależnej logiki. Kolejna nowa niezależna strategia otrzyma nr 5; adaptery i interwały nie otrzymują nowych numerów. Nie zmieniać technicznych strategy_id, aby zachować kompatybilność historycznych ledgerów i raportów.
 
 ## Etap 2 — domknięcie wspólnego runtime
 
