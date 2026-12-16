@@ -2,7 +2,7 @@
 
 **Stan na:** 2026-12-16  
 **Repozytorium:** pewuns/trading-agent  
-**Main:** d79bf32cff03c124555c3813dc5040114f6d63de  
+**Main:** 2e2e51b675645034ba1bfae1c663d51c8753e824  
 **Aktualny PR:** #131 — deterministyczny replay i telemetry V1.  
 **Zasada:** każda zmiana zachowania wymaga osobnego testu i pełnego CI; refaktoryzacja nie może zmieniać aktywnej strategii nr 1.
 
