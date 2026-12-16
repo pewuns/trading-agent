@@ -1,7 +1,7 @@
 import unittest
 from datetime import datetime, timedelta, timezone
 
-from signals.strategy_telemetry import replay_position_lifecycle
+from signals.strategy_telemetry import build_position_bar_event, replay_position_lifecycle
 from strategies.interface import ExitAction, ExitDecision
 
 
@@ -74,6 +74,22 @@ class FullLifecycleReplayTests(unittest.TestCase):
         result = replay_position_lifecycle(signal(), [missing_volume])
         self.assertFalse(result["data_quality"]["complete"])
         self.assertIn("volume", result["data_quality"]["missing_fields"])
+
+    def test_replays_recorded_position_bar_telemetry_events(self):
+        signal_data = signal()
+        event = build_position_bar_event(
+            signal={"signal_id": "signal-1", "name": "DAX",
+                    "strategy_id": "test_strategy", "strategy_number": 99},
+            bar={"timestamp": bar(0)["timestamp"], "open": 100.0,
+                 "high": 101.0, "low": 99.0, "close": 100.0, "volume": 10.0},
+            bar_close_time=bar(0)["timestamp"] + timedelta(minutes=15),
+            bracket_result={"outcome": None}, strategy_decision=None,
+            bars_held=1, mae_percent=-1.0, mfe_percent=1.0,
+        )
+        result = replay_position_lifecycle(signal_data, [event])
+        self.assertEqual(result["data_quality"]["bar_count"], 1)
+        self.assertTrue(result["data_quality"]["complete"])
+        self.assertEqual(result["events"][0]["bar"]["volume"], 10.0)
 
     def test_forced_timeout_closes_at_explicit_mark_price(self):
         result = replay_position_lifecycle(
