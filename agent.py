@@ -1797,11 +1797,11 @@ def analyze_market(name, market_info, ai_memory, timeframe_weights,
     )
     strategy = STRATEGY_REGISTRY.resolve(name)
     evaluation = strategy.evaluate(strategy_snapshot, strategy_context)
-    from signals.strategy_telemetry import (
-        append_strategy_event, build_strategy_evaluation_event,
-    )
     strategy_event = None
     try:
+        from signals.strategy_telemetry import (
+            append_strategy_event, build_strategy_evaluation_event,
+        )
         strategy_event = build_strategy_evaluation_event(
             snapshot=strategy_snapshot,
             context=strategy_context,
