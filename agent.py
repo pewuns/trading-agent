@@ -23,6 +23,7 @@ from strategies.current import (CurrentStrategy, classify_support_resistance_rea
 from strategies.interface import MarketSnapshot, StrategyContext
 from strategies.snapshot import build_market_snapshot
 from strategies.registry import StrategyRegistry
+from strategies.strategy_04_mtf_confluence_v2 import MTFConfluenceV2Strategy
 
 from config import (
     AGENT_MODE, RunMode, is_feature_enabled, get_mode_prefix,
@@ -515,14 +516,20 @@ def _new_current_strategy():
     )
 
 
-# Explicit per-instrument assignments. They all remain on the incumbent MTF
-# strategy for now; future research can change one instrument without changing
-# any other instrument's assignment or strategy instance.
+def _new_mtf_confluence_v2_strategy():
+    return MTFConfluenceV2Strategy()
+
+
+# Strategy 04 is registered for research/shadow resolution only. No instrument
+# is assigned to it; every live mapping remains on the incumbent strategy 01.
 STRATEGY_ASSIGNMENTS = {
     instrument: 'current_mtf_v1' for instrument in MARKETS
 }
 STRATEGY_REGISTRY = StrategyRegistry(
-    strategy_factories={'current_mtf_v1': _new_current_strategy},
+    strategy_factories={
+        'current_mtf_v1': _new_current_strategy,
+        'mtf_confluence_v2': _new_mtf_confluence_v2_strategy,
+    },
     assignments=STRATEGY_ASSIGNMENTS,
 )
 
@@ -1814,6 +1821,18 @@ def analyze_market(name, market_info, ai_memory, timeframe_weights,
             'stop_atr_multiplier': STOP_ATR_MULTIPLIER,
             'take_profit_atr_multiplier': TAKE_PROFIT_ATR_MULTIPLIER,
             'spread_fraction': spread_value,
+            # Strategy 04 consumes explicit cost inputs and fails closed if any
+            # component or provenance is unavailable/unverified.
+            'spread_round_trip_abs': (
+                float(spread_value) * p if spread_value is not None else None
+            ),
+            'commission_round_trip_abs': market_info.get('commission_round_trip_abs'),
+            'slippage_round_trip_abs': market_info.get('slippage_round_trip_abs'),
+            'financing_horizon_abs': market_info.get('financing_48_bars_abs'),
+            'fx_conversion_rate': market_info.get('account_ccy_conversion_rate'),
+            'spread_source': spread_source if spread_value is not None else None,
+            'cost_model_source': market_info.get('cost_model_source'),
+            'costs_verified': market_info.get('costs_verified') is True,
         },
         risk_fraction=RISK_PER_TRADE_PERCENT / 100.0,
     )
