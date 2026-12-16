@@ -31,7 +31,7 @@ def ohlcv_bars(data):
         return []
     volume_values = data.get('volumes')
     aligned_lengths = [len(timestamps), *(len(data[field]) for field in fields)]
-    if volume_values is not None:
+    if volume_values:
         aligned_lengths.append(len(volume_values))
     count = min(aligned_lengths)
     bars = []
@@ -45,7 +45,7 @@ def ohlcv_bars(data):
                 'close': float(data['prices'][index]),
                 'volume': None,
             }
-            if volume_values is not None:
+            if volume_values:
                 try:
                     volume = float(volume_values[index])
                     if volume >= 0:
