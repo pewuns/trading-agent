@@ -16,8 +16,11 @@ from support_resistance import analyze_mtf_support_resistance
 from market_intelligence import (is_market_open, should_run_hourly, score_trend_candidates,
                                  should_run_morning_report, should_send_alert,
                                  should_force_session_exit, warsaw_day_bounds)
-from strategy_rules import classify_support_resistance_reaction, validate_pullback_entry
-from strategies.current import CurrentStrategy, passes_spread_cost_filters as _passes_spread_cost_filters
+from typing import cast
+
+from strategies.current import (CurrentStrategy, CurrentStrategyRuntime, classify_support_resistance_reaction,
+                                validate_pullback_entry,
+                                passes_spread_cost_filters as _passes_spread_cost_filters)
 from strategies.interface import MarketSnapshot, StrategyContext
 from strategies.registry import StrategyRegistry
 
@@ -1748,7 +1751,10 @@ def analyze_market(name, market_info, ai_memory, timeframe_weights,
     threshold = adaptive_threshold.get_threshold(name) if adaptive_threshold else AdaptiveThreshold.DEFAULT
     entry_opens = entry_data.get('opens', []) if entry_data else []
     entry_closes = entry_data.get('prices', []) if entry_data else []
-    strategy_snapshot = STRATEGY_REGISTRY.resolve(name).prepare_snapshot(
+    # The registry exposes the portable Strategy contract. The production
+    # MTF agent additionally requires its explicitly typed live adapter.
+    strategy = cast(CurrentStrategyRuntime, STRATEGY_REGISTRY.resolve(name))
+    strategy_snapshot = strategy.prepare_snapshot(
         instrument=name,
         timestamp=decision_at,
         timeframe='15m' if entry_data else '1h',
@@ -1765,7 +1771,6 @@ def analyze_market(name, market_info, ai_memory, timeframe_weights,
         entry_closes=entry_closes,
     )
     features = strategy_snapshot.features
-    strategy = STRATEGY_REGISTRY.resolve(name)
     strategy_context = strategy.build_context(
         confidence_threshold=threshold,
         total_score_points=TOTAL_SCORE_POINTS,

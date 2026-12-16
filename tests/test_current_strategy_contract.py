@@ -36,6 +36,14 @@ class CurrentStrategyTests(unittest.TestCase):
         self.assertIsInstance(self.strategy, Strategy)
         self.assertEqual(self.strategy.strategy_id, "current_mtf_v1")
 
+
+    def test_current_strategy_exposes_live_orchestration_contract_separately(self):
+        from strategies.current import CurrentStrategyRuntime
+        from strategies.trend_pullback import TrendPullbackStrategy
+
+        self.assertIsInstance(self.strategy, CurrentStrategyRuntime)
+        self.assertNotIsInstance(TrendPullbackStrategy(), CurrentStrategyRuntime)
+
     def test_valid_long_signal_preserves_legacy_score_and_risk_distances(self):
         result = self.strategy.evaluate(self.snapshot, self.context)
         self.assertIsNone(result.rejection_stage)

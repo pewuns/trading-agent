@@ -2,7 +2,7 @@ import unittest
 from datetime import datetime
 from zoneinfo import ZoneInfo
 
-from strategy_rules import classify_support_resistance_reaction, validate_pullback_entry
+from strategies.current import classify_support_resistance_reaction, validate_pullback_entry
 from market_intelligence import should_force_session_exit, warsaw_day_bounds
 
 
