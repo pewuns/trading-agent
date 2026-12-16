@@ -10,6 +10,7 @@ from strategies.strategy_01_current import calculate_current_strategy_scores
 from signals.strategy_telemetry import (
     SCHEMA_VERSION,
     append_strategy_event,
+    build_position_bar_event,
     build_strategy_evaluation_event,
     replay_current_strategy_event,
 )
@@ -132,6 +133,18 @@ class StrategyReplayTelemetryTests(unittest.TestCase):
             replay_current_strategy_event(
                 event, strategy=self.make_strategy(), expected_source_revision="different-revision"
             )
+
+    def test_position_bar_telemetry_preserves_volume_for_replay(self):
+        event = build_position_bar_event(
+            signal={"signal_id": "s1", "name": "DAX", "strategy_id": "current_mtf_v1",
+                    "strategy_number": 1},
+            bar={"timestamp": "2026-12-16T10:00:00+00:00", "open": 100,
+                 "high": 102, "low": 99, "close": 101, "volume": 1234},
+            bar_close_time="2026-12-16T10:15:00+00:00",
+            bracket_result={"outcome": None}, strategy_decision=None,
+            bars_held=1, mae_percent=-1.0, mfe_percent=2.0,
+        )
+        self.assertEqual(event["bar"]["volume"], 1234)
 
     def test_event_writer_appends_one_valid_jsonl_record(self):
         strategy = self.make_strategy()

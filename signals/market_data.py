@@ -29,17 +29,30 @@ def ohlcv_bars(data):
     fields = ('opens', 'highs', 'lows', 'prices')
     if not timestamps or any(not data.get(field) for field in fields):
         return []
-    count = min(len(timestamps), *(len(data[field]) for field in fields))
+    volume_values = data.get('volumes')
+    aligned_lengths = [len(timestamps), *(len(data[field]) for field in fields)]
+    if volume_values:
+        aligned_lengths.append(len(volume_values))
+    count = min(aligned_lengths)
     bars = []
     for index in range(count):
         try:
-            bars.append({
+            bar = {
                 'timestamp': as_utc_datetime(timestamps[index]),
                 'open': float(data['opens'][index]),
                 'high': float(data['highs'][index]),
                 'low': float(data['lows'][index]),
                 'close': float(data['prices'][index]),
-            })
+                'volume': None,
+            }
+            if volume_values:
+                try:
+                    volume = float(volume_values[index])
+                    if volume >= 0:
+                        bar['volume'] = volume
+                except (TypeError, ValueError, OverflowError):
+                    pass
+            bars.append(bar)
         except (TypeError, ValueError, OverflowError):
             continue
     return bars
