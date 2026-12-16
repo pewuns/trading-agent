@@ -157,6 +157,67 @@ def append_strategy_event(file_path: str, event: Mapping[str, Any], logger) -> b
         return False
 
 
+
+def build_position_bar_event(
+    *, signal, bar, bar_close_time, bracket_result, strategy_decision,
+    bars_held, mae_percent, mfe_percent,
+):
+    """Capture one completed-bar decision without claiming a broker fill."""
+    return json_safe({
+        "schema_version": SCHEMA_VERSION,
+        "event_type": "position_bar",
+        "event_id": uuid.uuid4().hex,
+        "recorded_at": datetime.now(timezone.utc),
+        "signal_id": signal.get("signal_id"),
+        "instrument": signal.get("name"),
+        "strategy": {
+            "number": signal.get("strategy_number"),
+            "id": signal.get("strategy_id"),
+        },
+        "bar_timestamp": bar.get("timestamp"),
+        "bar_close_timestamp": bar_close_time,
+        "timeframe": signal.get("timeframe", "15m"),
+        "bar": {
+            "open": bar.get("open"), "high": bar.get("high"),
+            "low": bar.get("low"), "close": bar.get("close"),
+        },
+        "bracket_evaluation": bracket_result,
+        "strategy_decision": strategy_decision,
+        "bars_held": bars_held,
+        "excursions": {"mae_percent": mae_percent, "mfe_percent": mfe_percent},
+        "execution_mode": "signal_lifecycle_simulation",
+        "actual_broker_fill": False,
+    })
+
+
+def build_position_closed_event(
+    *, signal, outcome, exit_price, exit_at, trade_result, close_source,
+):
+    """Capture the final lifecycle result and explicit execution limitations."""
+    return json_safe({
+        "schema_version": SCHEMA_VERSION,
+        "event_type": "position_closed",
+        "event_id": uuid.uuid4().hex,
+        "recorded_at": datetime.now(timezone.utc),
+        "signal_id": signal.get("signal_id"),
+        "instrument": signal.get("name"),
+        "strategy": {
+            "number": signal.get("strategy_number"),
+            "id": signal.get("strategy_id"),
+        },
+        "outcome": outcome,
+        "exit_reason": signal.get("exit_reason"),
+        "exit_price": exit_price,
+        "exit_at": exit_at,
+        "close_source": close_source,
+        "trade_result": trade_result,
+        "mae_percent": signal.get("mae_percent"),
+        "mfe_percent": signal.get("mfe_percent"),
+        "costs_verified": bool(signal.get("costs_verified", False)),
+        "execution_mode": "signal_lifecycle_simulation",
+        "actual_broker_fill": False,
+    })
+
 def replay_current_strategy_event(event: Mapping[str, Any], *, strategy):
     """Rebuild the V1 snapshot/context and replay using the recorded model prediction."""
     if event.get("schema_version") != SCHEMA_VERSION:
