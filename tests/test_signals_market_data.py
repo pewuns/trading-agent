@@ -36,6 +36,7 @@ class SignalMarketDataHelperTests(unittest.TestCase):
             "highs": [101, 101, 103],
             "lows": [99, 99, 101],
             "prices": [100.5, 100.5, 102.5],
+            "volumes": [500, 600, 700],
         }
 
         bars = ohlcv_bars(data)
@@ -43,6 +44,7 @@ class SignalMarketDataHelperTests(unittest.TestCase):
         self.assertEqual(len(bars), 2)
         self.assertEqual(bars[0]["open"], 100.0)
         self.assertEqual(bars[1]["close"], 102.5)
+        self.assertEqual(bars[0]["volume"], 500.0)
         self.assertEqual(bars[0]["timestamp"].tzinfo, pytz.utc)
 
     def test_ohlcv_bars_returns_empty_when_required_series_missing(self):
@@ -50,6 +52,10 @@ class SignalMarketDataHelperTests(unittest.TestCase):
         self.assertEqual(ohlcv_bars({
             "timestamps": [1], "opens": [1], "highs": [1], "lows": [1]
         }), [])
+        self.assertIsNone(ohlcv_bars({
+            "timestamps": [1], "opens": [1], "highs": [1], "lows": [1],
+            "prices": [1],
+        })[0]["volume"])
 
     def test_interval_duration_seconds_preserves_supported_units(self):
         self.assertEqual(interval_duration_seconds("15m"), 900)
