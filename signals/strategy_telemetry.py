@@ -1,0 +1,185 @@
+"""Versioned, append-only strategy evaluation telemetry and deterministic replay."""
+
+from __future__ import annotations
+
+import hashlib
+import json
+import math
+import os
+import uuid
+from dataclasses import fields, is_dataclass
+from datetime import datetime, timezone
+from enum import Enum
+from pathlib import Path
+from typing import Any, Mapping
+
+from strategies.interface import MarketSnapshot, StrategyContext
+
+SCHEMA_VERSION = 1
+
+
+def json_safe(value: Any):
+    """Convert supported runtime values to strict, deterministic JSON values."""
+    if value is None or isinstance(value, (str, bool, int)):
+        return value
+    if isinstance(value, float):
+        return value if math.isfinite(value) else None
+    if isinstance(value, datetime):
+        return value.isoformat()
+    if isinstance(value, Enum):
+        return json_safe(value.value)
+    if isinstance(value, Path):
+        return str(value)
+    if is_dataclass(value):
+        return {
+            item.name: json_safe(getattr(value, item.name))
+            for item in fields(value)
+        }
+    if isinstance(value, Mapping):
+        return {str(key): json_safe(item) for key, item in value.items()}
+    if isinstance(value, (list, tuple)):
+        return [json_safe(item) for item in value]
+    if isinstance(value, (set, frozenset)):
+        return [json_safe(item) for item in sorted(value, key=repr)]
+    if hasattr(value, "tolist"):
+        return json_safe(value.tolist())
+    if hasattr(value, "item"):
+        return json_safe(value.item())
+    raise TypeError(f"unsupported telemetry value: {type(value).__name__}")
+
+
+def build_strategy_evaluation_event(
+    *,
+    snapshot: MarketSnapshot,
+    context: StrategyContext,
+    evaluation,
+    strategy_number: int,
+    strategy_id: str,
+    data_source: str | None = None,
+    spread_source: str | None = None,
+    spread_value: float | None = None,
+    costs_verified: bool = False,
+    source_revision: str | None = None,
+    recorded_at: datetime | None = None,
+) -> dict[str, Any]:
+    """Capture all point-in-time inputs and outputs required to replay V1."""
+    score_result = evaluation.diagnostics.get("score_result", {})
+    model_prediction = score_result.get("feature_weights_prediction")
+    snapshot_context = {
+        key: value for key, value in snapshot.context.items()
+        if key != "feature_weights"
+    }
+    snapshot_context["feature_weights_prediction"] = model_prediction
+    snapshot_payload = {
+        "instrument": snapshot.instrument,
+        "timestamp": snapshot.timestamp,
+        "timeframe": snapshot.timeframe,
+        "price": snapshot.price,
+        "indicators": snapshot.indicators,
+        "features": snapshot.features,
+        "context": snapshot_context,
+    }
+    context_payload = {
+        "parameters": context.parameters,
+        "account_equity": context.account_equity,
+        "risk_fraction": context.risk_fraction,
+    }
+    safe_snapshot = json_safe(snapshot_payload)
+    safe_context = json_safe(context_payload)
+    config_payload = {
+        "strategy_id": strategy_id,
+        "strategy_number": strategy_number,
+        "strategy_context": safe_context,
+    }
+    config_hash = hashlib.sha256(
+        json.dumps(config_payload, sort_keys=True, separators=(",", ":")).encode("utf-8")
+    ).hexdigest()
+    required_context = {
+        "combined", "regime", "divergences", "news_analysis",
+        "macro_analysis", "chart_ai_analysis", "features",
+        "support_resistance_direction", "entry_opens", "entry_closes",
+    }
+    exact_inputs = (
+        strategy_id == "current_mtf_v1"
+        and required_context.issubset(snapshot_context)
+        and not (score_result.get("model_used") and model_prediction is None)
+    )
+    now = recorded_at or datetime.now(timezone.utc)
+    event = {
+        "schema_version": SCHEMA_VERSION,
+        "event_type": "strategy_evaluation",
+        "event_id": uuid.uuid4().hex,
+        "recorded_at": now,
+        "decision_at": snapshot.timestamp,
+        "instrument": snapshot.instrument,
+        "strategy": {
+            "number": strategy_number,
+            "id": strategy_id,
+            "source_revision": source_revision or os.environ.get("GITHUB_SHA"),
+            "config_hash": config_hash,
+        },
+        "data_lineage": {
+            "data_source": data_source,
+            "spread_source": spread_source,
+            "spread_value": spread_value,
+            "costs_verified": bool(costs_verified),
+        },
+        "replay_fidelity": "exact_live_v1" if exact_inputs else "incomplete_or_proxy",
+        "snapshot": safe_snapshot,
+        "strategy_context": safe_context,
+        "evaluation": {
+            "signal": json_safe(evaluation.signal),
+            "diagnostics": json_safe(evaluation.diagnostics),
+            "rejection_stage": evaluation.rejection_stage,
+            "rejection_reason": evaluation.rejection_reason,
+        },
+    }
+    return json_safe(event)
+
+
+def append_strategy_event(file_path: str, event: Mapping[str, Any], logger) -> bool:
+    """Append one schema-validated JSON event and fsync it to the JSONL ledger."""
+    try:
+        if event.get("schema_version") != SCHEMA_VERSION:
+            raise ValueError("unsupported strategy telemetry schema version")
+        record = json.dumps(
+            json_safe(event), ensure_ascii=False, allow_nan=False, separators=(",", ":")
+        )
+        directory = os.path.dirname(os.path.abspath(file_path))
+        os.makedirs(directory, exist_ok=True)
+        with open(file_path, "a", encoding="utf-8") as handle:
+            handle.write(record + "\n")
+            handle.flush()
+            os.fsync(handle.fileno())
+        return True
+    except Exception as exc:
+        logger.error(f"Nie udało się zapisać telemetry strategii {file_path}: {exc}")
+        return False
+
+
+def replay_current_strategy_event(event: Mapping[str, Any], *, strategy):
+    """Rebuild the V1 snapshot/context and replay using the recorded model prediction."""
+    if event.get("schema_version") != SCHEMA_VERSION:
+        raise ValueError("unsupported strategy telemetry schema version")
+    strategy_meta = event.get("strategy") or {}
+    if strategy_meta.get("id") != "current_mtf_v1":
+        raise ValueError("exact replay currently supports strategy 1 only")
+    if event.get("replay_fidelity") != "exact_live_v1":
+        raise ValueError("event is incomplete or proxy data; exact replay is not permitted")
+    snapshot_data = event["snapshot"]
+    snapshot = MarketSnapshot(
+        instrument=snapshot_data["instrument"],
+        timestamp=datetime.fromisoformat(snapshot_data["timestamp"]),
+        timeframe=snapshot_data["timeframe"],
+        price=snapshot_data["price"],
+        indicators=snapshot_data["indicators"],
+        features=snapshot_data["features"],
+        context=snapshot_data["context"],
+    )
+    context_data = event["strategy_context"]
+    context = StrategyContext(
+        parameters=context_data["parameters"],
+        account_equity=context_data.get("account_equity"),
+        risk_fraction=context_data["risk_fraction"],
+    )
+    return strategy.evaluate(snapshot, context)
