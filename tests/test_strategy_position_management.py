@@ -1,3 +1,4 @@
+import json
 import tempfile
 import unittest
 from datetime import datetime, timedelta, timezone
@@ -108,6 +109,10 @@ class StrategyPositionManagementTests(unittest.TestCase):
         self.assertEqual(signal["closed_price"], 100.75)
         self.assertEqual(signal["outcome"], "win")
         self.assertAlmostEqual(signal["gross_r_multiple"], 0.5)
+        events = [json.loads(line) for line in Path(self.temp_dir.name, "strategy_telemetry.jsonl").read_text().splitlines()]
+        self.assertEqual([event["event_type"] for event in events], ["position_bar", "position_closed"])
+        self.assertEqual(events[0]["strategy_decision"]["reason"], "strategy_exit")
+        self.assertFalse(events[-1]["actual_broker_fill"])
 
     def test_stop_loss_has_priority_over_strategy_exit(self):
         signal, strategy = self.run_one_bar(
