@@ -2,8 +2,8 @@
 
 **Stan na:** 2026-12-16  
 **Repozytorium:** pewuns/trading-agent  
-**Ostatni merge kodu:** 1d8e250162eecbcd1ce5100973a3bac9345609a4  
-**Aktualny etap:** etap 4 — pełny replay lifecycle i fingerprint danych.  
+**Ostatni merge kodu:** c733f91c7efc62db5186426ab6abbe0c3bd23fc5  
+**Aktualny etap:** etap 5 — specyfikacja i implementacja strategii nr 4; V1 replay lifecycle zakończony.  
 **Zasada:** każda zmiana zachowania wymaga osobnego testu i pełnego CI; refaktoryzacja nie może zmieniać aktywnej strategii nr 1.
 
 ## Zakończone
@@ -32,6 +32,13 @@
    - Replay V1 używa zapisanego FeatureWeights prediction oraz weryfikuje strategy ID/number, config hash i source revision.
    - Telemetry ma osobne pliki dla live i shadow; błędy zapisu nie mogą zmienić decyzji ani lifecycle.
 
+6. **PR #132 — pełny replay lifecycle V1:** MERGED jako c733f91c7efc62db5186426ab6abbe0c3bd23fc5. PR CI #809 i post-merge #810 SUCCESS; 775 testów przeszło.
+   - Dodano deterministyczny replay wieloświecowego lifecycle na OHLCV lub zapisanych zdarzeniach position_bar.
+   - Zachowano priorytet SL nad TP, gap fills, strategię wyjścia i jawnie przekazany forced exit.
+   - Dodano bars_held, MAE/MFE, close source/reason, exit price/time, R, fingerprint OHLCV i deterministyczny hash.
+   - Wolumen jest przenoszony do aligned bars i telemetry; brak wolumenu pozostaje jawny i oznacza niekompletne dane.
+   - Replay pozostaje symulacją lifecycle sygnału, nie odtworzeniem filli brokera; pełne koszty i źródła danych muszą być zweryfikowane osobno.
+
 ## Numeracja strategii
 
 | Numer | Kanoniczny plik implementacji | Kod / techniczne ID | Status |
@@ -47,7 +54,7 @@ Numery są trwałe i chronologiczne według pierwszego pojawienia się niezależ
 
 - [x] Wspólny StrategyEvaluation i evaluate(snapshot, context).
 - [x] Agent nie wywołuje już CurrentStrategyRuntime.prepare_snapshot/build_context; snapshot budowany jest poza strategią.
-- [ ] Usunąć nieużywany CurrentStrategyRuntime oraz stare metody prepare_snapshot/build_context po sprawdzeniu wszystkich konsumentów i testów.
+- [x] Usunięto nieużywany CurrentStrategyRuntime oraz metody prepare_snapshot/build_context; przygotowanie snapshotu i StrategyContext pozostaje po stronie agenta.
 
 ## Etap 3 — SignalManager / pozycje
 
@@ -66,18 +73,20 @@ Zakres wdrożony w PR #131:
 - [x] Zapis per-bar OHLC, bracket evaluation, strategy decision, bars_held, MAE/MFE oraz zamknięcia i R.
 - [x] Replay strategii nr 1 odtwarza zapisany FeatureWeights prediction, nie aktualny, potencjalnie zmieniony stan modelu.
 - [x] Potwierdzono CI PR #131 i post-merge (#793 / #794; 767 testów).
-- [ ] Dodać replay testów pełnego lifecycle z sekwencją wielu świec, SL/TP, forced exit i porównaniem identycznych eventów.
-- [ ] Dodać wersjonowany fingerprint źródeł OHLCV i walidację kompletności danych historycznych; nie oznaczać proxy jako exact_live_v1.
+- [x] Dodano replay pełnego lifecycle z sekwencją wielu świec, SL/TP, strategy exit, forced exit i testem deterministyczności.
+- [x] Dodano SHA-256 fingerprint uporządkowanych OHLCV oraz walidację kompletności; historyczne braki wolumenu są oznaczane jako incomplete, nie exact.
 - [ ] Zweryfikować rozmiar, retencję i koszt zapisu telemetry w długim okresie.
 
 Specyfikacja: docs/STRATEGY_REPLAY_TELEMETRY_V1.md.
 
 ## Etap 5 — mtf_confluence_v2
 
-- [ ] Nowa, odrębna logika otrzyma numer 4 dopiero po zatwierdzeniu specyfikacji i potwierdzeniu niezależności.
-- [ ] Regime → direction → setup → trigger → risk validation; ograniczyć redundantne, skorelowane potwierdzenia.
-- [ ] Brak wiarygodnego spread/cost input ma blokować wejście; confidence nie jest prawdopodobieństwem bez kalibracji.
-- [ ] AI/news/makro początkowo tylko jako sygnały pomocnicze.
+- [x] Zatwierdzono chronologiczną numerację: nowa niezależna logika otrzymuje numer 4.
+- [x] Opracowano szczegółową specyfikację w docs/STRATEGY_04_MTF_CONFLUENCE_V2_SPEC.md (regime → direction → setup → trigger → risk validation).
+- [x] Zdefiniowano niezależne grupy confluence D1/H4 i H1; brak danych/UNKNOWN nie jest potwierdzeniem.
+- [x] Zdefiniowano fail-closed kosztów: spread, commission, slippage, financing i FX conversion muszą być kompletne i zweryfikowane.
+- [x] AI/news/makro są wyłącznie pomocnicze, confidence jest ranking score, nie prawdopodobieństwem.
+- [ ] Implementacja strategy_04_mtf_confluence_v2.py, testy i rejestracja factory bez przypisań produkcyjnych.
 - [ ] Strategia nr 1 pozostaje benchmarkiem i produkcyjną strategią wszystkich instrumentów.
 
 ## Etap 6 — walidacja V2
