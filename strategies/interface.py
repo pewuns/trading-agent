@@ -147,6 +147,16 @@ class StrategyContext:
             raise ValueError('risk_fraction must be in (0, 1]')
 
 
+@dataclass(frozen=True)
+class StrategyEvaluation:
+    """Common, inspectable outcome of evaluating any strategy."""
+
+    signal: StrategySignal | None
+    diagnostics: Mapping[str, Any] = field(default_factory=dict)
+    rejection_stage: str | None = None
+    rejection_reason: str | None = None
+
+
 @runtime_checkable
 class Strategy(Protocol):
     """A strategy proposes signals and manages its own position exit policy.
@@ -160,6 +170,11 @@ class Strategy(Protocol):
     def generate_signal(
         self, snapshot: MarketSnapshot, context: StrategyContext
     ) -> StrategySignal | None:
+        ...
+
+    def evaluate(
+        self, snapshot: MarketSnapshot, context: StrategyContext
+    ) -> StrategyEvaluation:
         ...
 
     def manage_position(
