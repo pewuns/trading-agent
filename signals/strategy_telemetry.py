@@ -328,7 +328,13 @@ def replay_position_lifecycle(
     for index, raw_bar in enumerate(bars):
         if not isinstance(raw_bar, Mapping):
             raise ValueError(f"bar {index} must be a mapping")
-        if "timestamp" not in raw_bar:
+        # Accept both raw OHLCV rows and the persisted position_bar event
+        # envelope emitted by build_position_bar_event.
+        if isinstance(raw_bar.get("bar"), Mapping):
+            telemetry_event = raw_bar
+            raw_bar = dict(telemetry_event["bar"])
+            raw_bar["timestamp"] = telemetry_event.get("bar_timestamp")
+        if "timestamp" not in raw_bar or raw_bar["timestamp"] is None:
             raise ValueError(f"bar {index} is missing timestamp")
         timestamp = parse_timestamp(raw_bar["timestamp"])
         if previous_timestamp is not None and timestamp <= previous_timestamp:
