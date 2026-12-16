@@ -16,12 +16,12 @@ from support_resistance import analyze_mtf_support_resistance
 from market_intelligence import (is_market_open, should_run_hourly, score_trend_candidates,
                                  should_run_morning_report, should_send_alert,
                                  should_force_session_exit, warsaw_day_bounds)
-from typing import cast
 
-from strategies.current import (CurrentStrategy, CurrentStrategyRuntime, classify_support_resistance_reaction,
+from strategies.current import (CurrentStrategy, classify_support_resistance_reaction,
                                 validate_pullback_entry,
                                 passes_spread_cost_filters as _passes_spread_cost_filters)
 from strategies.interface import MarketSnapshot, StrategyContext
+from strategies.snapshot import build_market_snapshot
 from strategies.registry import StrategyRegistry
 
 from config import (
@@ -1751,10 +1751,9 @@ def analyze_market(name, market_info, ai_memory, timeframe_weights,
     threshold = adaptive_threshold.get_threshold(name) if adaptive_threshold else AdaptiveThreshold.DEFAULT
     entry_opens = entry_data.get('opens', []) if entry_data else []
     entry_closes = entry_data.get('prices', []) if entry_data else []
-    # The registry exposes the portable Strategy contract. The production
-    # MTF agent additionally requires its explicitly typed live adapter.
-    strategy = cast(CurrentStrategyRuntime, STRATEGY_REGISTRY.resolve(name))
-    strategy_snapshot = strategy.prepare_snapshot(
+    # The agent prepares a strategy-neutral snapshot and policy context.
+    # Strategy-specific decision logic is invoked only through the shared contract.
+    strategy_snapshot = build_market_snapshot(
         instrument=name,
         timestamp=decision_at,
         timeframe='15m' if entry_data else '1h',
@@ -1769,40 +1768,52 @@ def analyze_market(name, market_info, ai_memory, timeframe_weights,
         feature_weights=feature_weights,
         entry_opens=entry_opens,
         entry_closes=entry_closes,
+        feature_builder=build_feature_vector,
+        support_resistance_classifier=classify_support_resistance_reaction,
     )
     features = strategy_snapshot.features
-    strategy_context = strategy.build_context(
-        confidence_threshold=threshold,
-        total_score_points=TOTAL_SCORE_POINTS,
-        mtf_bullish_threshold=MTF_BULLISH_THRESHOLD,
-        mtf_bearish_threshold=MTF_BEARISH_THRESHOLD,
-        chart_ai_min_confidence=CHART_AI_MIN_SCORING_CONFIDENCE,
-        stop_atr_multiplier=STOP_ATR_MULTIPLIER,
-        take_profit_atr_multiplier=TAKE_PROFIT_ATR_MULTIPLIER,
-        spread_fraction=spread_value,
+    strategy_context = StrategyContext(
+        parameters={
+            'confidence_threshold': threshold,
+            'total_score_points': TOTAL_SCORE_POINTS,
+            'mtf_bullish_threshold': MTF_BULLISH_THRESHOLD,
+            'mtf_bearish_threshold': MTF_BEARISH_THRESHOLD,
+            'chart_ai_min_confidence': CHART_AI_MIN_SCORING_CONFIDENCE,
+            'stop_atr_multiplier': STOP_ATR_MULTIPLIER,
+            'take_profit_atr_multiplier': TAKE_PROFIT_ATR_MULTIPLIER,
+            'spread_fraction': spread_value,
+        },
         risk_fraction=RISK_PER_TRADE_PERCENT / 100.0,
     )
+    strategy = STRATEGY_REGISTRY.resolve(name)
     evaluation = strategy.evaluate(strategy_snapshot, strategy_context)
-    score_result = evaluation.score_result
-    long_conf = score_result['long_confidence']
-    short_conf = score_result['short_confidence']
-    model_used = score_result['model_used']
-    macro_sentiment = score_result['macro_sentiment']
-    chart_ai_sentiment = score_result['chart_ai_sentiment']
-    chart_ai_impact = score_result['chart_ai_impact']
+    score_result = evaluation.diagnostics.get('score_result', {})
+    signal = evaluation.signal
+    long_conf = score_result.get(
+        'long_confidence', signal.confidence if signal else 0.0
+    )
+    short_conf = score_result.get(
+        'short_confidence', signal.confidence if signal else 0.0
+    )
+    model_used = score_result.get('model_used', False)
+    macro_sentiment = score_result.get('macro_sentiment', 0.0)
+    chart_ai_sentiment = score_result.get('chart_ai_sentiment', 0.0)
+    chart_ai_impact = score_result.get('chart_ai_impact', 'low')
     confidence = max(long_conf, short_conf)
-    direction = score_result['direction']
+    direction = score_result.get(
+        'direction', signal.direction.value if signal else None
+    )
 
     # --- Punkt C: shadow scoring - logowane zawsze, nigdy nie wpływa na decyzję ---
     shadow_score = compute_shadow_score(ind, combined)
     signal_engine_result = compute_signal_engine_shadow(main_data)
     log_shadow_comparison(name, confidence, direction, shadow_score, signal_engine_result)
 
-    if evaluation.signal is None:
+    if signal is None:
         log_near_miss(
             name,
-            stage=evaluation.rejection_stage,
-            reason=evaluation.rejection_reason,
+            stage=evaluation.rejection_stage or 'strategy',
+            reason=evaluation.rejection_reason or 'conditions_not_met',
             long_conf=long_conf,
             short_conf=short_conf,
             direction=direction,
@@ -1817,12 +1828,12 @@ def analyze_market(name, market_info, ai_memory, timeframe_weights,
         )
         return None
 
-    strategy_signal = evaluation.signal
+    strategy_signal = signal
     direction = strategy_signal.direction.value
     confidence = strategy_signal.confidence
-    stop_distance = evaluation.stop_distance
-    target_distance = evaluation.target_distance
-    spread_abs = evaluation.spread_abs
+    stop_distance = evaluation.diagnostics.get('stop_distance')
+    target_distance = evaluation.diagnostics.get('target_distance')
+    spread_abs = evaluation.diagnostics.get('spread_abs')
 
     log_near_miss(
         name, stage='scored', reason='kwalifikuje_sie',
