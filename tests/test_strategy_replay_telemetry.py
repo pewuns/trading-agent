@@ -111,7 +111,9 @@ class StrategyReplayTelemetryTests(unittest.TestCase):
             source_revision="test-revision",
             recorded_at=datetime(2026, 12, 16, 10, 1, tzinfo=timezone.utc),
         )
-        replayed = replay_current_strategy_event(event, strategy=self.make_strategy())
+        replayed = replay_current_strategy_event(
+            event, strategy=self.make_strategy(), expected_source_revision="test-revision"
+        )
         self.assertEqual(event["schema_version"], SCHEMA_VERSION)
         self.assertEqual(event["strategy"]["number"], 1)
         self.assertEqual(event["strategy"]["id"], "current_mtf_v1")
@@ -126,6 +128,10 @@ class StrategyReplayTelemetryTests(unittest.TestCase):
         self.assertAlmostEqual(
             replayed.diagnostics["score_result"]["feature_weights_prediction"], 0.8
         )
+        with self.assertRaises(ValueError):
+            replay_current_strategy_event(
+                event, strategy=self.make_strategy(), expected_source_revision="different-revision"
+            )
 
     def test_event_writer_appends_one_valid_jsonl_record(self):
         strategy = self.make_strategy()
