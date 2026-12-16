@@ -3,7 +3,7 @@
 **Stan na:** 2026-12-16  
 **Repozytorium:** pewuns/trading-agent  
 **Ostatni merge kodu:** c733f91c7efc62db5186426ab6abbe0c3bd23fc5  
-**Aktualny etap:** etap 5 — specyfikacja i implementacja strategii nr 4; V1 replay lifecycle zakończony.  
+**Aktualny etap:** etap 5 — walidacja kosztów i shadow-forward strategii nr 4; V1 replay lifecycle zakończony.  
 **Zasada:** każda zmiana zachowania wymaga osobnego testu i pełnego CI; refaktoryzacja nie może zmieniać aktywnej strategii nr 1.
 
 ## Zakończone
@@ -47,6 +47,7 @@
 | 1 | strategies/strategy_01_legacy_current.py | Adapter badawczy nr 1; current_available_inputs_proxy_v1 | Tylko badania |
 | 2 | strategies/strategy_02_trend_pullback.py | TrendPullbackStrategy.strategy_number = 2; trend_pullback_v1 | Kandydat |
 | 3 | strategies/strategy_03_mean_reversion_trend.py | MeanReversionTrendM15Strategy.strategy_number = 3; mean_reversion_trend_m15_v1 | Kandydat |
+| 4 | strategies/strategy_04_mtf_confluence_v2.py | MTFConfluenceV2Strategy.strategy_number = 4; mtf_confluence_v2 | Kandydat, factory zarejestrowana, brak przypisań produkcyjnych |
 
 Numery są trwałe i chronologiczne według pierwszego pojawienia się niezależnej logiki. Kolejna nowa strategia otrzyma nr 4; adaptery i interwały nie otrzymują nowych numerów. Nie zmieniać technicznych strategy_id, aby zachować kompatybilność historycznych ledgerów i raportów.
 
@@ -86,7 +87,13 @@ Specyfikacja: docs/STRATEGY_REPLAY_TELEMETRY_V1.md.
 - [x] Zdefiniowano niezależne grupy confluence D1/H4 i H1; brak danych/UNKNOWN nie jest potwierdzeniem.
 - [x] Zdefiniowano fail-closed kosztów: spread, commission, slippage, financing i FX conversion muszą być kompletne i zweryfikowane.
 - [x] AI/news/makro są wyłącznie pomocnicze, confidence jest ranking score, nie prawdopodobieństwem.
-- [ ] Implementacja strategy_04_mtf_confluence_v2.py, testy i rejestracja factory bez przypisań produkcyjnych.
+- [x] Zaimplementowano strategies/strategy_04_mtf_confluence_v2.py z numerem 4 i stable ID mtf_confluence_v2.
+- [x] Dodano testy regime/direction/setup/trigger/risk, oba kierunki, kosztowe granice, determinism, ranking score i timeout 48 barów.
+- [x] Zarejestrowano factory strategii 4 wyłącznie do resolve_by_id; STRATEGY_ASSIGNMENTS nadal zawiera wyłącznie current_mtf_v1.
+- [x] Snapshot agenta dostarcza zamknięte, kompaktowe D1/H4/H1/M15 inputs.
+- [x] Brak któregokolwiek kosztu/proweniencji lub costs_verified=True odrzuca wejście; aktualna konfiguracja rynków nie dostarcza pełnego modelu, więc strategia 4 obecnie fail-closed.
+- [ ] Uzupełnić zweryfikowane źródła kosztów (spread, commission, slippage, financing, FX) per instrument.
+- [ ] Uruchomić izolowany shadow-forward dopiero po dostarczeniu kosztów; nie wpływa na produkcyjne sygnały.
 - [ ] Strategia nr 1 pozostaje benchmarkiem i produkcyjną strategią wszystkich instrumentów.
 
 ## Etap 6 — walidacja V2
