@@ -81,7 +81,10 @@ class StrategyPositionManagementTests(unittest.TestCase):
             assignments={"DAX": "test_exit_strategy"},
         )
         self.manager.signals = {signal["signal_id"]: signal}
-        with patch.object(agent, "STRATEGY_REGISTRY", registry), \
+        telemetry_path = str(Path(self.temp_dir.name) / "strategy_telemetry.jsonl")
+        with patch.object(agent, "AGENT_MODE", agent.RunMode.LIVE), \\
+             patch.object(agent, "STRATEGY_TELEMETRY_FILE", telemetry_path), \\
+             patch.object(agent, "STRATEGY_REGISTRY", registry), \\
              patch.object(agent, "get_price_data", return_value=(data, "test")), \
              patch.object(agent, "should_update_weights", return_value=False), \
              patch.object(agent, "should_update_threshold", return_value=False), \
