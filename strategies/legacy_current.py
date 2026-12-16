@@ -9,7 +9,7 @@ proxy, not full parity with the production agent or the live confidence scale.
 from strategies.current import calculate_current_strategy_scores
 from strategies.interface import (
     Direction, ExitAction, ExitDecision, MarketSnapshot, PositionPlan,
-    PositionState, StrategyContext, StrategySignal,
+    PositionState, StrategyContext, StrategyEvaluation, StrategySignal,
 )
 
 
@@ -110,6 +110,22 @@ class LegacyCurrentStrategy:
                                    'historical order flow', 'historical POC',
                                    'historical multi-timeframe S/R'],
             },
+        )
+
+    def evaluate(self, snapshot: MarketSnapshot,
+                 context: StrategyContext) -> StrategyEvaluation:
+        """Return the common evaluation envelope used by the live agent and research runners."""
+        signal = self.generate_signal(snapshot, context)
+        if signal is None:
+            return StrategyEvaluation(
+                signal=None,
+                diagnostics={"strategy_id": self.strategy_id},
+                rejection_stage="strategy",
+                rejection_reason="conditions_not_met",
+            )
+        return StrategyEvaluation(
+            signal=signal,
+            diagnostics=dict(signal.metadata),
         )
 
     def manage_position(self, position: PositionState,
