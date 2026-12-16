@@ -171,6 +171,14 @@ class Strategy04Tests(unittest.TestCase):
         second = self.strategy.evaluate(make_snapshot(), self.context)
         self.assertEqual(first, second)
 
+    def test_registry_exposes_candidate_without_changing_live_assignments(self):
+        import agent
+
+        self.assertEqual(set(agent.STRATEGY_ASSIGNMENTS.values()), {"current_mtf_v1"})
+        candidate = agent.STRATEGY_REGISTRY.resolve_by_id("DAX", "mtf_confluence_v2")
+        self.assertEqual(candidate.strategy_number, 4)
+        self.assertEqual(agent.STRATEGY_REGISTRY.strategy_id_for("DAX"), "current_mtf_v1")
+
     def test_position_manager_closes_after_48_completed_bars(self):
         position = PositionState(
             instrument="DAX", strategy_id="mtf_confluence_v2",
