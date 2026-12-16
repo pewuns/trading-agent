@@ -13,7 +13,7 @@ from typing import Any, Mapping, Protocol, runtime_checkable
 
 from strategies.interface import (
     Direction, ExitAction, ExitDecision, MarketSnapshot, PositionPlan,
-    PositionState, StrategyContext, StrategySignal,
+    PositionState, StrategyContext, StrategyEvaluation, StrategySignal,
 )
 from signals.lifecycle import evaluate_bar
 
@@ -214,13 +214,10 @@ def calculate_current_strategy_scores(
 
 
 @dataclass(frozen=True)
-class CurrentStrategyEvaluation:
-    """Inspectable result of the legacy strategy's deterministic decision stage."""
+class CurrentStrategyEvaluation(StrategyEvaluation):
+    """V1-compatible specialization of the shared evaluation result."""
 
-    signal: StrategySignal | None
-    score_result: Mapping[str, Any]
-    rejection_stage: str | None = None
-    rejection_reason: str | None = None
+    score_result: Mapping[str, Any] = None
     threshold: float = 0.0
     stop_distance: float | None = None
     target_distance: float | None = None
@@ -360,7 +357,12 @@ class CurrentStrategy:
         confidence = float(score_result["confidence"])
         if confidence < threshold:
             return CurrentStrategyEvaluation(
-                None, score_result, "scored", "ponizej progu", threshold
+                signal=None,
+                diagnostics={"score_result": score_result, "threshold": threshold},
+                rejection_stage="scored",
+                rejection_reason="ponizej progu",
+                score_result=score_result,
+                threshold=threshold,
             )
 
         direction = (
@@ -372,9 +374,12 @@ class CurrentStrategy:
             inputs.get("entry_opens", ()), inputs.get("entry_closes", ()),
         ):
             return CurrentStrategyEvaluation(
-                None, score_result, "filtered_entry",
-                "brak potwierdzonego retestu/korekty lub cena zbyt daleko od SMA20",
-                threshold,
+                signal=None,
+                diagnostics={"score_result": score_result, "threshold": threshold},
+                rejection_stage="filtered_entry",
+                rejection_reason="brak potwierdzonego retestu/korekty lub cena zbyt daleko od SMA20",
+                score_result=score_result,
+                threshold=threshold,
             )
 
         atr = float(indicators["atr"])
@@ -393,8 +398,19 @@ class CurrentStrategy:
                 f"nie spełnia limitów spreadu {spread_abs!r}"
             )
             return CurrentStrategyEvaluation(
-                None, score_result, "filtered_cost", reason, threshold,
-                stop_distance, target_distance, spread_abs,
+                signal=None,
+                diagnostics={
+                    "score_result": score_result, "threshold": threshold,
+                    "stop_distance": stop_distance, "target_distance": target_distance,
+                    "spread_abs": spread_abs,
+                },
+                rejection_stage="filtered_cost",
+                rejection_reason=reason,
+                score_result=score_result,
+                threshold=threshold,
+                stop_distance=stop_distance,
+                target_distance=target_distance,
+                spread_abs=spread_abs,
             )
 
         if direction == Direction.LONG:
@@ -431,8 +447,17 @@ class CurrentStrategy:
             },
         )
         return CurrentStrategyEvaluation(
-            signal, score_result, None, None, threshold,
-            stop_distance, target_distance, spread_abs,
+            signal=signal,
+            diagnostics={
+                "score_result": score_result, "threshold": threshold,
+                "stop_distance": stop_distance, "target_distance": target_distance,
+                "spread_abs": spread_abs,
+            },
+            score_result=score_result,
+            threshold=threshold,
+            stop_distance=stop_distance,
+            target_distance=target_distance,
+            spread_abs=spread_abs,
         )
 
     def generate_signal(

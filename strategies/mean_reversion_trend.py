@@ -9,7 +9,7 @@ from math import isfinite
 
 from strategies.interface import (
     Direction, ExitAction, ExitDecision, MarketSnapshot, PositionPlan,
-    PositionState, StrategyContext, StrategySignal,
+    PositionState, StrategyContext, StrategyEvaluation, StrategySignal,
 )
 
 
@@ -93,6 +93,22 @@ class MeanReversionTrendM15Strategy:
                 'volume_filter_applied': self.require_volume,
                 'confidence_semantics': 'ranking_score_not_probability',
             },
+        )
+
+    def evaluate(self, snapshot: MarketSnapshot,
+                 context: StrategyContext) -> StrategyEvaluation:
+        """Return the common evaluation envelope used by the live agent and research runners."""
+        signal = self.generate_signal(snapshot, context)
+        if signal is None:
+            return StrategyEvaluation(
+                signal=None,
+                diagnostics={"strategy_id": self.strategy_id},
+                rejection_stage="strategy",
+                rejection_reason="conditions_not_met",
+            )
+        return StrategyEvaluation(
+            signal=signal,
+            diagnostics=dict(signal.metadata),
         )
 
     def manage_position(self, position: PositionState,
