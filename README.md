@@ -65,6 +65,10 @@ Przed użyciem `live` przetestuj konfigurację w `shadow`. Tryb `shadow` nadal m
 
 Brak opcjonalnego klucza API może ograniczyć daną funkcję lub uruchomić fallback. Samo pobieranie podstawowych cen z Yahoo Finance nie wymaga klucza API.
 
+## Model kosztów transakcyjnych
+
+Model kosztów dla strategii nr 4 jest na etapie inwentaryzacji. Agent nie składa zleceń i nie pobiera brokerowych BID/ASK, dlatego wartości spreadu, prowizji, poślizgu, finansowania i FX nie są jeszcze zweryfikowane. Wszystkie 21 instrumentów pozostaje jawnie zablokowanych w `risk/cost_model_v1.json`; szczegóły metodologii i wymagane źródła opisuje [docs/COST_MODEL_V1.md](docs/COST_MODEL_V1.md). Nie należy traktować kosztów proxy ani wyników brutto jako wyników netto.
+
 ## Wymagania
 
 - Python 3.11 (wersja używana w GitHub Actions).
