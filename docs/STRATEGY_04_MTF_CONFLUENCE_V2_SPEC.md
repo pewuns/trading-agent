@@ -143,9 +143,14 @@ fail-closed behavior, not a reason to weaken the gate.
 ## 9. Confidence and auxiliary information
 
 The returned `confidence` is a deterministic ranking score for sorting and
-diagnostics, not a calibrated probability. Its formula and bounds must be
-documented in code and covered by deterministic tests. Do not call it a
-probability or use it as evidence of win likelihood without calibration.
+diagnostics, not a calibrated probability. The implementation uses:
+
+`min(0.90, 0.70 + 0.05 × pullback_quality + 0.05 × regime_quality)`
+
+where `pullback_quality = clamp(1 − H1_pullback_distance_ATR / 0.75, 0, 1)`
+and `regime_quality = clamp((ADX − 22) / 20, 0, 1)`. The formula is covered
+by deterministic tests. Do not call it a probability or use it as evidence of
+win likelihood without calibration.
 
 News, macro and AI/chart analysis are observational metadata only in the first
 version. They cannot change regime, direction, setup, trigger, risk validation,
