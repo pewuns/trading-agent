@@ -80,6 +80,7 @@ class Strategy04Tests(unittest.TestCase):
         self.assertLess(result.signal.position_plan.stop_loss, result.signal.entry)
         self.assertEqual(result.signal.position_plan.max_holding_bars, 48)
         self.assertEqual(result.signal.metadata["confidence_semantics"], "ranking_score_not_probability")
+        self.assertAlmostEqual(result.signal.confidence, 0.70 + 0.05 * (1 - 0.25 / 0.75) + 0.05 * (6 / 20))
 
     def test_emits_short_when_all_timeframe_groups_and_trigger_align(self):
         result = self.strategy.evaluate(make_snapshot(direction="SHORT"), self.context)
@@ -165,6 +166,23 @@ class Strategy04Tests(unittest.TestCase):
             make_snapshot(m15_lows=[100.8, 100.9, 100.8, 100.9, 100.8]), self.context
         )
         self.assertEqual(too_tight.rejection_stage, "risk_validation")
+
+    def test_news_macro_and_ai_metadata_do_not_change_the_decision(self):
+        baseline = self.strategy.evaluate(make_snapshot(), self.context)
+        snapshot = make_snapshot()
+        context = dict(snapshot.context)
+        context.update({
+            "news_analysis": {"sentiment": -1.0, "impact": "high"},
+            "macro_analysis": {"sentiment": 1.0, "impact": "high"},
+            "chart_ai_analysis": {"prediction_30min": "down", "confidence": 1.0},
+        })
+        auxiliary = MarketSnapshot(
+            instrument=snapshot.instrument, timestamp=snapshot.timestamp,
+            timeframe=snapshot.timeframe, price=snapshot.price,
+            indicators=snapshot.indicators, features=snapshot.features, context=context,
+        )
+        result = self.strategy.evaluate(auxiliary, self.context)
+        self.assertEqual(result.signal, baseline.signal)
 
     def test_same_inputs_produce_identical_evaluation(self):
         first = self.strategy.evaluate(make_snapshot(), self.context)
