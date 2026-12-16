@@ -183,6 +183,7 @@ def build_position_bar_event(
         "bar": {
             "open": bar.get("open"), "high": bar.get("high"),
             "low": bar.get("low"), "close": bar.get("close"),
+            "volume": bar.get("volume"),
         },
         "bracket_evaluation": bracket_result,
         "strategy_decision": strategy_decision,
