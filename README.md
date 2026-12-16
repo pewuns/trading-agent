@@ -18,7 +18,6 @@ Automatyczny agent do **analizy rynków i wysyłania sygnałów na Telegram**. �
 ## Katalog strategii
 
 - Strategie mają stałe numery chronologiczne: **#1** oryginalna wielointerwałowa, **#2** Trend Pullback, **#3** Mean Reversion Trend (Pine M15). Szczegóły, zakres testów i rozróżnienie adaptera od pełnej strategii: [docs/STRATEGY_CATALOG.md](docs/STRATEGY_CATALOG.md).
-- Implementacje mają numer w kanonicznej nazwie pliku i atrybucie `strategy_number`; stare nazwy modułów są tylko shimami importowymi. Wspólny lifecycle pozycji obsługuje `SignalManager`, a wersjonowana telemetry i replay strategii nr 1 są opisane w [docs/STRATEGY_REPLAY_TELEMETRY_V1.md](docs/STRATEGY_REPLAY_TELEMETRY_V1.md).
 
 ## Badania strategii i Shadow Mode
 
