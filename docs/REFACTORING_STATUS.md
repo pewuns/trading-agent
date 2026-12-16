@@ -2,8 +2,8 @@
 
 **Stan na:** 2026-12-16  
 **Repozytorium:** pewuns/trading-agent  
-**Main przed aktualizacją statusu:** 1d8e250162eecbcd1ce5100973a3bac9345609a4  
-**Aktualny PR:** #131 — deterministyczny replay i telemetry V1.  
+**Ostatni merge kodu:** 1d8e250162eecbcd1ce5100973a3bac9345609a4  
+**Aktualny etap:** etap 4 — pełny replay lifecycle i fingerprint danych.  
 **Zasada:** każda zmiana zachowania wymaga osobnego testu i pełnego CI; refaktoryzacja nie może zmieniać aktywnej strategii nr 1.
 
 ## Zakończone
@@ -59,7 +59,7 @@ Numery są trwałe i chronologiczne według pierwszego pojawienia się niezależ
 
 ## Etap 4 — replay i telemetry V1 (częściowo zakończony)
 
-Bieżąca implementacja w PR #131:
+Zakres wdrożony w PR #131:
 - [x] Dodano komponentowy breakdown score (long/short contribution) bez zmiany sumy, confidence, wag ani progów.
 - [x] Dodano schema_version=1 i append-only JSONL dla zdarzeń strategy_evaluation, position_bar i position_closed.
 - [x] Zapis wejściowego snapshotu, kontekstu, parametrów, diagnostics, rejection stage/reason, strategii nr/ID, source revision, data source, spread provenance i costs_verified.
