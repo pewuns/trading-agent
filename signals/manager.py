@@ -62,6 +62,7 @@ class SignalManager:
         signal['risk_distance'] = abs(signal['entry'] - signal['stop_loss'])
         signal['mae_percent'] = 0.0  # najgorszy dotychczasowy ruch przeciwko pozycji (Maximum Adverse Excursion)
         signal['mfe_percent'] = 0.0  # najlepszy dotychczasowy ruch na korzyść (Maximum Favorable Excursion)
+        signal['bars_held'] = 0
         self.signals[signal_id] = signal
         if not self.save_signals():
             self.signals.pop(signal_id, None)
@@ -125,6 +126,10 @@ class SignalManager:
             exit_bar_timestamp = None
             exit_at = None
 
+            bars_held = int(sig.get(
+                'bars_held',
+                sum(1 for _, close_time in bars_since_signal if close_time <= last_evaluated),
+            ))
             for bar, bar_close_time in bars_since_signal:
                 if bar_close_time <= last_evaluated:
                     continue
@@ -141,11 +146,84 @@ class SignalManager:
                 any_update = True
 
                 if bar_result['outcome'] is not None:
+                    # The execution guard remains authoritative: SL wins ties,
+                    # and gap fills continue to use the established OHLC rules.
                     outcome = bar_result['outcome']
                     sig['exit_reason'] = bar_result['exit_reason']
                     exit_price = bar_result['exit_price']
                     exit_bar_timestamp = bar['timestamp'].isoformat()
                     exit_at = bar_close_time
+                else:
+                    # A signal is managed by the exact strategy version that
+                    # opened it, not by whatever strategy may now be assigned.
+                    strategy_id = sig.get('strategy_id')
+                    strategy = None
+                    try:
+                        registry = self.runtime.STRATEGY_REGISTRY
+                        if not strategy_id:
+                            strategy_id = registry.strategy_id_for(name)
+                            sig['strategy_id'] = strategy_id
+                        strategy = registry.resolve_by_id(name, strategy_id)
+                    except (AttributeError, KeyError, TypeError, ValueError) as error:
+                        self.runtime.logger.warning(
+                            f"Nie można rozwiązać strategii {strategy_id!r} dla {name}: {error}"
+                        )
+
+                    if strategy is not None:
+                        from strategies.interface import (
+                            Direction, ExitAction, MarketSnapshot,
+                            PositionState, StrategyContext,
+                        )
+                        position = PositionState(
+                            instrument=name,
+                            strategy_id=strategy_id,
+                            direction=Direction(direction),
+                            entry=float(entry),
+                            stop_loss=float(sig['stop_loss']),
+                            take_profit=float(sig['take_profit']),
+                            opened_at=signal_time,
+                            bars_held=bars_held,
+                            metadata=sig.get('strategy_metadata') or {},
+                        )
+                        snapshot = MarketSnapshot(
+                            instrument=name,
+                            timestamp=bar_close_time,
+                            timeframe=sig.get('timeframe', '15m'),
+                            price=float(bar['close']),
+                            indicators={
+                                'open': float(bar['open']),
+                                'high': float(bar['high']),
+                                'low': float(bar['low']),
+                                'close': float(bar['close']),
+                            },
+                            context={'signal_metadata': sig.get('strategy_metadata') or {}},
+                        )
+                        context = StrategyContext(
+                            parameters=sig.get('strategy_parameters') or {},
+                            risk_fraction=float(sig.get('risk_fraction') or 0.01),
+                        )
+                        decision = strategy.manage_position(position, snapshot, context)
+                        if 'strategy_number' not in sig:
+                            sig['strategy_number'] = getattr(strategy, 'strategy_number', None)
+                        if decision.action == ExitAction.CLOSE:
+                            exit_price = (
+                                decision.reference_price
+                                if decision.reference_price is not None
+                                else float(bar['close'])
+                            )
+                            directional_move = (
+                                exit_price - entry if direction == 'LONG'
+                                else entry - exit_price
+                            )
+                            outcome = 'win' if directional_move > 0 else 'loss'
+                            sig['exit_reason'] = decision.reason
+                            sig['strategy_exit_metadata'] = dict(decision.metadata)
+                            exit_bar_timestamp = bar['timestamp'].isoformat()
+                            exit_at = bar_close_time
+
+                bars_held += 1
+                sig['bars_held'] = bars_held
+                if outcome is not None:
                     break
 
             if outcome is None:
