@@ -1,3 +1,4 @@
+import json
 import tempfile
 import unittest
 from datetime import datetime, timedelta, timezone
@@ -48,7 +49,7 @@ class StrategyPositionManagementTests(unittest.TestCase):
         created = self.now - timedelta(minutes=30)
         return {
             "signal_id": "position-1",
-            "name": "DAX",
+            "name": "BITCOIN",
             "direction": "LONG",
             "entry": 100.0,
             "stop_loss": 98.5,
@@ -77,10 +78,13 @@ class StrategyPositionManagementTests(unittest.TestCase):
         strategy = RecordingExitStrategy()
         registry = StrategyRegistry(
             strategy_factories={"test_exit_strategy": lambda: strategy},
-            assignments={"DAX": "test_exit_strategy"},
+            assignments={"BITCOIN": "test_exit_strategy"},
         )
         self.manager.signals = {signal["signal_id"]: signal}
-        with patch.object(agent, "STRATEGY_REGISTRY", registry), \
+        telemetry_path = str(Path(self.temp_dir.name) / "strategy_telemetry.jsonl")
+        with patch.object(agent, "AGENT_MODE", agent.RunMode.LIVE), \
+             patch.object(agent, "STRATEGY_TELEMETRY_FILE", telemetry_path), \
+             patch.object(agent, "STRATEGY_REGISTRY", registry), \
              patch.object(agent, "get_price_data", return_value=(data, "test")), \
              patch.object(agent, "should_update_weights", return_value=False), \
              patch.object(agent, "should_update_threshold", return_value=False), \
@@ -108,6 +112,10 @@ class StrategyPositionManagementTests(unittest.TestCase):
         self.assertEqual(signal["closed_price"], 100.75)
         self.assertEqual(signal["outcome"], "win")
         self.assertAlmostEqual(signal["gross_r_multiple"], 0.5)
+        events = [json.loads(line) for line in Path(self.temp_dir.name, "strategy_telemetry.jsonl").read_text().splitlines()]
+        self.assertEqual([event["event_type"] for event in events], ["position_bar", "position_closed"])
+        self.assertEqual(events[0]["strategy_decision"]["reason"], "strategy_exit")
+        self.assertFalse(events[-1]["actual_broker_fill"])
 
     def test_stop_loss_has_priority_over_strategy_exit(self):
         signal, strategy = self.run_one_bar(
@@ -126,11 +134,11 @@ class StrategyPositionManagementTests(unittest.TestCase):
                 "current_mtf_v1": lambda: RecordingExitStrategy(),
                 "test_exit_strategy": lambda: historical,
             },
-            assignments={"DAX": "current_mtf_v1"},
+            assignments={"BITCOIN": "current_mtf_v1"},
         )
-        resolved = registry.resolve_by_id("DAX", "test_exit_strategy")
+        resolved = registry.resolve_by_id("BITCOIN", "test_exit_strategy")
         self.assertIs(resolved, historical)
-        self.assertIs(registry.resolve_by_id("DAX", "test_exit_strategy"), historical)
+        self.assertIs(registry.resolve_by_id("BITCOIN", "test_exit_strategy"), historical)
 
 
 if __name__ == "__main__":

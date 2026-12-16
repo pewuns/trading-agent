@@ -121,6 +121,24 @@ class SignalManager:
             bars_since_signal, current_price = completed_bars_since_signal(
                 self.runtime._ohlcv_bars(data), signal_time, now
             )
+            # Resolve the opening strategy once per position cycle. Legacy
+            # signals without an ID inherit the current assignment; known IDs
+            # are always resolved by their recorded version.
+            strategy_id = sig.get('strategy_id')
+            strategy = None
+            try:
+                registry = self.runtime.STRATEGY_REGISTRY
+                if not strategy_id:
+                    strategy_id = registry.strategy_id_for(name)
+                    sig['strategy_id'] = strategy_id
+                strategy = registry.resolve_by_id(name, strategy_id)
+                if sig.get('strategy_number') is None:
+                    sig['strategy_number'] = getattr(strategy, 'strategy_number', None)
+            except (AttributeError, KeyError, TypeError, ValueError) as error:
+                self.runtime.logger.warning(
+                    f"Nie można rozwiązać strategii {strategy_id!r} dla {name}: {error}"
+                )
+
             outcome = None
             exit_price = None
             exit_bar_timestamp = None
@@ -145,6 +163,7 @@ class SignalManager:
                 last_evaluated = bar_close_time
                 any_update = True
 
+                strategy_decision_event = None
                 if bar_result['outcome'] is not None:
                     # The execution guard remains authoritative: SL wins ties,
                     # and gap fills continue to use the established OHLC rules.
@@ -156,19 +175,6 @@ class SignalManager:
                 else:
                     # A signal is managed by the exact strategy version that
                     # opened it, not by whatever strategy may now be assigned.
-                    strategy_id = sig.get('strategy_id')
-                    strategy = None
-                    try:
-                        registry = self.runtime.STRATEGY_REGISTRY
-                        if not strategy_id:
-                            strategy_id = registry.strategy_id_for(name)
-                            sig['strategy_id'] = strategy_id
-                        strategy = registry.resolve_by_id(name, strategy_id)
-                    except (AttributeError, KeyError, TypeError, ValueError) as error:
-                        self.runtime.logger.warning(
-                            f"Nie można rozwiązać strategii {strategy_id!r} dla {name}: {error}"
-                        )
-
                     if strategy is not None:
                         from strategies.interface import (
                             Direction, ExitAction, MarketSnapshot,
@@ -203,8 +209,12 @@ class SignalManager:
                             risk_fraction=float(sig.get('risk_fraction') or 0.01),
                         )
                         decision = strategy.manage_position(position, snapshot, context)
-                        if 'strategy_number' not in sig:
-                            sig['strategy_number'] = getattr(strategy, 'strategy_number', None)
+                        strategy_decision_event = {
+                            'action': decision.action,
+                            'reason': decision.reason,
+                            'reference_price': decision.reference_price,
+                            'metadata': decision.metadata,
+                        }
                         if decision.action == ExitAction.CLOSE:
                             exit_price = (
                                 decision.reference_price
@@ -221,6 +231,27 @@ class SignalManager:
                             exit_bar_timestamp = bar['timestamp'].isoformat()
                             exit_at = bar_close_time
 
+                try:
+                    from signals.strategy_telemetry import (
+                        append_strategy_event, build_position_bar_event,
+                    )
+                    bar_event = build_position_bar_event(
+                        signal=sig,
+                        bar=bar,
+                        bar_close_time=bar_close_time,
+                        bracket_result=bar_result,
+                        strategy_decision=strategy_decision_event,
+                        bars_held=bars_held + 1,
+                        mae_percent=sig.get('mae_percent', 0.0),
+                        mfe_percent=sig.get('mfe_percent', 0.0),
+                    )
+                    append_strategy_event(
+                        self.runtime.strategy_telemetry_file, bar_event, self.runtime.logger
+                    )
+                except Exception as telemetry_error:
+                    self.runtime.logger.warning(
+                        f"Nie udało się zapisać telemetry świecy {name}: {telemetry_error}"
+                    )
                 bars_held += 1
                 sig['bars_held'] = bars_held
                 if outcome is not None:
@@ -259,6 +290,30 @@ class SignalManager:
             if exit_bar_timestamp:
                 sig['exit_bar_timestamp'] = exit_bar_timestamp
             sig.update(trade_result)
+            try:
+                from signals.strategy_telemetry import (
+                    append_strategy_event, build_position_closed_event,
+                )
+                close_source = (
+                    'forced' if sig.get('exit_reason') in ('session_end', 'max_age')
+                    else 'strategy' if sig.get('strategy_exit_metadata') is not None
+                    else 'bracket'
+                )
+                closed_event = build_position_closed_event(
+                    signal=sig,
+                    outcome=outcome,
+                    exit_price=exit_price,
+                    exit_at=exit_at,
+                    trade_result=trade_result,
+                    close_source=close_source,
+                )
+                append_strategy_event(
+                    self.runtime.strategy_telemetry_file, closed_event, self.runtime.logger
+                )
+            except Exception as telemetry_error:
+                self.runtime.logger.warning(
+                    f"Nie udało się zapisać telemetry zamknięcia {name}: {telemetry_error}"
+                )
 
             ledger_path = self.runtime.SHADOW_LEARNING_EVENTS_FILE if self.runtime.AGENT_MODE == self.runtime.RunMode.SHADOW else self.runtime.LEARNING_EVENTS_FILE
             ledger = self.runtime.learning_ledger_factory(ledger_path)

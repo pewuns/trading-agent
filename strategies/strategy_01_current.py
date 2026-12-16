@@ -103,80 +103,113 @@ def calculate_current_strategy_scores(
     features: Mapping[str, float], feature_weights=None,
     support_resistance_direction=None, total_score_points=10.0,
     mtf_bullish_threshold=0.55, mtf_bearish_threshold=0.45,
-    chart_ai_min_confidence=0.5,
+    chart_ai_min_confidence=0.5, feature_weights_prediction=None,
 ):
     """Reproduce the legacy agent.py scoring/blending rules without I/O."""
     long_score = 0.0
     short_score = 0.0
+    components = {
+        name: {"long": 0.0, "short": 0.0}
+        for name in (
+            "sma20", "sma50", "rsi", "vwap", "support_resistance",
+            "candlestick", "order_flow", "volume_profile", "mtf",
+            "divergence", "news", "macro", "chart_ai",
+        )
+    }
     p = indicators['price']
 
     if indicators['sma20']:
         if p > indicators['sma20']:
             long_score += 1
+            components['sma20']['long'] += 1
         else:
             short_score += 1
+            components['sma20']['short'] += 1
     if indicators['sma50']:
         if p > indicators['sma50']:
             long_score += 1
+            components['sma50']['long'] += 1
         else:
             short_score += 1
+            components['sma50']['short'] += 1
     if indicators['rsi'] > 50:
         long_score += 1
+        components['rsi']['long'] += 1
     else:
         short_score += 1
+        components['rsi']['short'] += 1
     if indicators['vwap']:
         if p > indicators['vwap']:
             long_score += 1
+            components['vwap']['long'] += 1
         else:
             short_score += 1
+            components['vwap']['short'] += 1
 
     sr_weight = 1.0 if regime == 'RANGE' else 0.5
     indicators['active_sr_direction'] = support_resistance_direction
     if support_resistance_direction == 'LONG':
         long_score += sr_weight
+        components['support_resistance']['long'] += sr_weight
     elif support_resistance_direction == 'SHORT':
         short_score += sr_weight
+        components['support_resistance']['short'] += sr_weight
 
     bias = patterns_directional_bias(indicators['candlestick_patterns'])
     if bias == 'bull':
         long_score += 0.5
+        components['candlestick']['long'] += 0.5
     elif bias == 'bear':
         short_score += 0.5
+        components['candlestick']['short'] += 0.5
 
     if indicators['order_flow']:
         if indicators['order_flow']['delta_percent'] > 0:
             long_score += 0.5
+            components['order_flow']['long'] += 0.5
         elif indicators['order_flow']['delta_percent'] < 0:
             short_score += 0.5
+            components['order_flow']['short'] += 0.5
 
     if indicators['volume_profile']:
         poc = indicators['volume_profile']['poc']
         if p > poc:
             long_score += 0.5
+            components['volume_profile']['long'] += 0.5
         else:
             short_score += 0.5
+            components['volume_profile']['short'] += 0.5
 
     mtf_bonus = 1.5 if regime != 'RANGE' else 0.75
     if combined['trend_score'] > mtf_bullish_threshold:
         long_score += mtf_bonus
+        components['mtf']['long'] += mtf_bonus
     elif combined['trend_score'] < mtf_bearish_threshold:
         short_score += mtf_bonus
+        components['mtf']['short'] += mtf_bonus
 
     if divergences:
+        before_long, before_short = long_score, short_score
         long_score = max(0, long_score - 0.5)
         short_score = max(0, short_score - 0.5)
+        components['divergence']['long'] += long_score - before_long
+        components['divergence']['short'] += short_score - before_short
 
     sentiment = news_analysis.get('sentiment', 0) if news_analysis else 0
     if news_analysis and news_analysis.get('impact') == 'high':
-        long_score += max(0, sentiment) * 2
-        short_score += max(0, -sentiment) * 2
+        components['news']['long'] += max(0, sentiment) * 2
+        components['news']['short'] += max(0, -sentiment) * 2
+        long_score += components['news']['long']
+        short_score += components['news']['short']
 
     macro_sentiment = 0.0
     if macro_analysis and macro_analysis.get('impact') in ('high', 'medium'):
         macro_sentiment = macro_analysis.get('sentiment', 0.0)
         macro_weight = 1.0 if macro_analysis.get('impact') == 'high' else 0.5
-        long_score += max(0, macro_sentiment) * macro_weight
-        short_score += max(0, -macro_sentiment) * macro_weight
+        components['macro']['long'] += max(0, macro_sentiment) * macro_weight
+        components['macro']['short'] += max(0, -macro_sentiment) * macro_weight
+        long_score += components['macro']['long']
+        short_score += components['macro']['short']
 
     chart_ai_sentiment = 0.0
     chart_ai_impact = 'low'
@@ -186,16 +219,24 @@ def calculate_current_strategy_scores(
         chart_ai_sentiment = conf if pred == 'up' else (-conf if pred == 'down' else 0.0)
         chart_ai_weight = 1.5 if chart_ai_analysis.get('reversal_expected') else 1.0
         chart_ai_impact = 'high' if chart_ai_analysis.get('reversal_expected') else 'medium'
-        long_score += max(0, chart_ai_sentiment) * chart_ai_weight
-        short_score += max(0, -chart_ai_sentiment) * chart_ai_weight
+        components['chart_ai']['long'] += max(0, chart_ai_sentiment) * chart_ai_weight
+        components['chart_ai']['short'] += max(0, -chart_ai_sentiment) * chart_ai_weight
+        long_score += components['chart_ai']['long']
+        short_score += components['chart_ai']['short']
 
     long_conf = min(1.0, max(0.0, long_score / total_score_points))
     short_conf = min(1.0, max(0.0, short_score / total_score_points))
     model_used = False
+    model_probability_up = None
     if feature_weights is not None and feature_weights.is_ready():
-        p_up = feature_weights.predict_proba_up(features)
-        long_conf = 0.5 * long_conf + 0.5 * p_up
-        short_conf = 0.5 * short_conf + 0.5 * (1 - p_up)
+        model_probability_up = float(feature_weights.predict_proba_up(features))
+    elif feature_weights_prediction is not None:
+        model_probability_up = float(feature_weights_prediction)
+        if not isfinite(model_probability_up) or not 0.0 <= model_probability_up <= 1.0:
+            raise ValueError("feature_weights_prediction must be finite and in [0, 1]")
+    if model_probability_up is not None:
+        long_conf = 0.5 * long_conf + 0.5 * model_probability_up
+        short_conf = 0.5 * short_conf + 0.5 * (1 - model_probability_up)
         model_used = True
 
     return {
@@ -206,6 +247,8 @@ def calculate_current_strategy_scores(
         'direction': 'LONG' if long_conf >= short_conf else 'SHORT',
         'confidence': max(long_conf, short_conf),
         'model_used': model_used,
+        'feature_weights_prediction': model_probability_up,
+        'components': components,
         'macro_sentiment': macro_sentiment,
         'chart_ai_sentiment': chart_ai_sentiment,
         'chart_ai_impact': chart_ai_impact,
@@ -245,8 +288,6 @@ class CurrentStrategyRuntime(Protocol):
 
 
 class CurrentStrategy:
-    # Permanent chronological catalog number; strategy_id remains stable.
-    strategy_number = 1
     """Adapter for the existing MTF strategy behind the shared strategy contract.
 
     Market data, AI calls, learning-state persistence, notifications and
@@ -255,6 +296,8 @@ class CurrentStrategy:
     gates. The live agent can inspect rejection details for its near-miss log.
     """
 
+    # Permanent chronological catalog number; strategy_id remains stable.
+    strategy_number = 1
     strategy_id = "current_mtf_v1"
 
     def __init__(
@@ -349,6 +392,7 @@ class CurrentStrategy:
             chart_ai_analysis=inputs.get("chart_ai_analysis"),
             features=inputs.get("features", {}),
             feature_weights=inputs.get("feature_weights"),
+            feature_weights_prediction=inputs.get("feature_weights_prediction"),
             support_resistance_direction=inputs.get("support_resistance_direction"),
             total_score_points=parameters.get("total_score_points", 10.0),
             mtf_bullish_threshold=parameters.get("mtf_bullish_threshold", 0.55),

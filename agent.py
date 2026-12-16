@@ -179,6 +179,8 @@ TWELVEDATA_API_KEY = os.environ.get('TWELVEDATA_API_KEY', '')
 # Pliki
 SIGNALS_FILE = str(state_path('signals_history.json'))
 SIGNAL_ARCHIVE_FILE = str(state_path('signal_archive.jsonl'))
+STRATEGY_TELEMETRY_FILE = str(state_path('strategy_telemetry.jsonl'))
+SHADOW_STRATEGY_TELEMETRY_FILE = str(state_path('shadow_strategy_telemetry.jsonl'))
 AI_MEMORY_FILE = str(state_path('ai_memory.json'))
 TIMEFRAME_WEIGHTS_FILE = str(state_path('timeframe_weights.json'))
 FEATURE_WEIGHTS_FILE = str(state_path('feature_weights.json'))
@@ -592,6 +594,13 @@ class _AgentSignalRuntime:
     }
 
     def __getattr__(self, name):
+        if name == "strategy_telemetry_file":
+            key = (
+                "SHADOW_STRATEGY_TELEMETRY_FILE"
+                if globals()["AGENT_MODE"] == globals()["RunMode"].SHADOW
+                else "STRATEGY_TELEMETRY_FILE"
+            )
+            return globals()[key]
         return globals()[self._ALIASES.get(name, name)]
 
 
@@ -1788,6 +1797,31 @@ def analyze_market(name, market_info, ai_memory, timeframe_weights,
     )
     strategy = STRATEGY_REGISTRY.resolve(name)
     evaluation = strategy.evaluate(strategy_snapshot, strategy_context)
+    strategy_event = None
+    try:
+        from signals.strategy_telemetry import (
+            append_strategy_event, build_strategy_evaluation_event,
+        )
+        strategy_event = build_strategy_evaluation_event(
+            snapshot=strategy_snapshot,
+            context=strategy_context,
+            evaluation=evaluation,
+            strategy_number=strategy.strategy_number,
+            strategy_id=strategy.strategy_id,
+            data_source=price_source,
+            spread_source=spread_source,
+            spread_value=spread_value,
+            costs_verified=False,
+            source_revision=os.environ.get('GITHUB_SHA'),
+        )
+        telemetry_path = (
+            SHADOW_STRATEGY_TELEMETRY_FILE
+            if AGENT_MODE == RunMode.SHADOW else STRATEGY_TELEMETRY_FILE
+        )
+        append_strategy_event(telemetry_path, strategy_event, logger)
+    except Exception as telemetry_error:
+        # Observability must never change the incumbent signal decision.
+        logger.warning(f"Nie udało się zbudować telemetry strategii: {telemetry_error}")
     score_result = evaluation.diagnostics.get('score_result', {})
     signal = evaluation.signal
     long_conf = score_result.get(
@@ -1854,6 +1888,7 @@ def analyze_market(name, market_info, ai_memory, timeframe_weights,
     return {
         'name': name,
         'strategy_id': strategy_signal.strategy_id,
+        'strategy_evaluation_event_id': strategy_event['event_id'] if strategy_event else None,
         'strategy_number': strategy.strategy_number,
         'strategy_metadata': dict(strategy_signal.metadata),
         'strategy_parameters': dict(strategy_context.parameters),

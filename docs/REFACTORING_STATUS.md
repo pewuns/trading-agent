@@ -2,53 +2,79 @@
 
 **Stan na:** 2026-12-16  
 **Repozytorium:** pewuns/trading-agent  
-**Main:** 52ae077b78ac564949c0fb1a0b467d19c59967e4  
-**Ostatni zamknięty etap:** PR #128 — wspólny kontrakt oceny strategii, MERGED.  
-**Aktualny branch:** refactor/chronological-strategy-numbering  
-**Cel bieżącego PR:** utrwalenie numeracji chronologicznej w nazwach plików i kodzie.
+**Main:** 2e2e51b675645034ba1bfae1c663d51c8753e824  
+**Aktualny PR:** #131 — deterministyczny replay i telemetry V1.  
+**Zasada:** każda zmiana zachowania wymaga osobnego testu i pełnego CI; refaktoryzacja nie może zmieniać aktywnej strategii nr 1.
 
 ## Zakończone
 
-1. PR #127 — ekstrakcja reguł strategii nr 1: MERGED do main. Reguły S/R i pullback są w module strategii nr 1; usunięto top-level strategy_rules.py.
-2. PR #128 — wspólny runtime strategii: MERGED do main jako 52ae077b78ac564949c0fb1a0b467d19c59967e4. Run PR #128 / Actions #768 zakończył się SUCCESS: instalacja zależności i pełny zestaw testów jednostkowych przeszły.
+1. **PR #127 — ekstrakcja reguł strategii nr 1:** MERGED. Reguły S/R i pullback są w module strategii nr 1; usunięto top-level strategy_rules.py.
+2. **PR #128 — wspólny runtime strategii:** MERGED jako 52ae077b78ac564949c0fb1a0b467d19c59967e4. PR CI #768 i post-merge #769 zakończone SUCCESS.
    - Dodano StrategyEvaluation i wspólne Strategy.evaluate(snapshot, context).
    - Agent buduje neutralny MarketSnapshot przez strategies.snapshot.build_market_snapshot i korzysta z StrategyRegistry.resolve(...) oraz wspólnego evaluate().
    - Strategie badawcze otrzymały adapter evaluate().
-   - Nie zmieniono wag, progów, reguł wejścia, SL/TP, sizingu, przypisań instrumentów ani workflow.
-3. Numeracja chronologiczna — w trakcie PR: katalog już definiuje kolejność 1–3. Implementacje są przenoszone do plików strategy_01_..., strategy_02_..., strategy_03_...; klasy i adaptery otrzymują strategy_number. Stare ścieżki pozostają cienkimi shimami importowymi, bez duplikowania logiki. Techniczne strategy_id pozostają niezmienione.
+3. **PR #129 — numeracja chronologiczna:** MERGED jako 3d75350b6b69504421d19d0505cc51f1c619ed6b. PR CI #770 i post-merge #771 SUCCESS.
+   - Strategia nr 1: strategies/strategy_01_current.py; adapter badawczy: strategies/strategy_01_legacy_current.py.
+   - Strategia nr 2: strategies/strategy_02_trend_pullback.py.
+   - Strategia nr 3: strategies/strategy_03_mean_reversion_trend.py.
+   - Klasy implementacji mają strategy_number; starsze moduły są cienkimi shimami importowymi, bez duplikacji logiki. Techniczne strategy_id pozostały niezmienione.
+4. **PR #130 — integracja zarządzania pozycją:** MERGED jako d79bf32cff03c124555c3813dc5040114f6d63de. PR CI #774 i post-merge #775 SUCCESS; pełny zestaw 764 testów przeszedł.
+   - SignalManager nadal odpowiada za pobieranie świec, zapis, MAE/MFE, timeout/session exit, outcome, ledger, circuit breaker i reporting.
+   - Dla każdej nowej zamkniętej świecy najpierw wykonywany jest dotychczasowy execution guard SL/TP (SL wygrywa remis; zachowane gap fills). Jeśli nie zamknął pozycji, manager wywołuje strategy.manage_position(position, snapshot, context).
+   - StrategyRegistry.resolve_by_id() rozwiązuje strategię zapisaną na sygnale, a nie aktualne przypisanie instrumentu. Chroni to już otwarte pozycje przed zmianą mapowania w przyszłości.
+   - Nowe sygnały zapisują strategy_id, strategy_number, parametry i metadane strategii; starsze sygnały bez ID używają bieżącego przypisania jako zgodności wstecznej.
+   - Forced exits i księgowanie outcome pozostają w SignalManager. Nie przeniesiono I/O ani uczenia do klas strategii.
 
 ## Numeracja strategii
 
-| Numer | Implementacja | Kod / techniczne ID | Status |
+| Numer | Kanoniczny plik implementacji | Kod / techniczne ID | Status |
 |---:|---|---|---|
 | 1 | strategies/strategy_01_current.py | CurrentStrategy.strategy_number = 1; current_mtf_v1 | Aktywna dla wszystkich instrumentów |
 | 1 | strategies/strategy_01_legacy_current.py | Adapter badawczy nr 1; current_available_inputs_proxy_v1 | Tylko badania |
 | 2 | strategies/strategy_02_trend_pullback.py | TrendPullbackStrategy.strategy_number = 2; trend_pullback_v1 | Kandydat |
 | 3 | strategies/strategy_03_mean_reversion_trend.py | MeanReversionTrendM15Strategy.strategy_number = 3; mean_reversion_trend_m15_v1 | Kandydat |
 
-## Co pozostało
+Numery są trwałe i chronologiczne według pierwszego pojawienia się niezależnej logiki. Kolejna nowa strategia otrzyma nr 4; adaptery i interwały nie otrzymują nowych numerów. Nie zmieniać technicznych strategy_id, aby zachować kompatybilność historycznych ledgerów i raportów.
 
-### Etap 2 — dokończenie kontraktu runtime
-- [ ] Usunąć nieużywany już CurrentStrategyRuntime i stare metody przygotowania snapshotu/kontekstu z klasy CurrentStrategy, po potwierdzeniu, że nie są wymagane przez testy ani inne konsumenty.
-- [ ] Zweryfikować pełny CI po PR z numeracją.
+## Etap 2 — domknięcie wspólnego runtime
 
-### Etap 3 — integracja zarządzania pozycją z SignalManager
-- [ ] Prześledzić pełny lifecycle: świeca, SL/TP, forced exits, MAE/MFE, timeout, outcome, ledger i aktualizacje modeli.
-- [ ] Wpiąć wspólne manage_position(position, snapshot, context) bez przenoszenia I/O i side-effectów do strategii.
-- [ ] Zachować kolejność rozstrzygania świec i uniknąć podwójnego księgowania outcome/model updates.
-- [ ] Dodać testy parytetu lifecycle dla strategii nr 1.
+- [x] Wspólny StrategyEvaluation i evaluate(snapshot, context).
+- [x] Agent nie wywołuje już CurrentStrategyRuntime.prepare_snapshot/build_context; snapshot budowany jest poza strategią.
+- [ ] Usunąć nieużywany CurrentStrategyRuntime oraz stare metody prepare_snapshot/build_context po sprawdzeniu wszystkich konsumentów i testów.
 
-### Etap 4 — replay i telemetria V1
-- [ ] Zapisywać wejściowy snapshot, cechy, wkłady każdego składnika score, threshold, numer i ID strategii, wersję schematu, źródło kosztów, odrzucenie, wykonanie i outcome.
-- [ ] Zapewnić deterministyczny replay live V1; jawnie oznaczać niepełne dane historyczne i proxy.
+## Etap 3 — SignalManager / pozycje
 
-### Etap 5 — mtf_confluence_v2
-- [ ] Przygotować specyfikację i niezależną implementację strategii nr 4 dopiero po potwierdzeniu jej odrębności.
-- [ ] Zachować strategię nr 1 jako benchmark i aktywną strategię produkcyjną.
-- [ ] Brak spread/cost input ma blokować wejście; confidence nie jest prawdopodobieństwem bez kalibracji.
-- [ ] AI/news/makro pozostają początkowo sygnałami pomocniczymi, a nie skorelowanymi głosami score.
+- [x] Wspólne manage_position(position, snapshot, context) jest wywoływane przez SignalManager.
+- [x] Zachowana kolejność: najpierw SL/TP na OHLC, następnie strategia; forced exits po przetworzeniu świec.
+- [x] MAE/MFE, bars_held, timeout/session exit, outcome, R, ledger, circuit breaker i reporting pozostają po stronie SignalManager.
+- [x] Testy strategii, priorytetu SL, resolve_by_id i parytetu lifecycle.
+- [ ] Wzbogacić snapshot zarządzania pozycji o wymagane wskaźniki dla strategii kandydackich, zanim jakakolwiek strategia nr 2/3 zostanie przypisana produkcyjnie. Obecne wszystkie instrumenty pozostają na nr 1.
 
-### Etap 6 — walidacja V2
+## Etap 4 — replay i telemetry V1 (w trakcie PR #131)
+
+Bieżąca implementacja w PR #131:
+- [x] Dodano komponentowy breakdown score (long/short contribution) bez zmiany sumy, confidence, wag ani progów.
+- [x] Dodano schema_version=1 i append-only JSONL dla zdarzeń strategy_evaluation, position_bar i position_closed.
+- [x] Zapis wejściowego snapshotu, kontekstu, parametrów, diagnostics, rejection stage/reason, strategii nr/ID, source revision, data source, spread provenance i costs_verified.
+- [x] Zapis per-bar OHLC, bracket evaluation, strategy decision, bars_held, MAE/MFE oraz zamknięcia i R.
+- [x] Replay strategii nr 1 odtwarza zapisany FeatureWeights prediction, nie aktualny, potencjalnie zmieniony stan modelu.
+- [ ] Potwierdzić CI PR #131 i post-merge.
+- [ ] Dodać replay testów pełnego lifecycle z sekwencją wielu świec, SL/TP, forced exit i porównaniem identycznych eventów.
+- [ ] Dodać wersjonowany fingerprint źródeł OHLCV i walidację kompletności danych historycznych; nie oznaczać proxy jako exact_live_v1.
+- [ ] Zweryfikować rozmiar, retencję i koszt zapisu telemetry w długim okresie.
+
+Specyfikacja: docs/STRATEGY_REPLAY_TELEMETRY_V1.md.
+
+## Etap 5 — mtf_confluence_v2
+
+- [ ] Nowa, odrębna logika otrzyma numer 4 dopiero po zatwierdzeniu specyfikacji i potwierdzeniu niezależności.
+- [ ] Regime → direction → setup → trigger → risk validation; ograniczyć redundantne, skorelowane potwierdzenia.
+- [ ] Brak wiarygodnego spread/cost input ma blokować wejście; confidence nie jest prawdopodobieństwem bez kalibracji.
+- [ ] AI/news/makro początkowo tylko jako sygnały pomocnicze.
+- [ ] Strategia nr 1 pozostaje benchmarkiem i produkcyjną strategią wszystkich instrumentów.
+
+## Etap 6 — walidacja V2
+
 - [ ] Chronologiczny walk-forward bez look-ahead i z niepokrywającymi się foldami.
 - [ ] Testy odporności, ablation, sensitivity, Monte Carlo i pełne koszty.
 - [ ] Shadow forward-only bez wpływu na produkcyjne sygnały.
@@ -61,5 +87,6 @@
 - Techniczne strategy_id pozostają zgodne wstecznie.
 - Nie zmieniać harmonogramu/workflow ani sekretów.
 - Repozytorium Trading-agent.V2 pozostaje nietknięte.
-- Nie zmieniać zachowania strategii nr 1 w ramach refaktoryzacji.
+- Nie zmieniać logiki scoringu, progów, wejść, SL/TP, sizingu ani przypisań strategii nr 1.
+- Telemetry i replay są obserwowalnością/research; nie mogą wpływać na decyzję ani zatrzymać generowania sygnału.
 - Nie utożsamiać zielonego CI z dowodem przewagi strategii.
