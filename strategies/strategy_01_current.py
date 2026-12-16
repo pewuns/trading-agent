@@ -9,7 +9,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 from math import isfinite
-from typing import Mapping
+from typing import Any, Mapping
 
 from strategies.interface import (
     Direction, ExitAction, ExitDecision, MarketSnapshot, PositionPlan,
