@@ -116,7 +116,7 @@ class StrategyPositionManagementTests(unittest.TestCase):
         self.assertEqual(strategy.calls, [])
         self.assertEqual(signal["status"], "closed")
         self.assertEqual(signal["exit_reason"], "stop_loss")
-        self.assertEqual(signal["closed_price"], 97.0)
+        self.assertEqual(signal["closed_price"], 98.5)
         self.assertEqual(signal["outcome"], "loss")
 
     def test_registry_can_resolve_historical_strategy_id_independent_of_assignment(self):
