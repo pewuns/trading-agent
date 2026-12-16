@@ -99,8 +99,11 @@ def build_strategy_evaluation_event(
         "macro_analysis", "chart_ai_analysis", "features",
         "support_resistance_direction", "entry_opens", "entry_closes",
     }
+    recorded_source_revision = source_revision or os.environ.get("GITHUB_SHA")
     exact_inputs = (
-        strategy_id == "current_mtf_v1"
+        recorded_source_revision is not None
+        and data_source is not None
+        and strategy_id == "current_mtf_v1"
         and required_context.issubset(snapshot_context)
         and not (score_result.get("model_used") and model_prediction is None)
     )
@@ -115,7 +118,7 @@ def build_strategy_evaluation_event(
         "strategy": {
             "number": strategy_number,
             "id": strategy_id,
-            "source_revision": source_revision or os.environ.get("GITHUB_SHA"),
+            "source_revision": recorded_source_revision,
             "config_hash": config_hash,
         },
         "data_lineage": {
